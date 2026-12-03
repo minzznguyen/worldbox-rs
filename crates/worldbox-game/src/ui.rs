@@ -1,0 +1,645 @@
+use bevy::prelude::*;
+use worldbox_core::{GodPower, World};
+
+use crate::chat::ChatRes;
+use crate::{PowerTab, SandboxRes};
+
+const BG_PANEL: Color = Color::srgba(0.08, 0.095, 0.12, 0.92);
+const BG_BTN: Color = Color::srgb(0.15, 0.18, 0.22);
+const BG_BTN_HOVER: Color = Color::srgb(0.22, 0.26, 0.32);
+const BG_ACTIVE: Color = Color::srgb(0.86, 0.56, 0.16);
+const BORDER_SUBTLE: Color = Color::srgb(0.26, 0.30, 0.37);
+const BORDER_GOLD: Color = Color::srgb(0.96, 0.80, 0.30);
+const TEXT_MAIN: Color = Color::srgb(0.95, 0.96, 0.98);
+const TEXT_MUTED: Color = Color::srgb(0.68, 0.72, 0.78);
+const TEXT_DARK: Color = Color::srgb(0.07, 0.08, 0.10);
+
+#[derive(Component)]
+pub struct HudStatsText;
+
+#[derive(Component)]
+pub struct WorldLogText;
+
+#[derive(Component)]
+pub struct ChatLogText;
+
+#[derive(Component)]
+pub struct InspectorPanel;
+
+#[derive(Component)]
+pub struct InspectorText;
+
+#[derive(Component)]
+pub struct TabPowersRow(pub PowerTab);
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum UiAction {
+    SetSpeed(u32),
+    ToggleBorders,
+    NewWorld,
+    SelectTab(PowerTab),
+    SelectPower(GodPower),
+    SetBrush(i32),
+}
+
+pub fn setup_ui(mut commands: Commands) {
+    commands
+        .spawn(Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::SpaceBetween,
+            padding: UiRect::all(Val::Px(10.0)),
+            ..default()
+        })
+        .with_children(|root| {
+            // ---- TOP BAR ----
+            root.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    flex_wrap: FlexWrap::Wrap,
+                    row_gap: Val::Px(6.0),
+                    column_gap: Val::Px(10.0),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                },
+                BackgroundColor(BG_PANEL),
+                BorderColor(BORDER_SUBTLE),
+                BorderRadius::all(Val::Px(10.0)),
+            ))
+            .with_children(|bar| {
+                // Brand + live stats
+                bar.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(14.0),
+                    flex_wrap: FlexWrap::Wrap,
+                    ..default()
+                })
+                .with_children(|left| {
+                    left.spawn((
+                        Text::new("WORLDBOX  RUST"),
+                        TextFont {
+                            font_size: 14.5,
+                            ..default()
+                        },
+                        TextColor(BORDER_GOLD),
+                    ));
+                    left.spawn((
+                        HudStatsText,
+                        Text::new("Year 1  |  Pop 14  |  Kingdoms 0  |  Wars 0"),
+                        TextFont {
+                            font_size: 13.0,
+                            ..default()
+                        },
+                        TextColor(TEXT_MAIN),
+                    ));
+                });
+
+                // Time speed & world controls
+                bar.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(5.0),
+                    flex_wrap: FlexWrap::Wrap,
+                    ..default()
+                })
+                .with_children(|right| {
+                    spawn_btn(right, "||", UiAction::SetSpeed(0));
+                    spawn_btn(right, "1x", UiAction::SetSpeed(1));
+                    spawn_btn(right, "3x", UiAction::SetSpeed(3));
+                    spawn_btn(right, "8x", UiAction::SetSpeed(8));
+                    spawn_btn(right, "Borders", UiAction::ToggleBorders);
+                    spawn_btn(right, "New World", UiAction::NewWorld);
+                });
+            });
+
+            // ---- MIDDLE OVERLAYS (Left: Event Log + Villager Chat, Right: Inspector) ----
+            root.spawn(Node {
+                width: Val::Percent(100.0),
+                flex_grow: 1.0,
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::FlexStart,
+                padding: UiRect::vertical(Val::Px(8.0)),
+                ..default()
+            })
+            .with_children(|mid| {
+                // Left column: World Log + Live LLM Villager Chat
+                mid.spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(8.0),
+                    max_width: Val::Px(340.0),
+                    ..default()
+                })
+                .with_children(|left_col| {
+                    left_col
+                        .spawn((
+                            Node {
+                                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.06, 0.08, 0.10, 0.72)),
+                            BorderColor(BORDER_SUBTLE),
+                            BorderRadius::all(Val::Px(8.0)),
+                        ))
+                        .with_children(|log| {
+                            log.spawn((
+                                WorldLogText,
+                                Text::new("Year 1: World created."),
+                                TextFont {
+                                    font_size: 11.5,
+                                    ..default()
+                                },
+                                TextColor(TEXT_MUTED),
+                            ));
+                        });
+
+                    left_col
+                        .spawn((
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(4.0),
+                                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.82)),
+                            BorderColor(Color::srgb(0.30, 0.44, 0.56)),
+                            BorderRadius::all(Val::Px(8.0)),
+                        ))
+                        .with_children(|chat_box| {
+                            chat_box.spawn((
+                                Text::new("VILLAGER CHAT  (Qwen2.5-0.5B Local LLM)"),
+                                TextFont {
+                                    font_size: 10.5,
+                                    ..default()
+                                },
+                                TextColor(Color::srgb(0.56, 0.84, 0.98)),
+                            ));
+                            chat_box.spawn((
+                                ChatLogText,
+                                Text::new("Listening to nearby civilians..."),
+                                TextFont {
+                                    font_size: 11.5,
+                                    ..default()
+                                },
+                                TextColor(TEXT_MAIN),
+                            ));
+                        });
+                });
+
+                // Unit & Kingdom Inspector Card (visible when Inspect selects a unit or kingdom)
+                mid.spawn((
+                    InspectorPanel,
+                    Node {
+                        width: Val::Px(255.0),
+                        padding: UiRect::all(Val::Px(11.0)),
+                        border: UiRect::all(Val::Px(1.5)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(4.0),
+                        ..default()
+                    },
+                    BackgroundColor(BG_PANEL),
+                    BorderColor(BORDER_GOLD),
+                    BorderRadius::all(Val::Px(10.0)),
+                    Visibility::Hidden,
+                ))
+                .with_children(|insp| {
+                    insp.spawn((
+                        Text::new("INSPECTOR"),
+                        TextFont {
+                            font_size: 11.0,
+                            ..default()
+                        },
+                        TextColor(BORDER_GOLD),
+                    ));
+                    insp.spawn((
+                        InspectorText,
+                        Text::new("Click any unit or kingdom with Inspect."),
+                        TextFont {
+                            font_size: 12.0,
+                            ..default()
+                        },
+                        TextColor(TEXT_MAIN),
+                    ));
+                });
+            });
+
+            // ---- BOTTOM GOD POWERS DOCK ----
+            root.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(6.0),
+                    padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    ..default()
+                },
+                BackgroundColor(BG_PANEL),
+                BorderColor(BORDER_SUBTLE),
+                BorderRadius::all(Val::Px(12.0)),
+            ))
+            .with_children(|dock| {
+                // Row 1: Category tabs + Brush size
+                dock.spawn(Node {
+                    width: Val::Percent(100.0),
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    flex_wrap: FlexWrap::Wrap,
+                    row_gap: Val::Px(6.0),
+                    column_gap: Val::Px(10.0),
+                    ..default()
+                })
+                .with_children(|top_row| {
+                    top_row
+                        .spawn(Node {
+                            column_gap: Val::Px(6.0),
+                            ..default()
+                        })
+                        .with_children(|tabs| {
+                            spawn_btn(tabs, "World Terrain", UiAction::SelectTab(PowerTab::World));
+                            spawn_btn(tabs, "Life & Traits", UiAction::SelectTab(PowerTab::Life));
+                            spawn_btn(
+                                tabs,
+                                "Nature & Disasters",
+                                UiAction::SelectTab(PowerTab::Disasters),
+                            );
+                        });
+
+                    top_row
+                        .spawn(Node {
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(5.0),
+                            ..default()
+                        })
+                        .with_children(|brush| {
+                            brush.spawn((
+                                Text::new("Brush:"),
+                                TextFont {
+                                    font_size: 12.0,
+                                    ..default()
+                                },
+                                TextColor(TEXT_MUTED),
+                            ));
+                            spawn_btn(brush, "S", UiAction::SetBrush(2));
+                            spawn_btn(brush, "M", UiAction::SetBrush(4));
+                            spawn_btn(brush, "L", UiAction::SetBrush(8));
+                            spawn_btn(brush, "XL", UiAction::SetBrush(13));
+                        });
+                });
+
+                // Row 2: Active tab's God Power buttons
+                spawn_power_row(
+                    dock,
+                    PowerTab::World,
+                    &[
+                        GodPower::RaiseLand,
+                        GodPower::LowerOcean,
+                        GodPower::Sand,
+                        GodPower::ForestSeeds,
+                        GodPower::Mountain,
+                        GodPower::OreDeposit,
+                    ],
+                );
+                spawn_power_row(
+                    dock,
+                    PowerTab::Life,
+                    &[
+                        GodPower::Inspect,
+                        GodPower::SpawnHuman,
+                        GodPower::SpawnElf,
+                        GodPower::SpawnOrc,
+                        GodPower::SpawnDwarf,
+                        GodPower::BlessGenius,
+                        GodPower::CurseIdiot,
+                        GodPower::SpiteWar,
+                    ],
+                );
+                spawn_power_row(
+                    dock,
+                    PowerTab::Disasters,
+                    &[
+                        GodPower::Rain,
+                        GodPower::Fire,
+                        GodPower::Lightning,
+                        GodPower::Meteor,
+                    ],
+                );
+
+                // Controls hint
+                dock.spawn((
+                    Text::new(
+                        "Left-click/drag: Apply power  |  Right-drag or WASD: Pan  |  Scroll or +/-: Zoom  |  Space: Pause",
+                    ),
+                    TextFont {
+                        font_size: 11.0,
+                        ..default()
+                    },
+                    TextColor(TEXT_MUTED),
+                ));
+            });
+        });
+}
+
+fn spawn_power_row(parent: &mut ChildBuilder, tab: PowerTab, powers: &[GodPower]) {
+    parent
+        .spawn((
+            TabPowersRow(tab),
+            Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::Center,
+                column_gap: Val::Px(6.0),
+                row_gap: Val::Px(5.0),
+                display: if tab == PowerTab::Life {
+                    Display::Flex
+                } else {
+                    Display::None
+                },
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            for &p in powers {
+                spawn_btn(row, p.label(), UiAction::SelectPower(p));
+            }
+        });
+}
+
+fn spawn_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
+    parent
+        .spawn((
+            Button,
+            action,
+            Node {
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(BG_BTN),
+            BorderColor(BORDER_SUBTLE),
+            BorderRadius::all(Val::Px(7.0)),
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new(label),
+                TextFont {
+                    font_size: 12.5,
+                    ..default()
+                },
+                TextColor(TEXT_MAIN),
+            ));
+        });
+}
+
+pub fn handle_ui_buttons(
+    mut interactions: Query<(&Interaction, &UiAction), (Changed<Interaction>, With<Button>)>,
+    mut sandbox: ResMut<SandboxRes>,
+    mut chat: ResMut<ChatRes>,
+) {
+    for (interaction, &action) in interactions.iter_mut() {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        match action {
+            UiAction::SetSpeed(sp) => sandbox.sim_speed = sp,
+            UiAction::ToggleBorders => sandbox.show_borders = !sandbox.show_borders,
+            UiAction::NewWorld => {
+                sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
+                sandbox.world = World::generate(sandbox.seed_counter);
+                sandbox.selected_unit = None;
+                sandbox.selected_kingdom = None;
+                chat.log.clear();
+                chat.active_bubble = None;
+                chat.last_quote_by_unit.clear();
+                chat.timer = 1.0;
+            }
+            UiAction::SelectTab(tab) => {
+                sandbox.active_tab = tab;
+                sandbox.active_power = match tab {
+                    PowerTab::World => GodPower::RaiseLand,
+                    PowerTab::Life => GodPower::SpawnHuman,
+                    PowerTab::Disasters => GodPower::Meteor,
+                };
+            }
+            UiAction::SelectPower(power) => {
+                sandbox.active_power = power;
+            }
+            UiAction::SetBrush(r) => {
+                sandbox.brush_radius = r;
+            }
+        }
+    }
+}
+
+pub fn sync_hud(
+    sandbox: Res<SandboxRes>,
+    chat: Res<ChatRes>,
+    mut stats_q: Query<
+        &mut Text,
+        (
+            With<HudStatsText>,
+            Without<WorldLogText>,
+            Without<ChatLogText>,
+            Without<InspectorText>,
+        ),
+    >,
+    mut log_q: Query<
+        &mut Text,
+        (
+            With<WorldLogText>,
+            Without<HudStatsText>,
+            Without<ChatLogText>,
+            Without<InspectorText>,
+        ),
+    >,
+    mut chat_log_q: Query<
+        &mut Text,
+        (
+            With<ChatLogText>,
+            Without<HudStatsText>,
+            Without<WorldLogText>,
+            Without<InspectorText>,
+        ),
+    >,
+    mut insp_text_q: Query<
+        &mut Text,
+        (
+            With<InspectorText>,
+            Without<HudStatsText>,
+            Without<WorldLogText>,
+            Without<ChatLogText>,
+        ),
+    >,
+    mut insp_vis_q: Query<&mut Visibility, With<InspectorPanel>>,
+    mut tab_rows_q: Query<(&TabPowersRow, &mut Node)>,
+    mut btns_q: Query<(
+        &UiAction,
+        &Interaction,
+        &mut BackgroundColor,
+        &mut BorderColor,
+        &Children,
+    )>,
+    mut btn_text_q: Query<
+        &mut TextColor,
+        (
+            Without<HudStatsText>,
+            Without<WorldLogText>,
+            Without<ChatLogText>,
+            Without<InspectorText>,
+        ),
+    >,
+) {
+    let world = &sandbox.world;
+    let alive_kingdoms = world.kingdoms.iter().filter(|k| k.alive).count();
+    let active_wars = world
+        .kingdoms
+        .iter()
+        .filter(|k| k.alive)
+        .map(|k| k.at_war_with.len())
+        .sum::<usize>()
+        / 2;
+
+    if let Ok(mut text) = stats_q.get_single_mut() {
+        **text = format!(
+            "Year {}  |  Pop {}  |  Kingdoms {}  |  Wars {}  |  Power: {}",
+            world.year(),
+            world.units.len(),
+            alive_kingdoms,
+            active_wars,
+            sandbox.active_power.label()
+        );
+    }
+
+    // Update World Event Log (last 4 events)
+    if let Ok(mut text) = log_q.get_single_mut() {
+        let lines: Vec<String> = world
+            .events
+            .iter()
+            .rev()
+            .take(4)
+            .rev()
+            .map(|e| format!("Y{}: {}", e.year, e.text))
+            .collect();
+        **text = lines.join("\n");
+    }
+
+    // Update Villager Chat Log (last 4 one-sentence LLM chats)
+    if let Ok(mut text) = chat_log_q.get_single_mut() {
+        if chat.log.is_empty() {
+            **text = "Listening to nearby civilians...".to_string();
+        } else {
+            let lines: Vec<String> = chat
+                .log
+                .iter()
+                .rev()
+                .take(4)
+                .rev()
+                .map(|c| format!("{} -> {}: \"{}\"", c.speaker, c.listener, c.text))
+                .collect();
+            **text = lines.join("\n");
+        }
+    }
+
+    // Update Inspector Panel
+    let show_inspector = sandbox.selected_unit.is_some() || sandbox.selected_kingdom.is_some();
+    if let Ok(mut vis) = insp_vis_q.get_single_mut() {
+        *vis = if show_inspector {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if show_inspector {
+        if let Ok(mut text) = insp_text_q.get_single_mut() {
+            let mut out = String::new();
+            if let Some(uid) = sandbox.selected_unit {
+                if let Some(u) = world.units.iter().find(|u| u.id == uid) {
+                    out.push_str(&format!(
+                        "{} ({})\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nTraits: {}\n",
+                        u.name,
+                        u.race.name(),
+                        u.age_years(),
+                        u.hp,
+                        u.max_hp,
+                        u.kills,
+                        u.traits.summary()
+                    ));
+                    if let Some(quote) = chat.last_quote_by_unit.get(&u.id) {
+                        out.push_str(&format!("Last said: \"{}\"\n", quote));
+                    }
+                }
+            }
+            if let Some(kid) = sandbox.selected_kingdom {
+                if let Some(k) = world.kingdom_by_id(kid) {
+                    if !out.is_empty() {
+                        out.push_str("\n");
+                    }
+                    let pop = world.kingdom_population(kid);
+                    let war_status = if k.at_war_with.is_empty() {
+                        "Peace".to_string()
+                    } else {
+                        format!("At War ({})", k.at_war_with.len())
+                    };
+                    out.push_str(&format!(
+                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}\nFood {:.0} | Wood {:.0} | Gold {:.0}\nDiplomacy: {}",
+                        k.name,
+                        k.race.name(),
+                        pop,
+                        k.tech_level,
+                        k.food,
+                        k.wood,
+                        k.gold,
+                        war_status
+                    ));
+                }
+            }
+            **text = out;
+        }
+    }
+
+    // Toggle visible tab row
+    for (row, mut node) in tab_rows_q.iter_mut() {
+        node.display = if row.0 == sandbox.active_tab {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+
+    // Highlight active buttons
+    for (&action, interaction, mut bg, mut border, children) in btns_q.iter_mut() {
+        let active = match action {
+            UiAction::SetSpeed(sp) => sandbox.sim_speed == sp,
+            UiAction::ToggleBorders => sandbox.show_borders,
+            UiAction::SelectTab(tab) => sandbox.active_tab == tab,
+            UiAction::SelectPower(p) => sandbox.active_power == p,
+            UiAction::SetBrush(r) => sandbox.brush_radius == r,
+            UiAction::NewWorld => false,
+        };
+
+        if active {
+            *bg = BackgroundColor(BG_ACTIVE);
+            *border = BorderColor(BORDER_GOLD);
+        } else if *interaction == Interaction::Hovered {
+            *bg = BackgroundColor(BG_BTN_HOVER);
+            *border = BorderColor(BORDER_GOLD);
+        } else {
+            *bg = BackgroundColor(BG_BTN);
+            *border = BorderColor(BORDER_SUBTLE);
+        }
+
+        for &child in children.iter() {
+            if let Ok(mut tc) = btn_text_q.get_mut(child) {
+                tc.0 = if active { TEXT_DARK } else { TEXT_MAIN };
+            }
+        }
+    }
+}

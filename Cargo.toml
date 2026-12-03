@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/worldbox-core",
+    "crates/worldbox-game",
+    "crates/worldbox-server",
+]
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

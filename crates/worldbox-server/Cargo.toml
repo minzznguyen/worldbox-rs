@@ -1,0 +1,5 @@
+[package]
+name = "worldbox-server"
+version = "0.1.0"
+edition = "2021"
+description = "Multithreaded gzip-capable Rust HTTP/1.1 static server for hosting WorldBox (Bevy WASM)."

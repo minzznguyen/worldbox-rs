@@ -1,0 +1,376 @@
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use worldbox_core::{BuildingKind, TileKind, Traits, WORLD_H, WORLD_W};
+
+use crate::chat::ChatRes;
+use crate::SandboxRes;
+
+pub const PX_PER_TILE: usize = 3;
+pub const TEX_W: usize = WORLD_W * PX_PER_TILE; // 480
+pub const TEX_H: usize = WORLD_H * PX_PER_TILE; // 300
+pub const WORLD_SPRITE_W: f32 = 960.0;
+pub const WORLD_SPRITE_H: f32 = 600.0;
+
+#[derive(Resource)]
+pub struct WorldCanvasRes {
+    pub image_handle: Handle<Image>,
+}
+
+pub fn setup_world_canvas(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    commands.spawn((
+        Camera2d,
+        OrthographicProjection {
+            scale: 0.92,
+            ..OrthographicProjection::default_2d()
+        },
+    ));
+
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: TEX_W as u32,
+            height: TEX_H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[22, 75, 128, 255],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::nearest();
+    let handle = images.add(image);
+
+    commands.spawn((
+        Sprite {
+            image: handle.clone(),
+            custom_size: Some(Vec2::new(WORLD_SPRITE_W, WORLD_SPRITE_H)),
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, 0.0),
+    ));
+
+    commands.insert_resource(WorldCanvasRes {
+        image_handle: handle,
+    });
+}
+
+/// Renders terrain, animated water shimmer, forests, kingdom borders, buildings, fire,
+/// units with trait indicators, blast shockwaves, and cursor brush ring directly into GPU pixels.
+pub fn update_world_texture(
+    time: Res<Time>,
+    sandbox: Res<SandboxRes>,
+    chat: Res<ChatRes>,
+    canvas: Res<WorldCanvasRes>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(img) = images.get_mut(&canvas.image_handle) else {
+        return;
+    };
+    let data = &mut img.data;
+    let world = &sandbox.world;
+    let anim_tick = (time.elapsed_secs() * 5.0) as usize;
+
+    // Lookup table for kingdom colors (fast O(1) per tile)
+    let mut k_colors: Vec<[u8; 3]> = vec![[0, 0, 0]; 32];
+    for k in &world.kingdoms {
+        if k.alive && (k.id as usize) < k_colors.len() {
+            k_colors[k.id as usize] = k.color;
+        }
+    }
+
+    // 1. Render base terrain, foliage details, territory borders, buildings, and fire
+    for y in 0..WORLD_H {
+        for x in 0..WORLD_W {
+            let idx = y * WORLD_W + x;
+            let tile = world.tiles[idx];
+            let building = world.buildings[idx];
+            let owner = world.owner[idx];
+            let fire = world.fire[idx];
+
+            // Deterministic subtle grain per tile
+            let grain = ((x.wrapping_mul(37) ^ y.wrapping_mul(73)) & 7) as i16 - 3;
+
+            let mut base = match tile {
+                TileKind::DeepOcean => {
+                    let shimmer = if ((x + y + anim_tick) % 19) == 0 { 10 } else { 0 };
+                    [20 + shimmer, 68 + shimmer, 118 + shimmer]
+                }
+                TileKind::ShallowWater => {
+                    let shimmer = if ((x * 2 + y + anim_tick) % 13) == 0 { 14 } else { 0 };
+                    [44 + shimmer, 128 + shimmer, 184 + shimmer]
+                }
+                TileKind::Sand => [
+                    clamp_u8(232 + grain * 2),
+                    clamp_u8(208 + grain * 2),
+                    clamp_u8(136 + grain),
+                ],
+                TileKind::Plains => [
+                    clamp_u8(94 + grain * 2),
+                    clamp_u8(168 + grain * 2),
+                    clamp_u8(68 + grain),
+                ],
+                TileKind::Forest => [
+                    clamp_u8(54 + grain),
+                    clamp_u8(126 + grain * 2),
+                    clamp_u8(52 + grain),
+                ],
+                TileKind::Hills => [
+                    clamp_u8(134 + grain * 2),
+                    clamp_u8(128 + grain * 2),
+                    clamp_u8(116 + grain * 2),
+                ],
+                TileKind::Mountain => [
+                    clamp_u8(96 + grain * 2),
+                    clamp_u8(94 + grain * 2),
+                    clamp_u8(98 + grain * 2),
+                ],
+                TileKind::Lava => {
+                    let pulse = ((x + y + anim_tick * 2) % 4) as u8 * 18;
+                    [255, 86 + pulse, 18]
+                }
+                TileKind::Scorched => [
+                    clamp_u8(56 + grain),
+                    clamp_u8(50 + grain),
+                    clamp_u8(46 + grain),
+                ],
+                TileKind::Farmland => [
+                    clamp_u8(196 + grain),
+                    clamp_u8(164 + grain),
+                    clamp_u8(72 + grain),
+                ],
+            };
+
+            // Kingdom territory tint & edge border
+            let mut is_border = false;
+            let mut border_col = [255u8; 3];
+            if sandbox.show_borders && owner != 0 && (owner as usize) < k_colors.len() {
+                let kc = k_colors[owner as usize];
+                border_col = kc;
+                base = blend_rgb(base, kc, 0.22);
+                let left_diff = x == 0 || world.owner[idx - 1] != owner;
+                let right_diff = x + 1 >= WORLD_W || world.owner[idx + 1] != owner;
+                let up_diff = y == 0 || world.owner[idx - WORLD_W] != owner;
+                let down_diff = y + 1 >= WORLD_H || world.owner[idx + WORLD_W] != owner;
+                is_border = left_diff || right_diff || up_diff || down_diff;
+            }
+
+            // Fill 3x3 pixel block
+            let px0 = x * PX_PER_TILE;
+            let py0 = y * PX_PER_TILE;
+            for sy in 0..PX_PER_TILE {
+                for sx in 0..PX_PER_TILE {
+                    let mut col = base;
+
+                    // Crisp micro-tile details
+                    match tile {
+                        TileKind::Forest => {
+                            if sx == 1 && sy == 0 {
+                                col = [74, 162, 66]; // sunlit canopy crown
+                            } else if sx == 1 && sy == 2 {
+                                col = [86, 56, 34]; // tree trunk
+                            } else if (sx == 0 || sx == 2) && sy == 1 {
+                                col = [34, 96, 38]; // tree foliage
+                            }
+                        }
+                        TileKind::Mountain => {
+                            if sy == 0 && sx == 1 {
+                                col = [234, 242, 248]; // snow peak
+                            } else if sy == 1 && (sx == 0 || sx == 2) {
+                                col = [148, 152, 160];
+                            }
+                        }
+                        TileKind::Farmland => {
+                            if sy == 1 {
+                                col = [156, 124, 52]; // crop furrow
+                            }
+                        }
+                        _ => {}
+                    }
+
+                    // Buildings
+                    match building {
+                        BuildingKind::TownHall => {
+                            if sy == 0 {
+                                col = if owner != 0 && (owner as usize) < k_colors.len() {
+                                    k_colors[owner as usize]
+                                } else {
+                                    [240, 196, 56]
+                                };
+                            } else if sx == 1 && sy == 2 {
+                                col = [78, 52, 32]; // castle gate
+                            } else {
+                                col = [228, 220, 206]; // stone keep
+                            }
+                        }
+                        BuildingKind::House => {
+                            if sy == 0 {
+                                col = [184, 86, 54]; // terracotta roof
+                            } else {
+                                col = [212, 186, 146]; // timber wall
+                            }
+                        }
+                        BuildingKind::Watchtower => {
+                            col = if sy == 0 {
+                                [238, 210, 92]
+                            } else {
+                                [168, 166, 162]
+                            };
+                        }
+                        BuildingKind::OreDeposit => {
+                            if (sx == 1 && sy == 1) || (sx == 2 && sy == 0) {
+                                col = [245, 208, 76]; // gold ore glint
+                            }
+                        }
+                        BuildingKind::None => {}
+                    }
+
+                    // Crisp 1px faction territory outline
+                    if is_border
+                        && ((sx == 0 && (x == 0 || world.owner[idx - 1] != owner))
+                            || (sx == 2 && (x + 1 >= WORLD_W || world.owner[idx + 1] != owner))
+                            || (sy == 0 && (y == 0 || world.owner[idx - WORLD_W] != owner))
+                            || (sy == 2 && (y + 1 >= WORLD_H || world.owner[idx + WORLD_W] != owner)))
+                    {
+                        col = blend_rgb(col, border_col, 0.78);
+                    }
+
+                    // Animated fire overlay
+                    if fire > 0 {
+                        let flicker = (x * 5 + y * 3 + anim_tick + sx + sy) % 3;
+                        col = match flicker {
+                            0 => [255, 236, 98],
+                            1 => [255, 128, 28],
+                            _ => [228, 56, 22],
+                        };
+                    }
+
+                    put_px(data, px0 + sx, py0 + sy, col);
+                }
+            }
+        }
+    }
+
+    // 2. Render living units (crisp pixel sprites + trait halos + combat flashes)
+    for u in &world.units {
+        let cx = (u.x * PX_PER_TILE as f32) as i32;
+        let cy = (u.y * PX_PER_TILE as f32) as i32;
+        let head_col = if u.attack_flash > 0 {
+            [255, 255, 255]
+        } else {
+            u.race.color()
+        };
+        let tunic_col = if let Some(kid) = u.kingdom_id {
+            if (kid as usize) < k_colors.len() {
+                k_colors[kid as usize]
+            } else {
+                [210, 210, 210]
+            }
+        } else {
+            [180, 174, 164]
+        };
+
+        // Dark 1px outline/shadow beneath feet
+        put_px_i32(data, cx, cy + 2, [20, 20, 20]);
+        // Tunic body
+        put_px_i32(data, cx, cy + 1, tunic_col);
+        put_px_i32(data, cx - 1, cy + 1, tunic_col);
+        put_px_i32(data, cx + 1, cy + 1, tunic_col);
+        // Head
+        put_px_i32(data, cx, cy, head_col);
+
+        // Trait crown indicator (Gold = Genius/Blessed, Violet = Cursed/Stupid)
+        if u.traits.has(Traits::GENIUS) || u.traits.has(Traits::BLESSED) {
+            put_px_i32(data, cx, cy - 1, [255, 234, 96]);
+        } else if u.traits.has(Traits::CURSED) || u.traits.has(Traits::STUPID) {
+            put_px_i32(data, cx, cy - 1, [196, 102, 245]);
+        }
+
+        // Tiny pixel speech indicator above actively chatting civilian
+        if chat
+            .active_bubble
+            .as_ref()
+            .map(|b| b.speaker_id == u.id)
+            .unwrap_or(false)
+        {
+            for dx in -1..=1 {
+                put_px_i32(data, cx + dx, cy - 3, [255, 255, 245]);
+                put_px_i32(data, cx + dx, cy - 2, [255, 255, 245]);
+            }
+            put_px_i32(data, cx, cy - 1, [255, 255, 245]);
+        }
+
+        // Selected unit highlight ring
+        if sandbox.selected_unit == Some(u.id) {
+            for d in -2..=2 {
+                put_px_i32(data, cx + d, cy - 2, [255, 255, 255]);
+                put_px_i32(data, cx + d, cy + 3, [255, 255, 255]);
+                put_px_i32(data, cx - 2, cy + d, [255, 255, 255]);
+                put_px_i32(data, cx + 2, cy + d, [255, 255, 255]);
+            }
+        }
+    }
+
+    // 3. Render transient blast / spell shockwave rings
+    for b in &world.blasts {
+        let p = (b.age / b.duration).clamp(0.0, 1.0);
+        let r_px = (b.max_radius * p * PX_PER_TILE as f32).max(2.0);
+        let cx = b.x * PX_PER_TILE as f32;
+        let cy = b.y * PX_PER_TILE as f32;
+        let steps = (r_px * 6.5) as usize;
+        for s in 0..steps.max(16) {
+            let a = (s as f32 / steps.max(16) as f32) * std::f32::consts::TAU;
+            let px = (cx + a.cos() * r_px) as i32;
+            let py = (cy + a.sin() * r_px) as i32;
+            put_px_i32(data, px, py, b.color);
+            put_px_i32(data, px + 1, py, b.color);
+        }
+    }
+
+    // 4. Render hover brush preview ring
+    if let Some((hx, hy)) = sandbox.hover_tile {
+        let r_px = (sandbox.brush_radius.max(1) * PX_PER_TILE as i32) as f32;
+        let cx = (hx as f32 + 0.5) * PX_PER_TILE as f32;
+        let cy = (hy as f32 + 0.5) * PX_PER_TILE as f32;
+        let steps = (r_px * 5.0).max(20.0) as usize;
+        for s in 0..steps {
+            let a = (s as f32 / steps as f32) * std::f32::consts::TAU;
+            let px = (cx + a.cos() * r_px) as i32;
+            let py = (cy + a.sin() * r_px) as i32;
+            put_px_i32(data, px, py, [255, 255, 255]);
+        }
+    }
+}
+
+#[inline]
+fn put_px(data: &mut [u8], x: usize, y: usize, col: [u8; 3]) {
+    let i = (y * TEX_W + x) * 4;
+    if i + 3 < data.len() {
+        data[i] = col[0];
+        data[i + 1] = col[1];
+        data[i + 2] = col[2];
+        data[i + 3] = 255;
+    }
+}
+
+#[inline]
+fn put_px_i32(data: &mut [u8], x: i32, y: i32, col: [u8; 3]) {
+    if x >= 0 && y >= 0 && (x as usize) < TEX_W && (y as usize) < TEX_H {
+        put_px(data, x as usize, y as usize, col);
+    }
+}
+
+#[inline]
+fn clamp_u8(v: i16) -> u8 {
+    v.clamp(0, 255) as u8
+}
+
+#[inline]
+fn blend_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let inv = 1.0 - t;
+    [
+        (a[0] as f32 * inv + b[0] as f32 * t) as u8,
+        (a[1] as f32 * inv + b[1] as f32 * t) as u8,
+        (a[2] as f32 * inv + b[2] as f32 * t) as u8,
+    ]
+}

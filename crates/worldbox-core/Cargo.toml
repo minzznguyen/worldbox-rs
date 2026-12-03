@@ -1,0 +1,5 @@
+[package]
+name = "worldbox-core"
+version = "0.1.0"
+edition = "2021"
+description = "Pure Rust WorldBox God Simulator core: procedural worldgen, cellular automata, civilizations, traits, diplomacy, and disasters."

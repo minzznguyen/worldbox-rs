@@ -1,0 +1,126 @@
+mod chat;
+mod input;
+mod render;
+mod ui;
+
+use bevy::prelude::*;
+use worldbox_core::{GodPower, World};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerTab {
+    World,
+    Life,
+    Disasters,
+}
+
+#[derive(Resource)]
+pub struct SandboxRes {
+    pub world: World,
+    pub sim_speed: u32, // 0 = paused, 1, 3, 8
+    pub tick_accum: f32,
+    pub show_borders: bool,
+    pub active_tab: PowerTab,
+    pub active_power: GodPower,
+    pub brush_radius: i32,
+    pub hover_tile: Option<(usize, usize)>,
+    pub selected_unit: Option<u32>,
+    pub selected_kingdom: Option<u32>,
+    pub seed_counter: u64,
+    pub paint_cooldown: f32,
+}
+
+impl Default for SandboxRes {
+    fn default() -> Self {
+        Self {
+            world: World::generate(2026),
+            sim_speed: 1,
+            tick_accum: 0.0,
+            show_borders: true,
+            active_tab: PowerTab::Life,
+            active_power: GodPower::SpawnHuman,
+            brush_radius: 4,
+            hover_tile: None,
+            selected_unit: None,
+            selected_kingdom: None,
+            seed_counter: 2026,
+            paint_cooldown: 0.0,
+        }
+    }
+}
+
+fn main() {
+    App::new()
+        .insert_resource(ClearColor(Color::srgb(0.055, 0.11, 0.18)))
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "WorldBox — Rust & Bevy God Simulator".into(),
+                        canvas: Some("#bevy-canvas".into()),
+                        fit_canvas_to_parent: true,
+                        prevent_default_event_handling: true,
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(ImagePlugin::default_nearest()),
+        )
+        .init_resource::<SandboxRes>()
+        .init_resource::<chat::ChatRes>()
+        .add_systems(
+            Startup,
+            (
+                render::setup_world_canvas,
+                ui::setup_ui,
+                chat::spawn_floating_bubble,
+            )
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                ui::handle_ui_buttons,
+                input::camera_controls,
+                input::map_pointer_input,
+                step_simulation,
+                chat::drive_civilian_chat,
+                render::update_world_texture,
+                chat::position_floating_bubble,
+                ui::sync_hud,
+            )
+                .chain(),
+        )
+        .run();
+}
+
+fn step_simulation(time: Res<Time>, mut sandbox: ResMut<SandboxRes>) {
+    let dt = time.delta_secs().min(0.1);
+    sandbox.world.advance_blasts(dt);
+    if sandbox.paint_cooldown > 0.0 {
+        sandbox.paint_cooldown = (sandbox.paint_cooldown - dt).max(0.0);
+    }
+
+    if sandbox.sim_speed == 0 {
+        return;
+    }
+
+    // 20 base ticks/sec at 1x, scaling cleanly to 3x and 8x
+    let step_dt = 1.0 / (20.0 * sandbox.sim_speed as f32);
+    sandbox.tick_accum += dt;
+    let mut steps = 0;
+    while sandbox.tick_accum >= step_dt && steps < 10 {
+        sandbox.world.tick();
+        sandbox.tick_accum -= step_dt;
+        steps += 1;
+    }
+    if steps == 10 {
+        sandbox.tick_accum = 0.0;
+    }
+
+    // Clear stale selected unit if deceased
+    if let Some(uid) = sandbox.selected_unit {
+        if !sandbox.world.units.iter().any(|u| u.id == uid) {
+            sandbox.selected_unit = None;
+        }
+    }
+}
