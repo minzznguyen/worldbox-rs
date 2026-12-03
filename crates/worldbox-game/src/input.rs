@@ -41,6 +41,7 @@ pub fn camera_controls(
         sandbox.world = World::generate(sandbox.seed_counter);
         sandbox.selected_unit = None;
         sandbox.selected_kingdom = None;
+        sandbox.selected_tile = None;
     }
 
     // Zoom with wheel or +/-
@@ -118,7 +119,7 @@ pub fn map_pointer_input(
     };
 
     // Guard top HUD & bottom dock safe zones so clicking dock never paints terrain underneath
-    if over_ui || cursor.y < 60.0 || cursor.y > window.height() - 118.0 {
+    if over_ui || cursor.y < 60.0 || cursor.y > window.height() - 130.0 {
         sandbox.hover_tile = None;
         return;
     }
@@ -142,7 +143,11 @@ pub fn map_pointer_input(
     let power = sandbox.active_power;
     let is_single_click_power = matches!(
         power,
-        GodPower::Inspect | GodPower::Meteor | GodPower::Lightning | GodPower::SpiteWar
+        GodPower::Inspect
+            | GodPower::Meteor
+            | GodPower::Lightning
+            | GodPower::SpiteWar
+            | GodPower::SupplyCrate
     );
 
     let trigger = if is_single_click_power {
@@ -159,6 +164,7 @@ pub fn map_pointer_input(
     if power == GodPower::Inspect {
         let uid = sandbox.world.find_unit_near(gx as f32 + 0.5, gy as f32 + 0.5, 4.0);
         sandbox.selected_unit = uid;
+        sandbox.selected_tile = Some((gx, gy));
         let owner = sandbox.world.owner[sandbox.world.idx(gx, gy)];
         sandbox.selected_kingdom = if owner != 0 {
             Some(owner)

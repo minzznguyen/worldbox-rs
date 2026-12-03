@@ -192,11 +192,11 @@ pub fn setup_ui(mut commands: Commands) {
                         });
                 });
 
-                // Unit & Kingdom Inspector Card (visible when Inspect selects a unit or kingdom)
+                // Unit & Kingdom Inspector Card (visible when Inspect selects a unit, kingdom, or block)
                 mid.spawn((
                     InspectorPanel,
                     Node {
-                        width: Val::Px(255.0),
+                        width: Val::Px(280.0),
                         padding: UiRect::all(Val::Px(11.0)),
                         border: UiRect::all(Val::Px(1.5)),
                         flex_direction: FlexDirection::Column,
@@ -263,6 +263,11 @@ pub fn setup_ui(mut commands: Commands) {
                         })
                         .with_children(|tabs| {
                             spawn_btn(tabs, "World Terrain", UiAction::SelectTab(PowerTab::World));
+                            spawn_btn(
+                                tabs,
+                                "Minecraft Blocks",
+                                UiAction::SelectTab(PowerTab::Minecraft),
+                            );
                             spawn_btn(tabs, "Life & Traits", UiAction::SelectTab(PowerTab::Life));
                             spawn_btn(
                                 tabs,
@@ -308,6 +313,24 @@ pub fn setup_ui(mut commands: Commands) {
                 );
                 spawn_power_row(
                     dock,
+                    PowerTab::Minecraft,
+                    &[
+                        GodPower::CoalOre,
+                        GodPower::IronOre,
+                        GodPower::DiamondOre,
+                        GodPower::RedstoneOre,
+                        GodPower::Obsidian,
+                        GodPower::TNT,
+                        GodPower::Ice,
+                        GodPower::Clay,
+                        GodPower::Netherrack,
+                        GodPower::Glowstone,
+                        GodPower::SupplyCrate,
+                        GodPower::Inspect,
+                    ],
+                );
+                spawn_power_row(
+                    dock,
                     PowerTab::Life,
                     &[
                         GodPower::Inspect,
@@ -315,6 +338,7 @@ pub fn setup_ui(mut commands: Commands) {
                         GodPower::SpawnElf,
                         GodPower::SpawnOrc,
                         GodPower::SpawnDwarf,
+                        GodPower::SupplyCrate,
                         GodPower::BlessGenius,
                         GodPower::CurseIdiot,
                         GodPower::SpiteWar,
@@ -326,6 +350,7 @@ pub fn setup_ui(mut commands: Commands) {
                     &[
                         GodPower::Rain,
                         GodPower::Fire,
+                        GodPower::TNT,
                         GodPower::Lightning,
                         GodPower::Meteor,
                     ],
@@ -356,7 +381,7 @@ fn spawn_power_row(parent: &mut ChildBuilder, tab: PowerTab, powers: &[GodPower]
                 justify_content: JustifyContent::Center,
                 column_gap: Val::Px(6.0),
                 row_gap: Val::Px(5.0),
-                display: if tab == PowerTab::Life {
+                display: if tab == PowerTab::Minecraft {
                     Display::Flex
                 } else {
                     Display::None
@@ -416,6 +441,7 @@ pub fn handle_ui_buttons(
                 sandbox.world = World::generate(sandbox.seed_counter);
                 sandbox.selected_unit = None;
                 sandbox.selected_kingdom = None;
+                sandbox.selected_tile = None;
                 chat.log.clear();
                 chat.active_bubble = None;
                 chat.last_quote_by_unit.clear();
@@ -425,6 +451,7 @@ pub fn handle_ui_buttons(
                 sandbox.active_tab = tab;
                 sandbox.active_power = match tab {
                     PowerTab::World => GodPower::RaiseLand,
+                    PowerTab::Minecraft => GodPower::DiamondOre,
                     PowerTab::Life => GodPower::SpawnHuman,
                     PowerTab::Disasters => GodPower::Meteor,
                 };
@@ -549,7 +576,9 @@ pub fn sync_hud(
     }
 
     // Update Inspector Panel
-    let show_inspector = sandbox.selected_unit.is_some() || sandbox.selected_kingdom.is_some();
+    let show_inspector = sandbox.selected_unit.is_some()
+        || sandbox.selected_kingdom.is_some()
+        || sandbox.selected_tile.is_some();
     if let Ok(mut vis) = insp_vis_q.get_single_mut() {
         *vis = if show_inspector {
             Visibility::Visible
@@ -563,14 +592,16 @@ pub fn sync_hud(
             if let Some(uid) = sandbox.selected_unit {
                 if let Some(u) = world.units.iter().find(|u| u.id == uid) {
                     out.push_str(&format!(
-                        "{} ({})\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nTraits: {}\n",
+                        "{} ({})\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nTraits: {}\nItems ({}): {}\n",
                         u.name,
                         u.race.name(),
                         u.age_years(),
                         u.hp,
                         u.max_hp,
                         u.kills,
-                        u.traits.summary()
+                        u.traits.summary(),
+                        u.inventory.item_count(),
+                        u.inventory.summary()
                     ));
                     if let Some(quote) = chat.last_quote_by_unit.get(&u.id) {
                         out.push_str(&format!("Last said: \"{}\"\n", quote));
@@ -589,17 +620,32 @@ pub fn sync_hud(
                         format!("At War ({})", k.at_war_with.len())
                     };
                     out.push_str(&format!(
-                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}\nFood {:.0} | Wood {:.0} | Gold {:.0}\nDiplomacy: {}",
+                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDia {:.0} | Red {:.0} | Obs {:.0} | Glow {:.0}\nDiplomacy: {}",
                         k.name,
                         k.race.name(),
                         pop,
                         k.tech_level,
+                        k.items_crafted,
                         k.food,
                         k.wood,
+                        k.stone,
+                        k.coal,
+                        k.iron,
                         k.gold,
+                        k.diamond,
+                        k.redstone,
+                        k.obsidian,
+                        k.glowstone,
                         war_status
                     ));
                 }
+            }
+            if let Some((tx, ty)) = sandbox.selected_tile {
+                if !out.is_empty() {
+                    out.push_str("\n");
+                }
+                let t = world.tile(tx, ty);
+                out.push_str(&format!("Block ({},{}): {}", tx, ty, t.name()));
             }
             **text = out;
         }

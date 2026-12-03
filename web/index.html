@@ -107,10 +107,12 @@
       if (data.fire) return `Quick ${friend}, grab water before the flames spread!`;
       if (data.war) return `Stay sharp ${friend}, our warriors march for ${town}!`;
       const pool = [
-        `Hey ${friend}, the fields around ${town} look healthy today!`,
-        `Did you see the new timber roof going up, ${friend}?`,
-        `Good work today ${friend}, the storehouse is filling fast.`,
-        `Peaceful breeze across ${town} today, right ${friend}?`,
+        `Hey ${friend}, I just mined fresh Iron Ore near ${town}!`,
+        `Watch out ${friend}, keep sparks away from the TNT blocks!`,
+        `My new Diamond Pickaxe slices straight through Obsidian, ${friend}!`,
+        `I packed a Water Bucket and Golden Apple just in case, ${friend}.`,
+        `Did you see the Glowstone lanterns lighting up ${town}, ${friend}?`,
+        `Our forge crafted a shiny Iron Sword and Shield today, ${friend}!`,
       ];
       return pool[Math.floor(Math.random() * pool.length)];
     }

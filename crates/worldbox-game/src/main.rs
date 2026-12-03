@@ -9,6 +9,7 @@ use worldbox_core::{GodPower, World};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerTab {
     World,
+    Minecraft,
     Life,
     Disasters,
 }
@@ -25,6 +26,7 @@ pub struct SandboxRes {
     pub hover_tile: Option<(usize, usize)>,
     pub selected_unit: Option<u32>,
     pub selected_kingdom: Option<u32>,
+    pub selected_tile: Option<(usize, usize)>,
     pub seed_counter: u64,
     pub paint_cooldown: f32,
 }
@@ -36,12 +38,13 @@ impl Default for SandboxRes {
             sim_speed: 1,
             tick_accum: 0.0,
             show_borders: true,
-            active_tab: PowerTab::Life,
-            active_power: GodPower::SpawnHuman,
+            active_tab: PowerTab::Minecraft,
+            active_power: GodPower::DiamondOre,
             brush_radius: 4,
             hover_tile: None,
             selected_unit: None,
             selected_kingdom: None,
+            selected_tile: None,
             seed_counter: 2026,
             paint_cooldown: 0.0,
         }

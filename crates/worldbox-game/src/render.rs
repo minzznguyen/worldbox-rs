@@ -139,6 +139,59 @@ pub fn update_world_texture(
                     clamp_u8(164 + grain),
                     clamp_u8(72 + grain),
                 ],
+                // 10 Minecraft-inspired elements
+                TileKind::CoalOre => [
+                    clamp_u8(116 + grain * 2),
+                    clamp_u8(116 + grain * 2),
+                    clamp_u8(120 + grain * 2),
+                ],
+                TileKind::IronOre => [
+                    clamp_u8(124 + grain * 2),
+                    clamp_u8(120 + grain * 2),
+                    clamp_u8(118 + grain * 2),
+                ],
+                TileKind::DiamondOre => [
+                    clamp_u8(98 + grain * 2),
+                    clamp_u8(108 + grain * 2),
+                    clamp_u8(122 + grain * 2),
+                ],
+                TileKind::RedstoneOre => [
+                    clamp_u8(112 + grain * 2),
+                    clamp_u8(102 + grain * 2),
+                    clamp_u8(106 + grain * 2),
+                ],
+                TileKind::Obsidian => [
+                    clamp_u8(34 + grain),
+                    clamp_u8(22 + grain),
+                    clamp_u8(54 + grain * 2),
+                ],
+                TileKind::TNT => [210, 48, 36],
+                TileKind::Ice => {
+                    let glint = if ((x + y + anim_tick) % 17) == 0 { 16 } else { 0 };
+                    [
+                        clamp_u8(152 + glint + grain),
+                        clamp_u8(214 + glint + grain),
+                        clamp_u8(246 + grain),
+                    ]
+                }
+                TileKind::Clay => [
+                    clamp_u8(154 + grain * 2),
+                    clamp_u8(164 + grain * 2),
+                    clamp_u8(178 + grain * 2),
+                ],
+                TileKind::Netherrack => [
+                    clamp_u8(124 + grain * 3),
+                    clamp_u8(46 + grain * 2),
+                    clamp_u8(46 + grain * 2),
+                ],
+                TileKind::Glowstone => {
+                    let pulse = (((x + y + anim_tick) % 4) as i16) * 8;
+                    [
+                        clamp_u8(242 + pulse / 2),
+                        clamp_u8(194 + pulse),
+                        clamp_u8(88 + pulse),
+                    ]
+                }
             };
 
             // Kingdom territory tint & edge border
@@ -185,6 +238,59 @@ pub fn update_world_texture(
                                 col = [156, 124, 52]; // crop furrow
                             }
                         }
+                        TileKind::CoalOre => {
+                            if (sx == 1 && sy == 1) || (sx == 0 && sy == 2) || (sx == 2 && sy == 0) {
+                                col = [28, 28, 32]; // black coal flecks
+                            }
+                        }
+                        TileKind::IronOre => {
+                            if (sx == 1 && sy == 1) || (sx == 2 && sy == 0) || (sx == 0 && sy == 2) {
+                                col = [218, 184, 152]; // raw iron ore specks
+                            }
+                        }
+                        TileKind::DiamondOre => {
+                            if (sx == 1 && sy == 1) || (sx == 2 && sy == 0) {
+                                let sparkle = if (x + y + anim_tick) % 5 == 0 { 255 } else { 236 };
+                                col = [66, sparkle, 248]; // bright cyan diamond crystals
+                            }
+                        }
+                        TileKind::RedstoneOre => {
+                            if (sx == 1 && sy == 1) || (sx == 0 && sy == 0) || (sx == 2 && sy == 2) {
+                                let glow = if (x + y + anim_tick) % 3 == 0 { 255 } else { 215 };
+                                col = [glow, 32, 42]; // pulsing redstone dust
+                            }
+                        }
+                        TileKind::Obsidian => {
+                            if sx == 1 && sy == 0 {
+                                col = [74, 42, 114]; // volcanic purple sheen
+                            } else if sx == 2 && sy == 2 {
+                                col = [18, 12, 28];
+                            }
+                        }
+                        TileKind::TNT => {
+                            if sy == 1 {
+                                col = if sx == 1 { [56, 22, 22] } else { [242, 238, 230] };
+                            } else if sx == 1 {
+                                col = [176, 36, 28];
+                            }
+                        }
+                        TileKind::Ice => {
+                            if (sx == 0 && sy == 0) || (sx == 1 && sy == 1) {
+                                col = [212, 242, 255]; // frosted sheen
+                            }
+                        }
+                        TileKind::Netherrack => {
+                            if (sx == 0 && sy == 1) || (sx == 2 && sy == 0) {
+                                col = [86, 28, 28];
+                            }
+                        }
+                        TileKind::Glowstone => {
+                            if sx == 1 && sy == 1 {
+                                col = [255, 246, 176]; // luminous core
+                            } else if sx == 0 && sy == 2 {
+                                col = [184, 126, 44];
+                            }
+                        }
                         _ => {}
                     }
 
@@ -220,6 +326,15 @@ pub fn update_world_texture(
                         BuildingKind::OreDeposit => {
                             if (sx == 1 && sy == 1) || (sx == 2 && sy == 0) {
                                 col = [245, 208, 76]; // gold ore glint
+                            }
+                        }
+                        BuildingKind::Forge => {
+                            if sx == 1 && sy == 1 {
+                                col = [255, 142, 38]; // glowing Minecraft furnace!
+                            } else if sy == 0 {
+                                col = [92, 96, 108]; // slate roof
+                            } else {
+                                col = [132, 134, 140]; // cobblestone forge walls
                             }
                         }
                         BuildingKind::None => {}
@@ -278,6 +393,19 @@ pub fn update_world_texture(
         put_px_i32(data, cx + 1, cy + 1, tunic_col);
         // Head
         put_px_i32(data, cx, cy, head_col);
+
+        // Minecraft item pixel indicators (Diamond/Iron weapon, Shield, Torch)
+        if u.inventory.has_diamond_gear() {
+            put_px_i32(data, cx + 1, cy, [74, 244, 248]); // cyan diamond glint
+        } else if u.inventory.has_iron_gear() {
+            put_px_i32(data, cx + 1, cy, [218, 226, 236]); // steel iron glint
+        }
+        if u.inventory.has_shield() {
+            put_px_i32(data, cx - 1, cy, [186, 134, 72]); // oak & iron shield
+        }
+        if u.inventory.has_torch() {
+            put_px_i32(data, cx + 1, cy - 1, [255, 214, 74]); // warm torch flame
+        }
 
         // Trait crown indicator (Gold = Genius/Blessed, Violet = Cursed/Stupid)
         if u.traits.has(Traits::GENIUS) || u.traits.has(Traits::BLESSED) {

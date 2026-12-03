@@ -18,23 +18,66 @@ pub enum TileKind {
     Lava = 7,
     Scorched = 8,
     Farmland = 9,
+    // 10 Minecraft-inspired elements
+    CoalOre = 10,
+    IronOre = 11,
+    DiamondOre = 12,
+    RedstoneOre = 13,
+    Obsidian = 14,
+    TNT = 15,
+    Ice = 16,
+    Clay = 17,
+    Netherrack = 18,
+    Glowstone = 19,
 }
 
 impl TileKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::DeepOcean => "Deep Ocean",
+            Self::ShallowWater => "Shallow Water",
+            Self::Sand => "Sand",
+            Self::Plains => "Plains",
+            Self::Forest => "Forest",
+            Self::Hills => "Hills",
+            Self::Mountain => "Mountain",
+            Self::Lava => "Lava",
+            Self::Scorched => "Scorched Earth",
+            Self::Farmland => "Farmland",
+            Self::CoalOre => "Coal Ore",
+            Self::IronOre => "Iron Ore",
+            Self::DiamondOre => "Diamond Ore",
+            Self::RedstoneOre => "Redstone Ore",
+            Self::Obsidian => "Obsidian",
+            Self::TNT => "TNT Block",
+            Self::Ice => "Ice",
+            Self::Clay => "Clay",
+            Self::Netherrack => "Netherrack",
+            Self::Glowstone => "Glowstone",
+        }
+    }
+
     pub fn is_walkable(self) -> bool {
         !matches!(self, Self::DeepOcean | Self::Mountain | Self::Lava)
     }
 
     pub fn is_buildable(self) -> bool {
-        matches!(self, Self::Plains | Self::Sand | Self::Farmland)
+        matches!(self, Self::Plains | Self::Sand | Self::Farmland | Self::Clay)
     }
 
     pub fn is_flammable(self) -> bool {
-        matches!(self, Self::Plains | Self::Forest | Self::Farmland)
+        matches!(
+            self,
+            Self::Plains | Self::Forest | Self::Farmland | Self::TNT | Self::Netherrack
+        )
     }
 
     pub fn is_water(self) -> bool {
         matches!(self, Self::DeepOcean | Self::ShallowWater)
+    }
+
+    pub fn is_blast_resistant(self) -> bool {
+        matches!(self, Self::Obsidian | Self::DeepOcean | Self::Mountain)
     }
 }
 
@@ -46,6 +89,260 @@ pub enum BuildingKind {
     House = 2,
     Watchtower = 3,
     OreDeposit = 4,
+    Forge = 5,
+}
+
+/// 20 Minecraft-inspired items that civilians can craft, equip, and actively use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ItemKind {
+    // Weapons (5)
+    WoodenSword = 0,
+    StoneSword = 1,
+    IronSword = 2,
+    DiamondSword = 3,
+    Bow = 4,
+    // Tools (4)
+    WoodenPickaxe = 5,
+    IronPickaxe = 6,
+    DiamondPickaxe = 7,
+    IronAxe = 8,
+    // Armor & Offhand (4)
+    LeatherArmor = 9,
+    IronArmor = 10,
+    DiamondArmor = 11,
+    Shield = 12,
+    // Utility Gear (3)
+    Torch = 13,
+    WaterBucket = 14,
+    Compass = 15,
+    // Consumables & Active Relics (4)
+    Bread = 16,
+    GoldenApple = 17,
+    HealingPotion = 18,
+    EnderPearl = 19,
+}
+
+impl ItemKind {
+    pub const ALL: [ItemKind; 20] = [
+        Self::WoodenSword,
+        Self::StoneSword,
+        Self::IronSword,
+        Self::DiamondSword,
+        Self::Bow,
+        Self::WoodenPickaxe,
+        Self::IronPickaxe,
+        Self::DiamondPickaxe,
+        Self::IronAxe,
+        Self::LeatherArmor,
+        Self::IronArmor,
+        Self::DiamondArmor,
+        Self::Shield,
+        Self::Torch,
+        Self::WaterBucket,
+        Self::Compass,
+        Self::Bread,
+        Self::GoldenApple,
+        Self::HealingPotion,
+        Self::EnderPearl,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::WoodenSword => "Wooden Sword",
+            Self::StoneSword => "Stone Sword",
+            Self::IronSword => "Iron Sword",
+            Self::DiamondSword => "Diamond Sword",
+            Self::Bow => "Bow",
+            Self::WoodenPickaxe => "Wooden Pickaxe",
+            Self::IronPickaxe => "Iron Pickaxe",
+            Self::DiamondPickaxe => "Diamond Pickaxe",
+            Self::IronAxe => "Iron Axe",
+            Self::LeatherArmor => "Leather Armor",
+            Self::IronArmor => "Iron Armor",
+            Self::DiamondArmor => "Diamond Armor",
+            Self::Shield => "Shield",
+            Self::Torch => "Torch",
+            Self::WaterBucket => "Water Bucket",
+            Self::Compass => "Compass",
+            Self::Bread => "Bread",
+            Self::GoldenApple => "Golden Apple",
+            Self::HealingPotion => "Healing Potion",
+            Self::EnderPearl => "Ender Pearl",
+        }
+    }
+
+    pub fn tier(self) -> u8 {
+        match self {
+            Self::WoodenSword | Self::WoodenPickaxe | Self::LeatherArmor | Self::Torch | Self::Bread => 1,
+            Self::StoneSword | Self::IronAxe | Self::WaterBucket | Self::HealingPotion => 2,
+            Self::IronSword | Self::Bow | Self::IronPickaxe | Self::IronArmor | Self::Shield | Self::Compass | Self::EnderPearl => 3,
+            Self::DiamondSword | Self::DiamondPickaxe | Self::DiamondArmor | Self::GoldenApple => 4,
+        }
+    }
+
+    pub fn attack_bonus(self) -> f32 {
+        match self {
+            Self::WoodenSword => 4.0,
+            Self::StoneSword => 8.0,
+            Self::Bow => 11.0,
+            Self::IronSword => 14.0,
+            Self::DiamondSword => 24.0,
+            Self::IronAxe => 6.0,
+            _ => 0.0,
+        }
+    }
+
+    pub fn defense_reduction(self) -> f32 {
+        match self {
+            Self::LeatherArmor => 0.15,
+            Self::IronArmor => 0.32,
+            Self::DiamondArmor => 0.50,
+            _ => 0.0,
+        }
+    }
+
+    pub fn mining_multiplier(self) -> f32 {
+        match self {
+            Self::WoodenPickaxe => 1.5,
+            Self::IronPickaxe => 2.2,
+            Self::DiamondPickaxe => 3.2,
+            _ => 1.0,
+        }
+    }
+
+    pub fn wood_multiplier(self) -> f32 {
+        match self {
+            Self::IronAxe => 2.5,
+            Self::DiamondPickaxe => 1.3,
+            _ => 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Inventory {
+    pub weapon: Option<ItemKind>,
+    pub tool: Option<ItemKind>,
+    pub armor: Option<ItemKind>,
+    pub offhand: Option<ItemKind>,
+    pub utility: Option<ItemKind>,
+    pub consumable: Option<ItemKind>,
+}
+
+impl Inventory {
+    pub fn equip(&mut self, item: ItemKind) -> bool {
+        let slot = match item {
+            ItemKind::WoodenSword
+            | ItemKind::StoneSword
+            | ItemKind::IronSword
+            | ItemKind::DiamondSword
+            | ItemKind::Bow => &mut self.weapon,
+            ItemKind::WoodenPickaxe
+            | ItemKind::IronPickaxe
+            | ItemKind::DiamondPickaxe
+            | ItemKind::IronAxe => &mut self.tool,
+            ItemKind::LeatherArmor | ItemKind::IronArmor | ItemKind::DiamondArmor => {
+                &mut self.armor
+            }
+            ItemKind::Shield => &mut self.offhand,
+            ItemKind::Torch | ItemKind::WaterBucket | ItemKind::Compass => &mut self.utility,
+            ItemKind::Bread
+            | ItemKind::GoldenApple
+            | ItemKind::HealingPotion
+            | ItemKind::EnderPearl => &mut self.consumable,
+        };
+
+        let should_equip = match *slot {
+            None => true,
+            Some(existing) => item.tier() > existing.tier(),
+        };
+        if should_equip {
+            *slot = Some(item);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn item_count(&self) -> usize {
+        [
+            self.weapon,
+            self.tool,
+            self.armor,
+            self.offhand,
+            self.utility,
+            self.consumable,
+        ]
+        .iter()
+        .filter(|s| s.is_some())
+        .count()
+    }
+
+    pub fn pickaxe_tier(&self) -> u8 {
+        match self.tool {
+            Some(ItemKind::WoodenPickaxe) => 1,
+            Some(ItemKind::IronPickaxe) => 2,
+            Some(ItemKind::DiamondPickaxe) => 3,
+            _ => 0,
+        }
+    }
+
+    pub fn has_bow(&self) -> bool {
+        self.weapon == Some(ItemKind::Bow)
+    }
+
+    pub fn has_shield(&self) -> bool {
+        self.offhand == Some(ItemKind::Shield)
+    }
+
+    pub fn has_torch(&self) -> bool {
+        self.utility == Some(ItemKind::Torch)
+    }
+
+    pub fn has_water_bucket(&self) -> bool {
+        self.utility == Some(ItemKind::WaterBucket)
+    }
+
+    pub fn has_compass(&self) -> bool {
+        self.utility == Some(ItemKind::Compass)
+    }
+
+    pub fn has_fire_resist(&self) -> bool {
+        self.armor == Some(ItemKind::DiamondArmor)
+    }
+
+    pub fn has_diamond_gear(&self) -> bool {
+        matches!(self.weapon, Some(ItemKind::DiamondSword))
+            || matches!(self.tool, Some(ItemKind::DiamondPickaxe))
+            || matches!(self.armor, Some(ItemKind::DiamondArmor))
+    }
+
+    pub fn has_iron_gear(&self) -> bool {
+        matches!(self.weapon, Some(ItemKind::IronSword))
+            || matches!(self.tool, Some(ItemKind::IronPickaxe | ItemKind::IronAxe))
+            || matches!(self.armor, Some(ItemKind::IronArmor))
+    }
+
+    pub fn summary(&self) -> String {
+        let items: Vec<&'static str> = [
+            self.weapon,
+            self.tool,
+            self.armor,
+            self.offhand,
+            self.utility,
+            self.consumable,
+        ]
+        .into_iter()
+        .flatten()
+        .map(ItemKind::name)
+        .collect();
+        if items.is_empty() {
+            "None".to_string()
+        } else {
+            items.join(", ")
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -178,6 +475,7 @@ pub struct Unit {
     pub age_ticks: u32,
     pub kills: u32,
     pub traits: Traits,
+    pub inventory: Inventory,
     pub action_cooldown: u16,
     pub attack_flash: u8,
 }
@@ -198,11 +496,16 @@ impl Unit {
         if self.traits.has(Traits::CURSED) {
             sp *= 0.72;
         }
+        if self.inventory.has_compass() {
+            sp *= 1.20;
+        }
         sp
     }
 
     pub fn attack_damage(&self, tech_level: u32) -> f32 {
-        let mut dmg = self.race.base_atk() + (tech_level as f32) * 3.0;
+        let weapon_bonus = self.inventory.weapon.map(ItemKind::attack_bonus).unwrap_or(0.0);
+        let tool_bonus = self.inventory.tool.map(ItemKind::attack_bonus).unwrap_or(0.0);
+        let mut dmg = self.race.base_atk() + (tech_level as f32) * 3.0 + weapon_bonus + tool_bonus;
         if self.traits.has(Traits::STRONG) {
             dmg *= 1.4;
         }
@@ -218,6 +521,23 @@ impl Unit {
         dmg
     }
 
+    pub fn attack_range(&self) -> f32 {
+        if self.inventory.has_bow() {
+            7.5
+        } else {
+            2.4
+        }
+    }
+
+    pub fn damage_multiplier(&self) -> f32 {
+        let reduction = self
+            .inventory
+            .armor
+            .map(ItemKind::defense_reduction)
+            .unwrap_or(0.0);
+        (1.0 - reduction).max(0.25)
+    }
+
     pub fn tech_contribution(&self) -> f32 {
         let mut rate = 1.0;
         if self.traits.has(Traits::GENIUS) {
@@ -228,6 +548,9 @@ impl Unit {
         }
         if self.traits.has(Traits::BLESSED) {
             rate *= 1.35;
+        }
+        if self.inventory.has_torch() {
+            rate *= 1.25;
         }
         rate
     }
@@ -244,6 +567,14 @@ pub struct Kingdom {
     pub wood: f32,
     pub stone: f32,
     pub gold: f32,
+    pub coal: f32,
+    pub iron: f32,
+    pub diamond: f32,
+    pub redstone: f32,
+    pub obsidian: f32,
+    pub clay: f32,
+    pub glowstone: f32,
+    pub items_crafted: u32,
     pub tech_level: u32,
     pub tech_xp: f32,
     pub at_war_with: Vec<u32>,
@@ -297,6 +628,18 @@ pub enum GodPower {
     Sand,
     ForestSeeds,
     OreDeposit,
+    // Minecraft Elements (10 elements + Supply Crate)
+    CoalOre,
+    IronOre,
+    DiamondOre,
+    RedstoneOre,
+    Obsidian,
+    TNT,
+    Ice,
+    Clay,
+    Netherrack,
+    Glowstone,
+    SupplyCrate,
     // Civilizations & traits
     SpawnHuman,
     SpawnElf,
@@ -321,7 +664,18 @@ impl GodPower {
             Self::Mountain => "Mountain",
             Self::Sand => "Sand",
             Self::ForestSeeds => "Forest",
-            Self::OreDeposit => "Ore",
+            Self::OreDeposit => "Gold Ore",
+            Self::CoalOre => "Coal Ore",
+            Self::IronOre => "Iron Ore",
+            Self::DiamondOre => "Diamond",
+            Self::RedstoneOre => "Redstone",
+            Self::Obsidian => "Obsidian",
+            Self::TNT => "TNT",
+            Self::Ice => "Ice",
+            Self::Clay => "Clay",
+            Self::Netherrack => "Netherrack",
+            Self::Glowstone => "Glowstone",
+            Self::SupplyCrate => "Item Chest",
             Self::SpawnHuman => "Human",
             Self::SpawnElf => "Elf",
             Self::SpawnOrc => "Orc",
@@ -408,26 +762,51 @@ impl World {
                 let moist = fbm(x as f32 * 0.07 + mx, y as f32 * 0.07 + my, seed ^ 0x55AA);
 
                 let idx = y * WORLD_W + x;
+                let polar = ny.abs() > 0.78;
                 let tile = if elev < 0.35 {
                     TileKind::DeepOcean
                 } else if elev < 0.44 {
-                    TileKind::ShallowWater
+                    if polar && rng.chance(0.45) {
+                        TileKind::Ice
+                    } else {
+                        TileKind::ShallowWater
+                    }
                 } else if elev < 0.485 {
-                    TileKind::Sand
+                    if polar {
+                        TileKind::Ice
+                    } else if moist > 0.62 && rng.chance(0.42) {
+                        TileKind::Clay
+                    } else {
+                        TileKind::Sand
+                    }
                 } else if elev < 0.69 {
-                    if moist > 0.53 {
+                    if polar && rng.chance(0.28) {
+                        TileKind::Ice
+                    } else if moist > 0.53 {
                         TileKind::Forest
                     } else {
                         TileKind::Plains
                     }
                 } else if elev < 0.79 {
-                    TileKind::Hills
+                    if rng.chance(0.11) {
+                        TileKind::CoalOre
+                    } else if rng.chance(0.09) {
+                        TileKind::IronOre
+                    } else if rng.chance(0.04) {
+                        TileKind::RedstoneOre
+                    } else if rng.chance(0.025) {
+                        TileKind::DiamondOre
+                    } else if rng.chance(0.015) {
+                        TileKind::Glowstone
+                    } else {
+                        TileKind::Hills
+                    }
                 } else {
                     TileKind::Mountain
                 };
                 tiles[idx] = tile;
 
-                if tile == TileKind::Hills && rng.chance(0.08) {
+                if tile == TileKind::Hills && rng.chance(0.07) {
                     buildings[idx] = BuildingKind::OreDeposit;
                 }
             }
@@ -616,6 +995,7 @@ impl World {
             age_ticks: 0,
             kills: 0,
             traits,
+            inventory: Inventory::default(),
             action_cooldown: 10,
             attack_flash: 0,
         });
@@ -635,6 +1015,16 @@ impl World {
             | GodPower::Sand
             | GodPower::ForestSeeds
             | GodPower::OreDeposit
+            | GodPower::CoalOre
+            | GodPower::IronOre
+            | GodPower::DiamondOre
+            | GodPower::RedstoneOre
+            | GodPower::Obsidian
+            | GodPower::TNT
+            | GodPower::Ice
+            | GodPower::Clay
+            | GodPower::Netherrack
+            | GodPower::Glowstone
             | GodPower::Rain
             | GodPower::Fire => {
                 for dy in -r..=r {
@@ -699,10 +1089,58 @@ impl World {
                                     self.buildings[idx] = BuildingKind::OreDeposit;
                                 }
                             }
+                            GodPower::CoalOre => {
+                                self.tiles[idx] = TileKind::CoalOre;
+                                self.buildings[idx] = BuildingKind::None;
+                                self.fire[idx] = 0;
+                            }
+                            GodPower::IronOre => {
+                                self.tiles[idx] = TileKind::IronOre;
+                                self.buildings[idx] = BuildingKind::None;
+                                self.fire[idx] = 0;
+                            }
+                            GodPower::DiamondOre => {
+                                self.tiles[idx] = TileKind::DiamondOre;
+                                self.buildings[idx] = BuildingKind::None;
+                                self.fire[idx] = 0;
+                            }
+                            GodPower::RedstoneOre => {
+                                self.tiles[idx] = TileKind::RedstoneOre;
+                                self.buildings[idx] = BuildingKind::None;
+                                self.fire[idx] = 0;
+                            }
+                            GodPower::Obsidian => {
+                                self.tiles[idx] = TileKind::Obsidian;
+                                self.buildings[idx] = BuildingKind::None;
+                                self.fire[idx] = 0;
+                            }
+                            GodPower::TNT => {
+                                self.tiles[idx] = TileKind::TNT;
+                                self.buildings[idx] = BuildingKind::None;
+                                self.fire[idx] = 0;
+                            }
+                            GodPower::Ice => {
+                                self.tiles[idx] = TileKind::Ice;
+                                self.fire[idx] = 0;
+                            }
+                            GodPower::Clay => {
+                                self.tiles[idx] = TileKind::Clay;
+                                self.fire[idx] = 0;
+                            }
+                            GodPower::Netherrack => {
+                                self.tiles[idx] = TileKind::Netherrack;
+                                self.buildings[idx] = BuildingKind::None;
+                            }
+                            GodPower::Glowstone => {
+                                self.tiles[idx] = TileKind::Glowstone;
+                                self.buildings[idx] = BuildingKind::None;
+                                self.fire[idx] = 0;
+                            }
                             GodPower::Rain => {
                                 self.fire[idx] = 0;
                                 if self.tiles[idx] == TileKind::Lava {
-                                    self.tiles[idx] = TileKind::Hills;
+                                    // Minecraft physics: water/rain turns Lava into Obsidian!
+                                    self.tiles[idx] = TileKind::Obsidian;
                                 } else if self.tiles[idx] == TileKind::Scorched
                                     && self.rng.chance(0.45)
                                 {
@@ -716,7 +1154,12 @@ impl World {
                             }
                             GodPower::Fire => {
                                 if !self.tiles[idx].is_water() && self.rng.chance(0.65) {
-                                    self.fire[idx] = 200;
+                                    if self.tiles[idx] == TileKind::Ice {
+                                        self.tiles[idx] = TileKind::ShallowWater;
+                                        self.fire[idx] = 0;
+                                    } else {
+                                        self.fire[idx] = 200;
+                                    }
                                 }
                             }
                             _ => {}
@@ -732,6 +1175,64 @@ impl World {
                         duration: 0.35,
                         color: [105, 195, 255],
                     });
+                } else if power == GodPower::Glowstone {
+                    self.blasts.push(BlastEffect {
+                        x: cx as f32,
+                        y: cy as f32,
+                        max_radius: (r as f32) + 1.5,
+                        age: 0.0,
+                        duration: 0.32,
+                        color: [255, 218, 96],
+                    });
+                }
+            }
+            GodPower::SupplyCrate => {
+                // Drop a Minecraft Supply Chest that equips nearby civilians with upgraded gear & items!
+                let rf = (r as f32 + 3.0).powi(2);
+                let mut equipped_count = 0usize;
+                for i in 0..self.units.len() {
+                    let d2 =
+                        (self.units[i].x - cx as f32).powi(2) + (self.units[i].y - cy as f32).powi(2);
+                    if d2 <= rf {
+                        let pool = [
+                            ItemKind::DiamondSword,
+                            ItemKind::IronSword,
+                            ItemKind::Bow,
+                            ItemKind::DiamondPickaxe,
+                            ItemKind::IronPickaxe,
+                            ItemKind::IronAxe,
+                            ItemKind::DiamondArmor,
+                            ItemKind::IronArmor,
+                            ItemKind::Shield,
+                            ItemKind::Torch,
+                            ItemKind::WaterBucket,
+                            ItemKind::Compass,
+                            ItemKind::GoldenApple,
+                            ItemKind::HealingPotion,
+                            ItemKind::EnderPearl,
+                            ItemKind::Bread,
+                        ];
+                        for _ in 0..3 {
+                            let item = pool[self.rng.range_usize(pool.len())];
+                            if self.units[i].inventory.equip(item) {
+                                equipped_count += 1;
+                            }
+                        }
+                    }
+                }
+                self.blasts.push(BlastEffect {
+                    x: cx as f32,
+                    y: cy as f32,
+                    max_radius: r as f32 + 3.0,
+                    age: 0.0,
+                    duration: 0.45,
+                    color: [88, 240, 245],
+                });
+                if equipped_count > 0 {
+                    self.push_event(format!(
+                        "Minecraft Supply Chest equipped {} item(s)!",
+                        equipped_count
+                    ));
                 }
             }
             GodPower::SpawnHuman | GodPower::SpawnElf | GodPower::SpawnOrc | GodPower::SpawnDwarf => {
@@ -840,10 +1341,19 @@ impl World {
                         if nx >= 0 && ny >= 0 && nx < WORLD_W as isize && ny < WORLD_H as isize {
                             let idx = self.idx(nx as usize, ny as usize);
                             if !self.tiles[idx].is_water() {
-                                self.tiles[idx] = TileKind::Scorched;
-                                self.fire[idx] = 220;
-                                if dx * dx + dy * dy <= 2 {
-                                    self.buildings[idx] = BuildingKind::None;
+                                if self.tiles[idx] == TileKind::TNT {
+                                    self.fire[idx] = 255;
+                                } else if self.tiles[idx] == TileKind::Ice {
+                                    self.tiles[idx] = TileKind::ShallowWater;
+                                    self.fire[idx] = 0;
+                                } else if !self.tiles[idx].is_blast_resistant() {
+                                    if self.tiles[idx] != TileKind::Netherrack {
+                                        self.tiles[idx] = TileKind::Scorched;
+                                    }
+                                    self.fire[idx] = 220;
+                                    if dx * dx + dy * dy <= 2 {
+                                        self.buildings[idx] = BuildingKind::None;
+                                    }
                                 }
                             }
                         }
@@ -853,7 +1363,7 @@ impl World {
                 for u in &mut self.units {
                     let d2 = (u.x - cx as f32).powi(2) + (u.y - cy as f32).powi(2);
                     if d2 <= dmg_r2 {
-                        u.hp -= 75.0;
+                        u.hp -= 75.0 * u.damage_multiplier();
                         u.attack_flash = 8;
                     }
                 }
@@ -882,6 +1392,14 @@ impl World {
                             continue;
                         }
                         let idx = self.idx(nx as usize, ny as usize);
+                        if self.tiles[idx] == TileKind::Obsidian && d2 > inner2 / 2 {
+                            // Obsidian resists outer meteor shockwaves!
+                            continue;
+                        }
+                        if self.tiles[idx] == TileKind::TNT {
+                            self.fire[idx] = 255;
+                            continue;
+                        }
                         self.buildings[idx] = BuildingKind::None;
                         self.owner[idx] = 0;
                         if d2 <= inner2 {
@@ -965,12 +1483,14 @@ impl World {
         }
         let start = self.rng.range_usize(self.units.len());
         let topics = [
-            "the harvest and food",
-            "building new houses",
-            "chopping wood in the forest",
-            "weather and village news",
-            "gold mining in the hills",
-            "the kingdom and its leader",
+            "the harvest and freshly baked bread",
+            "building new houses and a forge",
+            "mining iron and coal ore in the hills",
+            "searching for rare diamond ore veins",
+            "crafting redstone compasses and shields",
+            "watching out for TNT blocks and lava",
+            "glowstone lanterns lighting up the village",
+            "trading golden apples and ender pearls",
         ];
 
         for offset in 0..self.units.len().min(24) {
@@ -1055,15 +1575,116 @@ impl World {
         self.step_kingdoms();
     }
 
+    fn detonate_tnt(&mut self, cx: usize, cy: usize) {
+        let r: isize = 4;
+        let r2 = r * r;
+        let cidx = self.idx(cx, cy);
+        self.tiles[cidx] = TileKind::Scorched;
+        self.fire[cidx] = 200;
+        self.buildings[cidx] = BuildingKind::None;
+
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let d2 = dx * dx + dy * dy;
+                if d2 > r2 {
+                    continue;
+                }
+                let nx = cx as isize + dx;
+                let ny = cy as isize + dy;
+                if nx < 0 || ny < 0 || nx >= WORLD_W as isize || ny >= WORLD_H as isize {
+                    continue;
+                }
+                let idx = self.idx(nx as usize, ny as usize);
+                if self.tiles[idx] == TileKind::TNT {
+                    // Chain-react adjacent TNT on the next tick!
+                    self.fire[idx] = 255;
+                    continue;
+                }
+                if self.tiles[idx].is_blast_resistant() {
+                    // Obsidian & Mountains withstand TNT explosions!
+                    continue;
+                }
+                self.buildings[idx] = BuildingKind::None;
+                if d2 <= 4 && !self.tiles[idx].is_water() {
+                    if self.tiles[idx] == TileKind::Ice {
+                        self.tiles[idx] = TileKind::ShallowWater;
+                        self.fire[idx] = 0;
+                    } else if self.tiles[idx] != TileKind::Netherrack {
+                        self.tiles[idx] = TileKind::Scorched;
+                        self.fire[idx] = 190;
+                    } else {
+                        self.fire[idx] = 240;
+                    }
+                } else if self.tiles[idx].is_flammable() && self.rng.chance(0.55) {
+                    self.fire[idx] = 175;
+                }
+            }
+        }
+
+        let dmg_r2 = 5.5f32 * 5.5f32;
+        for u in &mut self.units {
+            let d2 = (u.x - cx as f32).powi(2) + (u.y - cy as f32).powi(2);
+            if d2 <= dmg_r2 {
+                let falloff = 1.0 - (d2.sqrt() / 6.0).min(0.8);
+                u.hp -= 65.0 * falloff * u.damage_multiplier();
+                u.attack_flash = 8;
+            }
+        }
+
+        self.blasts.push(BlastEffect {
+            x: cx as f32,
+            y: cy as f32,
+            max_radius: 5.5,
+            age: 0.0,
+            duration: 0.48,
+            color: [255, 196, 68],
+        });
+    }
+
     fn step_environment(&mut self) {
         let len = WORLD_W * WORLD_H;
 
-        // 1. Update burning tiles & fire spread
+        // 1. Update burning tiles, fire spread, TNT chain-detonations, Obsidian cooling, Ice melting, and eternal Netherrack
         let mut new_fires: Vec<usize> = Vec::new();
+        let mut tnt_explosions: Vec<(usize, usize)> = Vec::new();
         for y in 1..(WORLD_H - 1) {
             for x in 1..(WORLD_W - 1) {
                 let idx = y * WORLD_W + x;
+                let tile = self.tiles[idx];
                 let intensity = self.fire[idx];
+
+                // TNT ignited by fire or adjacent lava detonates!
+                if tile == TileKind::TNT {
+                    let neighbors = [idx - 1, idx + 1, idx - WORLD_W, idx + WORLD_W];
+                    if intensity > 0
+                        || neighbors
+                            .iter()
+                            .any(|&n| self.tiles[n] == TileKind::Lava || self.fire[n] > 0)
+                    {
+                        if tnt_explosions.len() < 16 {
+                            tnt_explosions.push((x, y));
+                        } else {
+                            self.fire[idx] = 255;
+                        }
+                    }
+                    continue;
+                }
+
+                // Ice melts into ShallowWater when touching fire or lava
+                if tile == TileKind::Ice {
+                    let neighbors = [idx - 1, idx + 1, idx - WORLD_W, idx + WORLD_W];
+                    if intensity > 0
+                        || (self.rng.chance(0.08)
+                            && neighbors
+                                .iter()
+                                .any(|&n| self.tiles[n] == TileKind::Lava || self.fire[n] > 0))
+                    {
+                        self.tiles[idx] = TileKind::ShallowWater;
+                        self.fire[idx] = 0;
+                    }
+                    continue;
+                }
+
                 if intensity > 0 {
                     // Spread to orthogonal flammable neighbors
                     if intensity > 50 && self.rng.chance(0.055) {
@@ -1082,15 +1703,20 @@ impl World {
                         }
                     }
 
+                    // Netherrack burns forever until extinguished by Rain or a Water Bucket!
+                    if tile == TileKind::Netherrack {
+                        self.fire[idx] = intensity.max(180);
+                        continue;
+                    }
+
                     // Burn down tile / building
-                    let decay = if self.tiles[idx] == TileKind::Lava {
-                        1
-                    } else {
-                        4
-                    };
+                    let decay = if tile == TileKind::Lava { 1 } else { 4 };
                     if intensity <= decay {
                         self.fire[idx] = 0;
-                        if self.tiles[idx] != TileKind::Lava && !self.tiles[idx].is_water() {
+                        if tile != TileKind::Lava
+                            && !tile.is_water()
+                            && !tile.is_blast_resistant()
+                        {
                             self.tiles[idx] = TileKind::Scorched;
                             if matches!(
                                 self.buildings[idx],
@@ -1102,11 +1728,11 @@ impl World {
                     } else {
                         self.fire[idx] = intensity - decay;
                     }
-                } else if self.tiles[idx] == TileKind::Lava && self.rng.chance(0.02) {
-                    // Lava cools near water into Hills, or ignites adjacent land
+                } else if tile == TileKind::Lava && self.rng.chance(0.03) {
+                    // Minecraft physics: Lava cools near water into Obsidian, or ignites adjacent land!
                     let neighbors = [idx - 1, idx + 1, idx - WORLD_W, idx + WORLD_W];
                     if neighbors.iter().any(|&n| self.tiles[n].is_water()) {
-                        self.tiles[idx] = TileKind::Hills;
+                        self.tiles[idx] = TileKind::Obsidian;
                     } else {
                         let n = neighbors[self.rng.range_usize(4)];
                         if self.tiles[n].is_flammable() {
@@ -1118,6 +1744,11 @@ impl World {
         }
         for idx in new_fires {
             self.fire[idx] = 180;
+        }
+        for (tx, ty) in tnt_explosions {
+            if self.tile(tx, ty) == TileKind::TNT {
+                self.detonate_tnt(tx, ty);
+            }
         }
 
         // 2. Organic forest regrowth & scorched soil recovery (sampled for speed)
@@ -1185,12 +1816,52 @@ impl World {
                 continue;
             }
 
-            // Fire / drowning damage
+            // Fire / drowning damage (with Water Bucket firefighting & Diamond Armor fire resistance!)
             let gx = (self.units[i].x as usize).clamp(0, WORLD_W - 1);
             let gy = (self.units[i].y as usize).clamp(0, WORLD_H - 1);
             let tidx = gy * WORLD_W + gx;
+
+            // Active Water Bucket usage: extinguish fire around the civilian and cool lava to Obsidian!
+            if self.units[i].inventory.has_water_bucket() && self.units[i].action_cooldown == 0 {
+                let near_fire = self.fire[tidx] > 0
+                    || (gx > 0 && self.fire[tidx - 1] > 0)
+                    || (gx + 1 < WORLD_W && self.fire[tidx + 1] > 0)
+                    || (gy > 0 && self.fire[tidx - WORLD_W] > 0)
+                    || (gy + 1 < WORLD_H && self.fire[tidx + WORLD_W] > 0);
+                if near_fire {
+                    for dy in -2isize..=2 {
+                        for dx in -2isize..=2 {
+                            let nx = gx as isize + dx;
+                            let ny = gy as isize + dy;
+                            if nx >= 0 && ny >= 0 && nx < WORLD_W as isize && ny < WORLD_H as isize
+                            {
+                                let nidx = self.idx(nx as usize, ny as usize);
+                                self.fire[nidx] = 0;
+                                if self.tiles[nidx] == TileKind::Lava {
+                                    self.tiles[nidx] = TileKind::Obsidian;
+                                }
+                            }
+                        }
+                    }
+                    self.units[i].action_cooldown = 18;
+                    self.blasts.push(BlastEffect {
+                        x: self.units[i].x,
+                        y: self.units[i].y,
+                        max_radius: 2.8,
+                        age: 0.0,
+                        duration: 0.3,
+                        color: [72, 188, 255],
+                    });
+                }
+            }
+
             if self.fire[tidx] > 0 || self.tiles[tidx] == TileKind::Lava {
-                self.units[i].hp -= 6.0;
+                let fire_dmg = if self.units[i].inventory.has_fire_resist() {
+                    1.8
+                } else {
+                    6.0
+                };
+                self.units[i].hp -= fire_dmg;
                 self.units[i].attack_flash = 4;
             }
             if self.tiles[tidx] == TileKind::DeepOcean {
@@ -1198,6 +1869,57 @@ impl World {
             }
             if self.units[i].hp <= 0.0 {
                 continue;
+            }
+
+            // Torch & Glowstone healing / curse-warding aura
+            if self.units[i].inventory.has_torch() && self.units[i].traits.has(Traits::CURSED) {
+                self.units[i].traits.remove(Traits::CURSED);
+            }
+            if self.tiles[tidx] == TileKind::Glowstone {
+                self.units[i].traits.remove(Traits::CURSED);
+                if self.units[i].hp < self.units[i].max_hp {
+                    self.units[i].hp = (self.units[i].hp + 1.4).min(self.units[i].max_hp);
+                }
+            }
+
+            // Active consumable usage (Bread, Healing Potion, Golden Apple)
+            if let Some(cons) = self.units[i].inventory.consumable {
+                let hp_ratio = self.units[i].hp / self.units[i].max_hp.max(1.0);
+                match cons {
+                    ItemKind::Bread if hp_ratio < 0.65 => {
+                        self.units[i].hp = (self.units[i].hp + 35.0).min(self.units[i].max_hp);
+                        self.units[i].inventory.consumable = None;
+                    }
+                    ItemKind::HealingPotion if hp_ratio < 0.55 => {
+                        self.units[i].hp = (self.units[i].hp + 60.0).min(self.units[i].max_hp);
+                        self.units[i].traits.remove(Traits::CURSED);
+                        self.units[i].inventory.consumable = None;
+                        self.blasts.push(BlastEffect {
+                            x: self.units[i].x,
+                            y: self.units[i].y,
+                            max_radius: 2.0,
+                            age: 0.0,
+                            duration: 0.28,
+                            color: [255, 92, 168],
+                        });
+                    }
+                    ItemKind::GoldenApple if hp_ratio < 0.45 => {
+                        self.units[i].max_hp = (self.units[i].max_hp + 20.0).min(300.0);
+                        self.units[i].hp = (self.units[i].hp + 80.0).min(self.units[i].max_hp);
+                        self.units[i].traits.add(Traits::BLESSED);
+                        self.units[i].traits.remove(Traits::CURSED);
+                        self.units[i].inventory.consumable = None;
+                        self.blasts.push(BlastEffect {
+                            x: self.units[i].x,
+                            y: self.units[i].y,
+                            max_radius: 2.6,
+                            age: 0.0,
+                            duration: 0.36,
+                            color: [255, 224, 72],
+                        });
+                    }
+                    _ => {}
+                }
             }
 
             // Re-validate kingdom membership
@@ -1236,12 +1958,17 @@ impl World {
                 }
             }
 
-            // Check for nearby enemy unit if kingdom is at war
+            // Check for nearby enemy unit if kingdom is at war (Compass extends detection range!)
             let mut enemy_target: Option<(usize, f32, f32, f32)> = None;
             if let Some(my_k) = kid {
                 if let Some(k_ref) = self.kingdoms.iter().find(|k| k.id == my_k && k.alive) {
                     if !k_ref.at_war_with.is_empty() {
-                        let mut best_d2 = 34.0f32 * 34.0;
+                        let detect_r = if self.units[i].inventory.has_compass() {
+                            52.0f32
+                        } else {
+                            34.0f32
+                        };
+                        let mut best_d2 = detect_r * detect_r;
                         let ux = self.units[i].x;
                         let uy = self.units[i].y;
                         for (j, &(other_id, other_k, ox, oy)) in unit_snap.iter().enumerate() {
@@ -1264,9 +1991,41 @@ impl World {
 
             // Combat or marching/gathering
             if let Some((enemy_idx, ex, ey, d2)) = enemy_target {
+                // Active Ender Pearl teleportation: escape at low HP or blink onto distant enemy!
+                if self.units[i].inventory.consumable == Some(ItemKind::EnderPearl) {
+                    let low_hp = self.units[i].hp < self.units[i].max_hp * 0.35;
+                    let blink_in = !low_hp && d2 > 9.0 * 9.0 && d2 < 26.0 * 26.0;
+                    if low_hp || blink_in {
+                        let dest = if low_hp {
+                            kid.and_then(|k| self.kingdoms.iter().find(|kd| kd.id == k))
+                                .map(|kd| (kd.capital.0 as f32 + 0.5, kd.capital.1 as f32 + 0.5))
+                        } else {
+                            let tx = (ex - 1.0).clamp(2.0, (WORLD_W - 3) as f32);
+                            let ty = (ey - 1.0).clamp(2.0, (WORLD_H - 3) as f32);
+                            Some((tx, ty))
+                        };
+                        if let Some((tx, ty)) = dest {
+                            if self.tile(tx as usize, ty as usize).is_walkable() {
+                                self.units[i].x = tx;
+                                self.units[i].y = ty;
+                                self.units[i].inventory.consumable = None;
+                                self.blasts.push(BlastEffect {
+                                    x: tx,
+                                    y: ty,
+                                    max_radius: 2.5,
+                                    age: 0.0,
+                                    duration: 0.34,
+                                    color: [188, 72, 245],
+                                });
+                            }
+                        }
+                    }
+                }
+
                 self.units[i].target_x = ex;
                 self.units[i].target_y = ey;
-                if d2 <= 2.4 * 2.4 && self.units[i].action_cooldown == 0 {
+                let atk_range = self.units[i].attack_range();
+                if d2 <= atk_range * atk_range && self.units[i].action_cooldown == 0 {
                     let tech = kid
                         .and_then(|k| self.kingdoms.iter().find(|kd| kd.id == k))
                         .map(|kd| kd.tech_level)
@@ -1275,47 +2034,124 @@ impl World {
                     damage_queue.push((enemy_idx, dmg, Some(i)));
                     self.units[i].action_cooldown = 16;
                     self.units[i].attack_flash = 5;
+                    if self.units[i].inventory.has_bow() && d2 > 3.0 * 3.0 {
+                        self.blasts.push(BlastEffect {
+                            x: ex,
+                            y: ey,
+                            max_radius: 1.4,
+                            age: 0.0,
+                            duration: 0.18,
+                            color: [248, 232, 162],
+                        });
+                    }
                 }
             } else {
-                // Peaceful work: gather resources, farm, build, or patrol near capital
+                // Peaceful work: mine Minecraft ores, gather resources, craft items, farm, build, or patrol
                 if self.units[i].action_cooldown == 0 {
                     if let Some(my_k) = kid {
                         let tech_contrib = self.units[i].tech_contribution();
+                        let mining_mult = self.units[i]
+                            .inventory
+                            .tool
+                            .map(ItemKind::mining_multiplier)
+                            .unwrap_or(1.0);
+                        let wood_mult = self.units[i]
+                            .inventory
+                            .tool
+                            .map(ItemKind::wood_multiplier)
+                            .unwrap_or(1.0);
+                        let pick_tier = self.units[i].inventory.pickaxe_tier();
+
                         if let Some(k_mut) =
                             self.kingdoms.iter_mut().find(|kd| kd.id == my_k && kd.alive)
                         {
                             k_mut.tech_xp += tech_contrib * 0.65;
                             match self.tiles[tidx] {
-                                TileKind::Farmland => k_mut.food += 2.6,
+                                TileKind::Farmland => k_mut.food += 2.8,
                                 TileKind::Plains => k_mut.food += 1.0,
                                 TileKind::Forest => {
-                                    k_mut.wood += 2.2;
+                                    k_mut.wood += 2.2 * wood_mult;
                                     k_mut.food += 0.4;
                                 }
                                 TileKind::Hills => {
-                                    k_mut.stone += 1.6;
+                                    k_mut.stone += 1.6 * mining_mult;
+                                    k_mut.coal += 0.45 * mining_mult;
+                                    k_mut.iron += 0.35 * mining_mult;
                                     if self.buildings[tidx] == BuildingKind::OreDeposit {
-                                        k_mut.gold += 3.0;
+                                        k_mut.gold += 3.0 * mining_mult;
                                     }
+                                }
+                                TileKind::CoalOre => {
+                                    k_mut.coal += 2.8 * mining_mult;
+                                    k_mut.stone += 0.6 * mining_mult;
+                                }
+                                TileKind::IronOre => {
+                                    k_mut.iron += 2.5 * mining_mult;
+                                    k_mut.stone += 0.6 * mining_mult;
+                                }
+                                TileKind::DiamondOre => {
+                                    let gain = if pick_tier >= 2 { 1.8 } else { 0.45 };
+                                    k_mut.diamond += gain * mining_mult;
+                                    k_mut.tech_xp += 0.8;
+                                }
+                                TileKind::RedstoneOre => {
+                                    k_mut.redstone += 2.4 * mining_mult;
+                                    k_mut.tech_xp += 1.8;
+                                }
+                                TileKind::Obsidian => {
+                                    let gain = if pick_tier >= 3 { 1.8 } else { 0.4 };
+                                    k_mut.obsidian += gain * mining_mult;
+                                }
+                                TileKind::Clay => {
+                                    k_mut.clay += 2.5 * mining_mult;
+                                    k_mut.stone += 1.2 * mining_mult;
+                                }
+                                TileKind::Glowstone => {
+                                    k_mut.glowstone += 2.2 * mining_mult;
+                                    k_mut.tech_xp += 1.4;
+                                }
+                                TileKind::Netherrack => {
+                                    k_mut.coal += 1.2 * mining_mult;
+                                    k_mut.stone += 0.9 * mining_mult;
+                                }
+                                TileKind::Ice => {
+                                    k_mut.food += 0.7;
                                 }
                                 _ => {}
                             }
 
-                            // Build houses / farms inside own territory
+                            // Autonomously craft & equip one of the 20 Minecraft items from kingdom stockpile!
+                            try_craft_item(&mut self.units[i], k_mut, &mut self.rng);
+
+                            // Build Houses, Watchtowers, Forges, or Farmland inside own territory
                             if self.owner[tidx] == my_k && self.buildings[tidx] == BuildingKind::None
                             {
-                                if self.tiles[tidx] == TileKind::Plains
-                                    && k_mut.wood >= 14.0
+                                if matches!(self.tiles[tidx], TileKind::Plains | TileKind::Clay)
+                                    && k_mut.stone >= 12.0
+                                    && k_mut.iron >= 5.0
+                                    && self.rng.chance(0.08)
+                                {
+                                    k_mut.stone -= 12.0;
+                                    k_mut.iron -= 5.0;
+                                    self.buildings[tidx] = BuildingKind::Forge;
+                                } else if matches!(
+                                    self.tiles[tidx],
+                                    TileKind::Plains | TileKind::Clay
+                                ) && (k_mut.wood >= 14.0 || k_mut.clay >= 10.0)
                                     && self.rng.chance(0.09)
                                 {
-                                    k_mut.wood -= 14.0;
-                                    self.buildings[tidx] = if k_mut.stone >= 10.0 && self.rng.chance(0.22)
-                                    {
-                                        k_mut.stone -= 10.0;
-                                        BuildingKind::Watchtower
+                                    if k_mut.clay >= 10.0 {
+                                        k_mut.clay -= 10.0;
                                     } else {
-                                        BuildingKind::House
-                                    };
+                                        k_mut.wood -= 14.0;
+                                    }
+                                    self.buildings[tidx] =
+                                        if k_mut.stone >= 10.0 && self.rng.chance(0.22) {
+                                            k_mut.stone -= 10.0;
+                                            BuildingKind::Watchtower
+                                        } else {
+                                            BuildingKind::House
+                                        };
                                 } else if self.tiles[tidx] == TileKind::Plains
                                     && self.rng.chance(0.06)
                                 {
@@ -1385,7 +2221,7 @@ impl World {
                 self.units[i].action_cooldown -= 1;
             }
 
-            // Move step toward target
+            // Move step toward target (Ice boosts skating speed!)
             let dx = self.units[i].target_x - self.units[i].x;
             let dy = self.units[i].target_y - self.units[i].y;
             let dist = (dx * dx + dy * dy).sqrt();
@@ -1393,6 +2229,8 @@ impl World {
                 let mut sp = self.units[i].move_speed();
                 if self.tiles[tidx] == TileKind::ShallowWater {
                     sp *= 0.45;
+                } else if self.tiles[tidx] == TileKind::Ice {
+                    sp *= 1.45;
                 }
                 let nx = (self.units[i].x + (dx / dist) * sp).clamp(1.0, (WORLD_W - 2) as f32);
                 let ny = (self.units[i].y + (dy / dist) * sp).clamp(1.0, (WORLD_H - 2) as f32);
@@ -1428,11 +2266,17 @@ impl World {
             }
         }
 
-        // Apply combat damage & record kills
+        // Apply combat damage (with Armor reduction & Shield blocking!) & record kills
         for (victim_idx, dmg, attacker_opt) in damage_queue {
             if let Some(v) = self.units.get_mut(victim_idx) {
+                if v.inventory.has_shield() && self.rng.chance(0.25) {
+                    // Shield blocked the strike!
+                    v.attack_flash = 2;
+                    continue;
+                }
+                let mitigated = dmg * v.damage_multiplier();
                 let was_alive = v.hp > 0.0;
-                v.hp -= dmg;
+                v.hp -= mitigated;
                 v.attack_flash = 6;
                 if was_alive && v.hp <= 0.0 {
                     if let Some(att_idx) = attacker_opt {
@@ -1497,6 +2341,14 @@ impl World {
             wood: 18.0,
             stone: 8.0,
             gold: 5.0,
+            coal: 4.0,
+            iron: 4.0,
+            diamond: 0.0,
+            redstone: 0.0,
+            obsidian: 0.0,
+            clay: 4.0,
+            glowstone: 0.0,
+            items_crafted: 0,
             tech_level: 1,
             tech_xp: 0.0,
             at_war_with: Vec::new(),
@@ -1596,6 +2448,190 @@ impl World {
             }
         }
     }
+}
+
+// ---- Autonomous Minecraft-Style Civilian Crafting (All 20 Items) ----
+
+fn try_craft_item(unit: &mut Unit, k: &mut Kingdom, rng: &mut Rng) -> Option<ItemKind> {
+    if !rng.chance(0.45) {
+        return None;
+    }
+
+    // 1. Weapons (WoodenSword, StoneSword, IronSword, DiamondSword, Bow)
+    let cur_w = unit.inventory.weapon.map(ItemKind::tier).unwrap_or(0);
+    if cur_w < 4 && k.diamond >= 6.0 && k.iron >= 3.0 {
+        k.diamond -= 6.0;
+        k.iron -= 3.0;
+        if unit.inventory.equip(ItemKind::DiamondSword) {
+            k.items_crafted += 1;
+            return Some(ItemKind::DiamondSword);
+        }
+    }
+    if cur_w < 3 {
+        let prefer_bow = unit.race == Race::Elf || rng.chance(0.30);
+        if prefer_bow && k.wood >= 10.0 && (k.redstone >= 2.0 || unit.race == Race::Elf) {
+            k.wood -= 10.0;
+            k.redstone = (k.redstone - 2.0).max(0.0);
+            if unit.inventory.equip(ItemKind::Bow) {
+                k.items_crafted += 1;
+                return Some(ItemKind::Bow);
+            }
+        }
+        if k.iron >= 6.0 && k.coal >= 2.0 {
+            k.iron -= 6.0;
+            k.coal -= 2.0;
+            if unit.inventory.equip(ItemKind::IronSword) {
+                k.items_crafted += 1;
+                return Some(ItemKind::IronSword);
+            }
+        }
+    }
+    if cur_w < 2 && k.stone >= 6.0 && k.wood >= 3.0 {
+        k.stone -= 6.0;
+        k.wood -= 3.0;
+        if unit.inventory.equip(ItemKind::StoneSword) {
+            k.items_crafted += 1;
+            return Some(ItemKind::StoneSword);
+        }
+    }
+    if cur_w == 0 && k.wood >= 6.0 {
+        k.wood -= 6.0;
+        if unit.inventory.equip(ItemKind::WoodenSword) {
+            k.items_crafted += 1;
+            return Some(ItemKind::WoodenSword);
+        }
+    }
+
+    // 2. Tools (WoodenPickaxe, IronPickaxe, DiamondPickaxe, IronAxe)
+    let cur_t = unit.inventory.tool.map(ItemKind::tier).unwrap_or(0);
+    if cur_t < 4 && k.diamond >= 7.0 && k.wood >= 3.0 {
+        k.diamond -= 7.0;
+        k.wood -= 3.0;
+        if unit.inventory.equip(ItemKind::DiamondPickaxe) {
+            k.items_crafted += 1;
+            return Some(ItemKind::DiamondPickaxe);
+        }
+    }
+    if cur_t < 3 && k.iron >= 6.0 && k.wood >= 3.0 {
+        k.iron -= 6.0;
+        k.wood -= 3.0;
+        if unit.inventory.equip(ItemKind::IronPickaxe) {
+            k.items_crafted += 1;
+            return Some(ItemKind::IronPickaxe);
+        }
+    }
+    if cur_t < 2 && k.iron >= 5.0 && k.wood >= 4.0 && rng.chance(0.5) {
+        k.iron -= 5.0;
+        k.wood -= 4.0;
+        if unit.inventory.equip(ItemKind::IronAxe) {
+            k.items_crafted += 1;
+            return Some(ItemKind::IronAxe);
+        }
+    }
+    if cur_t == 0 && k.wood >= 6.0 {
+        k.wood -= 6.0;
+        if unit.inventory.equip(ItemKind::WoodenPickaxe) {
+            k.items_crafted += 1;
+            return Some(ItemKind::WoodenPickaxe);
+        }
+    }
+
+    // 3. Armor & Offhand (LeatherArmor, IronArmor, DiamondArmor, Shield)
+    let cur_a = unit.inventory.armor.map(ItemKind::tier).unwrap_or(0);
+    if cur_a < 4 && k.diamond >= 9.0 && k.iron >= 4.0 {
+        k.diamond -= 9.0;
+        k.iron -= 4.0;
+        if unit.inventory.equip(ItemKind::DiamondArmor) {
+            k.items_crafted += 1;
+            return Some(ItemKind::DiamondArmor);
+        }
+    }
+    if cur_a < 3 && k.iron >= 8.0 && k.coal >= 3.0 {
+        k.iron -= 8.0;
+        k.coal -= 3.0;
+        if unit.inventory.equip(ItemKind::IronArmor) {
+            k.items_crafted += 1;
+            return Some(ItemKind::IronArmor);
+        }
+    }
+    if unit.inventory.offhand.is_none() && k.wood >= 6.0 && k.iron >= 4.0 {
+        k.wood -= 6.0;
+        k.iron -= 4.0;
+        if unit.inventory.equip(ItemKind::Shield) {
+            k.items_crafted += 1;
+            return Some(ItemKind::Shield);
+        }
+    }
+    if cur_a == 0 && k.food >= 12.0 {
+        k.food -= 12.0;
+        if unit.inventory.equip(ItemKind::LeatherArmor) {
+            k.items_crafted += 1;
+            return Some(ItemKind::LeatherArmor);
+        }
+    }
+
+    // 4. Utility Gear (Torch, WaterBucket, Compass)
+    let cur_u = unit.inventory.utility.map(ItemKind::tier).unwrap_or(0);
+    if cur_u < 3 && k.iron >= 5.0 && k.redstone >= 4.0 {
+        k.iron -= 5.0;
+        k.redstone -= 4.0;
+        if unit.inventory.equip(ItemKind::Compass) {
+            k.items_crafted += 1;
+            return Some(ItemKind::Compass);
+        }
+    }
+    if cur_u < 2 && k.iron >= 6.0 {
+        k.iron -= 6.0;
+        if unit.inventory.equip(ItemKind::WaterBucket) {
+            k.items_crafted += 1;
+            return Some(ItemKind::WaterBucket);
+        }
+    }
+    if cur_u == 0 && k.coal >= 3.0 && k.wood >= 3.0 {
+        k.coal -= 3.0;
+        k.wood -= 3.0;
+        if unit.inventory.equip(ItemKind::Torch) {
+            k.items_crafted += 1;
+            return Some(ItemKind::Torch);
+        }
+    }
+
+    // 5. Consumables & Relics (Bread, HealingPotion, EnderPearl, GoldenApple)
+    if unit.inventory.consumable.is_none() {
+        if k.gold >= 6.0 && k.food >= 8.0 {
+            k.gold -= 6.0;
+            k.food -= 8.0;
+            if unit.inventory.equip(ItemKind::GoldenApple) {
+                k.items_crafted += 1;
+                return Some(ItemKind::GoldenApple);
+            }
+        }
+        if k.obsidian >= 4.0 && k.redstone >= 4.0 {
+            k.obsidian -= 4.0;
+            k.redstone -= 4.0;
+            if unit.inventory.equip(ItemKind::EnderPearl) {
+                k.items_crafted += 1;
+                return Some(ItemKind::EnderPearl);
+            }
+        }
+        if k.glowstone >= 4.0 && k.food >= 6.0 {
+            k.glowstone -= 4.0;
+            k.food -= 6.0;
+            if unit.inventory.equip(ItemKind::HealingPotion) {
+                k.items_crafted += 1;
+                return Some(ItemKind::HealingPotion);
+            }
+        }
+        if k.food >= 10.0 {
+            k.food -= 10.0;
+            if unit.inventory.equip(ItemKind::Bread) {
+                k.items_crafted += 1;
+                return Some(ItemKind::Bread);
+            }
+        }
+    }
+
+    None
 }
 
 // ---- Smooth Multi-Octave Value Noise for WorldGen ----
@@ -1717,5 +2753,88 @@ mod tests {
         world.apply_power(GodPower::Meteor, 80, 50, 5);
         assert_eq!(world.tile(80, 50), TileKind::Lava);
         assert!(!world.blasts.is_empty());
+    }
+
+    #[test]
+    fn minecraft_elements_tnt_obsidian_netherrack_and_ice_physics() {
+        let mut world = World::generate(314);
+        world.apply_power(GodPower::RaiseLand, 60, 50, 10);
+
+        // 1. Rain on Lava produces Obsidian
+        let lava_idx = world.idx(55, 50);
+        world.tiles[lava_idx] = TileKind::Lava;
+        world.apply_power(GodPower::Rain, 55, 50, 2);
+        assert_eq!(world.tile(55, 50), TileKind::Obsidian);
+
+        // 2. TNT explodes when ignited while adjacent Obsidian resists the blast
+        world.apply_power(GodPower::Obsidian, 62, 50, 1);
+        world.apply_power(GodPower::TNT, 60, 50, 1);
+        let tnt_idx = world.idx(60, 50);
+        world.fire[tnt_idx] = 255;
+        world.tick();
+        assert_eq!(world.tile(60, 50), TileKind::Scorched);
+        assert_eq!(
+            world.tile(62, 50),
+            TileKind::Obsidian,
+            "Obsidian must resist TNT blasts"
+        );
+
+        // 3. Netherrack burns indefinitely until Rain extinguishes it
+        let nr_idx = world.idx(70, 50);
+        world.tiles[nr_idx] = TileKind::Netherrack;
+        world.fire[nr_idx] = 200;
+        for _ in 0..80 {
+            world.tick();
+        }
+        assert!(
+            world.fire[nr_idx] > 0,
+            "Netherrack should keep burning eternally"
+        );
+        world.apply_power(GodPower::Rain, 70, 50, 2);
+        assert_eq!(world.fire[nr_idx], 0);
+
+        // 4. Ice melts into ShallowWater when touched by Fire
+        let ice_idx = world.idx(75, 50);
+        world.tiles[ice_idx] = TileKind::Ice;
+        world.fire[ice_idx] = 180;
+        world.tick();
+        assert_eq!(world.tile(75, 50), TileKind::ShallowWater);
+    }
+
+    #[test]
+    fn twenty_minecraft_items_equip_and_activate() {
+        assert_eq!(ItemKind::ALL.len(), 20);
+
+        let mut world = World::generate(555);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 8);
+        let uid = world
+            .spawn_unit(Race::Human, 80.0, 50.0, Traits::default())
+            .expect("unit should spawn");
+
+        // Verify tier progression & combat stats
+        let u = world.units.iter_mut().find(|u| u.id == uid).unwrap();
+        let base_atk = u.attack_damage(1);
+        assert!(u.inventory.equip(ItemKind::WoodenSword));
+        assert!(u.inventory.equip(ItemKind::DiamondSword));
+        assert!(u.attack_damage(1) >= base_atk + 24.0);
+        assert!(u.inventory.equip(ItemKind::DiamondArmor));
+        assert!((u.damage_multiplier() - 0.5).abs() < 0.01);
+        assert!(u.inventory.equip(ItemKind::WaterBucket));
+        assert!(u.inventory.equip(ItemKind::GoldenApple));
+
+        // Verify Golden Apple activates when HP is low & Water Bucket extinguishes fire
+        u.hp = u.max_hp * 0.3;
+        u.action_cooldown = 0;
+        let fidx = world.idx(80, 50);
+        world.fire[fidx] = 200;
+        world.tick();
+
+        let u_after = world.units.iter().find(|u| u.id == uid).unwrap();
+        assert_eq!(world.fire[fidx], 0, "Water Bucket must extinguish fire");
+        assert!(
+            u_after.traits.has(Traits::BLESSED),
+            "Golden Apple must bless and heal injured unit"
+        );
+        assert!(u_after.inventory.consumable.is_none());
     }
 }
