@@ -5474,6 +5474,13 @@ mod tests {
         );
 
         // 2. Enemy civilian at war adjacent to the border wall attacks & destroys it
+        // Move builder away so enemy sieges the wall rather than dueling the immortal builder
+        if let Some(u) = world.units.iter_mut().find(|u| u.id == builder_id) {
+            u.x = 74.5;
+            u.y = 50.5;
+            u.target_x = 74.5;
+            u.target_y = 50.5;
+        }
         let enemy_id = world
             .spawn_unit(
                 Race::Orc,
