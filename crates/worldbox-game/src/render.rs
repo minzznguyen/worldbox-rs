@@ -375,13 +375,15 @@ pub fn update_world_texture(
                         BuildingKind::Wall => {
                             let damaged = world.building_hp[idx] < BuildingKind::Wall.max_hp() / 2;
                             if sy == 0 {
-                                col = if sx == 1 { [86, 88, 96] } else { [212, 214, 220] }; // crenellation
+                                col = if sx == 1 { [78, 82, 92] } else { [226, 228, 236] }; // bright stone battlements
                             } else if damaged && ((sx == 1 && sy == 1) || (sx == 2 && sy == 2)) {
-                                col = [64, 58, 54]; // siege/dismantle crack
+                                col = [56, 50, 46]; // siege/dismantle crack
+                            } else if sy == 1 && sx == 1 {
+                                col = [126, 130, 140]; // stone masonry mortar
                             } else if sy == 2 && owner != 0 && (owner as usize) < k_colors.len() {
-                                col = blend_rgb([158, 162, 170], k_colors[owner as usize], 0.42);
+                                col = blend_rgb([168, 172, 180], k_colors[owner as usize], 0.50);
                             } else {
-                                col = [158, 162, 170]; // stone wall body
+                                col = [184, 188, 196]; // crisp light-stone wall body
                             }
                         }
                         BuildingKind::ArcherTower => {

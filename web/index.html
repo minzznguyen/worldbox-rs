@@ -87,9 +87,14 @@
     const isStaticHost = /\.(github\.io|pages\.dev|netlify\.app|vercel\.app)$/i.test(location.hostname);
     let backendAvailable = isStaticHost ? false : null;
     let browserGeneratorPromise = null;
+    let llmBusy = false;
 
     function sanitizeOneSentence(raw) {
-      let s = String(raw || "").replace(/[\r\n"*:]/g, " ").replace(/\s+/g, " ").trim();
+      let s = String(raw || "")
+        .replace(/[^\x20-\x7E]/g, " ")
+        .replace(/[\r\n"*:]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
       const match = s.match(/^(.{6,}?[.!?])(\s|$)/);
       if (match) s = match[1];
       if (s.length > 86) {
@@ -137,8 +142,10 @@
     }
 
     async function generateBrowserChat(data) {
+      if (llmBusy) return fallbackLine(data);
       const gen = await ensureBrowserLLM();
-      if (!gen) return fallbackLine(data);
+      if (!gen || llmBusy) return fallbackLine(data);
+      llmBusy = true;
       const mood = data.fire ? "fire nearby" : data.war ? "at war" : "peaceful";
       const messages = [
         {
@@ -166,6 +173,8 @@
         return clean.length >= 6 ? clean : fallbackLine(data);
       } catch {
         return fallbackLine(data);
+      } finally {
+        llmBusy = false;
       }
     }
 
@@ -249,11 +258,16 @@
     }
 
     async function generateBrowserBuildDecision(data) {
-      const gen = await ensureBrowserLLM();
-      if (!gen) {
+      if (llmBusy) {
         const [k, r] = fallbackBuildDecision(data);
         return `${k}\t${r}`;
       }
+      const gen = await ensureBrowserLLM();
+      if (!gen || llmBusy) {
+        const [k, r] = fallbackBuildDecision(data);
+        return `${k}\t${r}`;
+      }
+      llmBusy = true;
       const status = data.war ? "AT WAR" : "peaceful";
       const messages = [
         {
@@ -282,6 +296,8 @@
       } catch {
         const [k, r] = fallbackBuildDecision(data);
         return `${k}\t${r}`;
+      } finally {
+        llmBusy = false;
       }
     }
 

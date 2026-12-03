@@ -280,7 +280,7 @@ pub fn drive_civilian_chat(
                     let line = if reason_clean.is_empty() {
                         format!("Let's build a {} for {}!", kind.name(), kingdom_name)
                     } else {
-                        format!("Let's build a {} — {}!", kind.name(), reason_clean)
+                        format!("Let's build a {} - {}!", kind.name(), reason_clean)
                     };
                     chat.last_quote_by_unit.insert(builder_id, line.clone());
                     chat.log.push(ChatLine {
@@ -426,7 +426,9 @@ pub fn position_floating_bubble(
     }
 
     **text = format!("{}: \"{}\"", bubble.speaker, bubble.text);
-    node.left = Val::Px((vp.x - 90.0).clamp(12.0, (window.width() - 270.0).max(12.0)));
-    node.top = Val::Px((vp.y - 44.0).clamp(62.0, (window.height() - 165.0).max(62.0)));
+    let top_px = (vp.y - 44.0).clamp(62.0, (window.height() - 165.0).max(62.0));
+    let min_left = if top_px < 290.0 { 360.0 } else { 12.0 };
+    node.left = Val::Px((vp.x - 90.0).clamp(min_left, (window.width() - 270.0).max(min_left)));
+    node.top = Val::Px(top_px);
     *vis = Visibility::Visible;
 }

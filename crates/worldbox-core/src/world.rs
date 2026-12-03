@@ -3462,6 +3462,42 @@ impl World {
                                         self.buildings[tidx] = BuildingKind::Wall;
                                         self.building_hp[tidx] = BuildingKind::Wall.max_hp();
                                         built_here = true;
+                                        // Extend wall segment onto up to 2 adjacent empty border tiles for a crisp fortified perimeter
+                                        let mut laid_extra = 0usize;
+                                        for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                                            if laid_extra >= 2 {
+                                                break;
+                                            }
+                                            let nx = gx as isize + dx;
+                                            let ny = gy as isize + dy;
+                                            if nx < 1 || ny < 1 || nx >= (WORLD_W - 1) as isize || ny >= (WORLD_H - 1) as isize {
+                                                continue;
+                                            }
+                                            let nidx = (ny as usize) * WORLD_W + (nx as usize);
+                                            if self.owner[nidx] != my_k
+                                                || self.buildings[nidx] != BuildingKind::None
+                                                || !self.tiles[nidx].is_walkable()
+                                                || self.tiles[nidx].is_water()
+                                            {
+                                                continue;
+                                            }
+                                            let n_border = self.owner[nidx - 1] != my_k
+                                                || self.owner[nidx + 1] != my_k
+                                                || self.owner[nidx - WORLD_W] != my_k
+                                                || self.owner[nidx + WORLD_W] != my_k;
+                                            if n_border && (k_mut.stone >= 2.0 || k_mut.clay >= 2.0 || k_mut.wood >= 2.5) {
+                                                if k_mut.stone >= 2.0 {
+                                                    k_mut.stone -= 2.0;
+                                                } else if k_mut.clay >= 2.0 {
+                                                    k_mut.clay -= 2.0;
+                                                } else {
+                                                    k_mut.wood -= 2.5;
+                                                }
+                                                self.buildings[nidx] = BuildingKind::Wall;
+                                                self.building_hp[nidx] = BuildingKind::Wall.max_hp();
+                                                laid_extra += 1;
+                                            }
+                                        }
                                         self.blasts.push(BlastEffect {
                                             x: gx as f32 + 0.5,
                                             y: gy as f32 + 0.5,
@@ -3516,12 +3552,12 @@ impl World {
                                 try_craft_item(&mut self.units[i], k_mut, &mut self.rng);
                             }
 
-                            // Natural reproduction when kingdom has food surplus
-                            if k_mut.food >= 28.0
+                            // Natural reproduction when kingdom has food surplus (keeps kingdoms lively!)
+                            if k_mut.food >= 18.0
                                 && self.units.len() + births.len() < MAX_UNITS
-                                && self.rng.chance(0.025)
+                                && self.rng.chance(0.065)
                             {
-                                k_mut.food -= 22.0;
+                                k_mut.food -= 11.0;
                                 let mut child_traits = Traits::default();
                                 // Inherit Genius/Stupid/Strong/Fast with 35% chance
                                 let p_traits = self.units[i].traits;
@@ -3556,7 +3592,7 @@ impl World {
                                 } else {
                                     (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 16.0)
                                 }
-                            } else if self.rng.chance(0.28)
+                            } else if self.rng.chance(0.42)
                                 && (k_ref.stone >= 4.0 || k_ref.clay >= 4.0 || k_ref.wood >= 5.0)
                             {
                                 // Patrol/fortify an unfortified border tile or clear an obsolete interior wall

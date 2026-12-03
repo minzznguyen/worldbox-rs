@@ -387,7 +387,7 @@ pub fn setup_ui(mut commands: Commands) {
                     ))
                     .with_children(|card| {
                         card.spawn((
-                            Text::new("WORLD CONQUERED — VICTORY!"),
+                            Text::new("WORLD CONQUERED - VICTORY!"),
                             TextFont {
                                 font_size: 18.0,
                                 ..default()
