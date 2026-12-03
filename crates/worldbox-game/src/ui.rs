@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use worldbox_core::{GodPower, World};
+use worldbox_core::{BuildingKind, GodPower, World};
 
 use crate::chat::ChatRes;
 use crate::{PowerTab, SandboxRes};
@@ -262,18 +262,11 @@ pub fn setup_ui(mut commands: Commands) {
                             ..default()
                         })
                         .with_children(|tabs| {
-                            spawn_btn(tabs, "World Terrain", UiAction::SelectTab(PowerTab::World));
-                            spawn_btn(
-                                tabs,
-                                "Minecraft Blocks",
-                                UiAction::SelectTab(PowerTab::Minecraft),
-                            );
-                            spawn_btn(tabs, "Life & Traits", UiAction::SelectTab(PowerTab::Life));
-                            spawn_btn(
-                                tabs,
-                                "Nature & Disasters",
-                                UiAction::SelectTab(PowerTab::Disasters),
-                            );
+                            spawn_btn(tabs, "Terrain", UiAction::SelectTab(PowerTab::World));
+                            spawn_btn(tabs, "Minecraft", UiAction::SelectTab(PowerTab::Minecraft));
+                            spawn_btn(tabs, "Buildings", UiAction::SelectTab(PowerTab::Buildings));
+                            spawn_btn(tabs, "Life", UiAction::SelectTab(PowerTab::Life));
+                            spawn_btn(tabs, "Disasters", UiAction::SelectTab(PowerTab::Disasters));
                         });
 
                     top_row
@@ -326,6 +319,19 @@ pub fn setup_ui(mut commands: Commands) {
                         GodPower::Netherrack,
                         GodPower::Glowstone,
                         GodPower::SupplyCrate,
+                        GodPower::Inspect,
+                    ],
+                );
+                spawn_power_row(
+                    dock,
+                    PowerTab::Buildings,
+                    &[
+                        GodPower::BuildBarracks,
+                        GodPower::BuildCannonTower,
+                        GodPower::BuildWizardTower,
+                        GodPower::BuildWall,
+                        GodPower::BuildArcherTower,
+                        GodPower::BuildHealingShrine,
                         GodPower::Inspect,
                     ],
                 );
@@ -452,6 +458,7 @@ pub fn handle_ui_buttons(
                 sandbox.active_power = match tab {
                     PowerTab::World => GodPower::RaiseLand,
                     PowerTab::Minecraft => GodPower::DiamondOre,
+                    PowerTab::Buildings => GodPower::BuildCannonTower,
                     PowerTab::Life => GodPower::SpawnHuman,
                     PowerTab::Disasters => GodPower::Meteor,
                 };
@@ -614,18 +621,21 @@ pub fn sync_hud(
                         out.push_str("\n");
                     }
                     let pop = world.kingdom_population(kid);
+                    let (atk_b, def_b) = world.kingdom_building_counts(kid);
                     let war_status = if k.at_war_with.is_empty() {
                         "Peace".to_string()
                     } else {
                         format!("At War ({})", k.at_war_with.len())
                     };
                     out.push_str(&format!(
-                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDia {:.0} | Red {:.0} | Obs {:.0} | Glow {:.0}\nDiplomacy: {}",
+                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nAtk Bldgs: {}  |  Def Bldgs: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDia {:.0} | Red {:.0} | Obs {:.0} | Glow {:.0}\nDiplomacy: {}",
                         k.name,
                         k.race.name(),
                         pop,
                         k.tech_level,
                         k.items_crafted,
+                        atk_b,
+                        def_b,
                         k.food,
                         k.wood,
                         k.stone,
@@ -646,6 +656,22 @@ pub fn sync_hud(
                 }
                 let t = world.tile(tx, ty);
                 out.push_str(&format!("Block ({},{}): {}", tx, ty, t.name()));
+                let idx = world.idx(tx, ty);
+                let b = world.buildings[idx];
+                if b != BuildingKind::None {
+                    let bhp = world.building_hp[idx];
+                    if b.max_hp() > 0 {
+                        out.push_str(&format!(
+                            "\nBuilding: {} [{}] HP {}/{}",
+                            b.name(),
+                            b.category(),
+                            bhp,
+                            b.max_hp()
+                        ));
+                    } else {
+                        out.push_str(&format!("\nBuilding: {} [{}]", b.name(), b.category()));
+                    }
+                }
             }
             **text = out;
         }

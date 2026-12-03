@@ -148,6 +148,11 @@ pub fn map_pointer_input(
             | GodPower::Lightning
             | GodPower::SpiteWar
             | GodPower::SupplyCrate
+            | GodPower::BuildBarracks
+            | GodPower::BuildCannonTower
+            | GodPower::BuildWizardTower
+            | GodPower::BuildArcherTower
+            | GodPower::BuildHealingShrine
     );
 
     let trigger = if is_single_click_power {

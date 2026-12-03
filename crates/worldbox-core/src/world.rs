@@ -90,6 +90,67 @@ pub enum BuildingKind {
     Watchtower = 3,
     OreDeposit = 4,
     Forge = 5,
+    // Attack Buildings
+    Barracks = 6,
+    CannonTower = 7,
+    WizardTower = 8,
+    // Defense Buildings
+    Wall = 9,
+    ArcherTower = 10,
+    HealingShrine = 11,
+}
+
+impl BuildingKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::TownHall => "Town Hall",
+            Self::House => "House",
+            Self::Watchtower => "Watchtower",
+            Self::OreDeposit => "Gold Ore Deposit",
+            Self::Forge => "Forge",
+            Self::Barracks => "Barracks",
+            Self::CannonTower => "Cannon Tower",
+            Self::WizardTower => "Wizard Tower",
+            Self::Wall => "Stone Wall",
+            Self::ArcherTower => "Archer Tower",
+            Self::HealingShrine => "Healing Shrine",
+        }
+    }
+
+    pub fn category(self) -> &'static str {
+        match self {
+            Self::Barracks | Self::CannonTower | Self::WizardTower => "Attack",
+            Self::Wall | Self::ArcherTower | Self::HealingShrine | Self::Watchtower => "Defense",
+            Self::TownHall | Self::House | Self::Forge | Self::OreDeposit => "Economy",
+            Self::None => "",
+        }
+    }
+
+    pub fn is_attack(self) -> bool {
+        matches!(self, Self::Barracks | Self::CannonTower | Self::WizardTower)
+    }
+
+    pub fn is_defense(self) -> bool {
+        matches!(
+            self,
+            Self::Wall | Self::ArcherTower | Self::HealingShrine | Self::Watchtower
+        )
+    }
+
+    pub fn max_hp(self) -> u8 {
+        match self {
+            Self::None | Self::OreDeposit => 0,
+            Self::House => 80,
+            Self::Watchtower => 110,
+            Self::Forge => 120,
+            Self::WizardTower => 130,
+            Self::ArcherTower | Self::HealingShrine => 140,
+            Self::Barracks | Self::CannonTower => 150,
+            Self::Wall => 180,
+            Self::TownHall => 250,
+        }
+    }
 }
 
 /// 20 Minecraft-inspired items that civilians can craft, equip, and actively use.
@@ -478,6 +539,8 @@ pub struct Unit {
     pub inventory: Inventory,
     pub action_cooldown: u16,
     pub attack_flash: u8,
+    pub stuck_ticks: u8,
+    pub detour_ticks: u8,
 }
 
 impl Unit {
@@ -640,6 +703,13 @@ pub enum GodPower {
     Netherrack,
     Glowstone,
     SupplyCrate,
+    // Attack & Defense Buildings
+    BuildBarracks,
+    BuildCannonTower,
+    BuildWizardTower,
+    BuildWall,
+    BuildArcherTower,
+    BuildHealingShrine,
     // Civilizations & traits
     SpawnHuman,
     SpawnElf,
@@ -676,6 +746,12 @@ impl GodPower {
             Self::Netherrack => "Netherrack",
             Self::Glowstone => "Glowstone",
             Self::SupplyCrate => "Item Chest",
+            Self::BuildBarracks => "Barracks",
+            Self::BuildCannonTower => "Cannon",
+            Self::BuildWizardTower => "Wizard Twr",
+            Self::BuildWall => "Wall",
+            Self::BuildArcherTower => "Archer Twr",
+            Self::BuildHealingShrine => "Shrine",
             Self::SpawnHuman => "Human",
             Self::SpawnElf => "Elf",
             Self::SpawnOrc => "Orc",
@@ -723,6 +799,7 @@ pub struct World {
     pub seed: u64,
     pub tiles: Vec<TileKind>,
     pub buildings: Vec<BuildingKind>,
+    pub building_hp: Vec<u8>,
     pub owner: Vec<u32>, // 0 = unclaimed, otherwise kingdom id
     pub fire: Vec<u8>,   // 0 = no fire, 1..=255 burning intensity
     pub units: Vec<Unit>,
@@ -741,6 +818,7 @@ impl World {
         let len = WORLD_W * WORLD_H;
         let mut tiles = vec![TileKind::DeepOcean; len];
         let mut buildings = vec![BuildingKind::None; len];
+        let building_hp = vec![0u8; len];
 
         let ox = rng.next_f32() * 100.0;
         let oy = rng.next_f32() * 100.0;
@@ -818,6 +896,7 @@ impl World {
             seed,
             tiles,
             buildings,
+            building_hp,
             owner: vec![0; len],
             fire: vec![0; len],
             units: Vec::new(),
@@ -927,6 +1006,92 @@ impl World {
         self.units.iter().filter(|u| u.kingdom_id == Some(id)).count()
     }
 
+    pub fn kingdom_building_counts(&self, id: u32) -> (usize, usize) {
+        let mut atk = 0usize;
+        let mut def = 0usize;
+        for (idx, &b) in self.buildings.iter().enumerate() {
+            if self.owner[idx] == id {
+                if b.is_attack() {
+                    atk += 1;
+                } else if b.is_defense() {
+                    def += 1;
+                }
+            }
+        }
+        (atk, def)
+    }
+
+    #[inline]
+    pub fn place_building(&mut self, idx: usize, kind: BuildingKind) {
+        self.buildings[idx] = kind;
+        self.building_hp[idx] = kind.max_hp();
+    }
+
+    #[inline]
+    pub fn clear_building(&mut self, idx: usize) {
+        self.buildings[idx] = BuildingKind::None;
+        self.building_hp[idx] = 0;
+    }
+
+    pub fn nearest_kingdom_id(&self, cx: usize, cy: usize, max_dist: f32) -> Option<u32> {
+        let mut best: Option<(u32, f32)> = None;
+        let max_d2 = max_dist * max_dist;
+        for k in &self.kingdoms {
+            if !k.alive {
+                continue;
+            }
+            let d2 = (k.capital.0 as f32 - cx as f32).powi(2)
+                + (k.capital.1 as f32 - cy as f32).powi(2);
+            if d2 <= max_d2 && best.map(|b| d2 < b.1).unwrap_or(true) {
+                best = Some((k.id, d2));
+            }
+        }
+        best.map(|(id, _)| id)
+    }
+
+    fn find_nearest_open_walkable(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
+        for r in 1..=max_r {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx >= 1
+                        && ny >= 1
+                        && (nx as usize) < WORLD_W - 1
+                        && (ny as usize) < WORLD_H - 1
+                    {
+                        let ux = nx as usize;
+                        let uy = ny as usize;
+                        if self.tile(ux, uy).is_walkable() {
+                            return Some((ux, uy));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn evict_units_from_unwalkable(&mut self) {
+        for i in 0..self.units.len() {
+            let gx = (self.units[i].x as usize).clamp(0, WORLD_W - 1);
+            let gy = (self.units[i].y as usize).clamp(0, WORLD_H - 1);
+            if !self.tile(gx, gy).is_walkable() {
+                if let Some((wx, wy)) = self.find_nearest_open_walkable(gx, gy, 10) {
+                    self.units[i].x = wx as f32 + 0.5;
+                    self.units[i].y = wy as f32 + 0.5;
+                    self.units[i].target_x = wx as f32 + 0.5;
+                    self.units[i].target_y = wy as f32 + 0.5;
+                    self.units[i].stuck_ticks = 0;
+                    self.units[i].detour_ticks = 0;
+                }
+            }
+        }
+    }
+
     pub fn spawn_unit(&mut self, race: Race, x: f32, y: f32, mut traits: Traits) -> Option<u32> {
         if self.units.len() >= MAX_UNITS {
             return None;
@@ -998,6 +1163,8 @@ impl World {
             inventory: Inventory::default(),
             action_cooldown: 10,
             attack_flash: 0,
+            stuck_ticks: 0,
+            detour_ticks: 0,
         });
         Some(id)
     }
@@ -1050,7 +1217,7 @@ impl World {
                                 } else {
                                     TileKind::ShallowWater
                                 };
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                                 self.owner[idx] = 0;
                                 self.fire[idx] = 0;
                             }
@@ -1061,7 +1228,7 @@ impl World {
                                     TileKind::Hills
                                 };
                                 if self.tiles[idx] == TileKind::Mountain {
-                                    self.buildings[idx] = BuildingKind::None;
+                                    self.clear_building(idx);
                                     self.owner[idx] = 0;
                                 }
                                 self.fire[idx] = 0;
@@ -1086,37 +1253,37 @@ impl World {
                                     && self.rng.chance(0.35)
                                 {
                                     self.tiles[idx] = TileKind::Hills;
-                                    self.buildings[idx] = BuildingKind::OreDeposit;
+                                    self.place_building(idx, BuildingKind::OreDeposit);
                                 }
                             }
                             GodPower::CoalOre => {
                                 self.tiles[idx] = TileKind::CoalOre;
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                                 self.fire[idx] = 0;
                             }
                             GodPower::IronOre => {
                                 self.tiles[idx] = TileKind::IronOre;
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                                 self.fire[idx] = 0;
                             }
                             GodPower::DiamondOre => {
                                 self.tiles[idx] = TileKind::DiamondOre;
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                                 self.fire[idx] = 0;
                             }
                             GodPower::RedstoneOre => {
                                 self.tiles[idx] = TileKind::RedstoneOre;
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                                 self.fire[idx] = 0;
                             }
                             GodPower::Obsidian => {
                                 self.tiles[idx] = TileKind::Obsidian;
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                                 self.fire[idx] = 0;
                             }
                             GodPower::TNT => {
                                 self.tiles[idx] = TileKind::TNT;
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                                 self.fire[idx] = 0;
                             }
                             GodPower::Ice => {
@@ -1129,11 +1296,11 @@ impl World {
                             }
                             GodPower::Netherrack => {
                                 self.tiles[idx] = TileKind::Netherrack;
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                             }
                             GodPower::Glowstone => {
                                 self.tiles[idx] = TileKind::Glowstone;
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                                 self.fire[idx] = 0;
                             }
                             GodPower::Rain => {
@@ -1184,6 +1351,74 @@ impl World {
                         duration: 0.32,
                         color: [255, 218, 96],
                     });
+                } else if matches!(power, GodPower::LowerOcean | GodPower::Mountain) {
+                    self.evict_units_from_unwalkable();
+                }
+            }
+            GodPower::BuildBarracks
+            | GodPower::BuildCannonTower
+            | GodPower::BuildWizardTower
+            | GodPower::BuildArcherTower
+            | GodPower::BuildHealingShrine => {
+                let idx = self.idx(cx, cy);
+                if self.tiles[idx].is_walkable() && !self.tiles[idx].is_water() {
+                    let kind = match power {
+                        GodPower::BuildBarracks => BuildingKind::Barracks,
+                        GodPower::BuildCannonTower => BuildingKind::CannonTower,
+                        GodPower::BuildWizardTower => BuildingKind::WizardTower,
+                        GodPower::BuildArcherTower => BuildingKind::ArcherTower,
+                        _ => BuildingKind::HealingShrine,
+                    };
+                    if self.owner[idx] == 0 {
+                        if let Some(nk) = self.nearest_kingdom_id(cx, cy, 24.0) {
+                            self.owner[idx] = nk;
+                        }
+                    }
+                    self.place_building(idx, kind);
+                    self.fire[idx] = 0;
+                    let col = if kind.is_attack() {
+                        [240, 124, 62]
+                    } else {
+                        [96, 224, 178]
+                    };
+                    self.blasts.push(BlastEffect {
+                        x: cx as f32 + 0.5,
+                        y: cy as f32 + 0.5,
+                        max_radius: 2.2,
+                        age: 0.0,
+                        duration: 0.35,
+                        color: col,
+                    });
+                }
+            }
+            GodPower::BuildWall => {
+                let fallback_owner = if self.owner[self.idx(cx, cy)] != 0 {
+                    self.owner[self.idx(cx, cy)]
+                } else {
+                    self.nearest_kingdom_id(cx, cy, 24.0).unwrap_or(0)
+                };
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        if dx * dx + dy * dy > r2 {
+                            continue;
+                        }
+                        let nx = cx as isize + dx as isize;
+                        let ny = cy as isize + dy as isize;
+                        if nx < 0 || ny < 0 || nx >= WORLD_W as isize || ny >= WORLD_H as isize {
+                            continue;
+                        }
+                        let idx = self.idx(nx as usize, ny as usize);
+                        if self.tiles[idx].is_walkable()
+                            && !self.tiles[idx].is_water()
+                            && self.buildings[idx] != BuildingKind::TownHall
+                        {
+                            if self.owner[idx] == 0 && fallback_owner != 0 {
+                                self.owner[idx] = fallback_owner;
+                            }
+                            self.place_building(idx, BuildingKind::Wall);
+                            self.fire[idx] = 0;
+                        }
+                    }
                 }
             }
             GodPower::SupplyCrate => {
@@ -1352,7 +1587,7 @@ impl World {
                                     }
                                     self.fire[idx] = 220;
                                     if dx * dx + dy * dy <= 2 {
-                                        self.buildings[idx] = BuildingKind::None;
+                                        self.clear_building(idx);
                                     }
                                 }
                             }
@@ -1400,7 +1635,7 @@ impl World {
                             self.fire[idx] = 255;
                             continue;
                         }
-                        self.buildings[idx] = BuildingKind::None;
+                        self.clear_building(idx);
                         self.owner[idx] = 0;
                         if d2 <= inner2 {
                             self.tiles[idx] = TileKind::Lava;
@@ -1418,6 +1653,7 @@ impl World {
                         u.hp = -1.0;
                     }
                 }
+                self.evict_units_from_unwalkable();
                 self.blasts.push(BlastEffect {
                     x: cx as f32,
                     y: cy as f32,
@@ -1571,6 +1807,7 @@ impl World {
         self.tick_count += 1;
 
         self.step_environment();
+        self.step_buildings();
         self.step_units();
         self.step_kingdoms();
     }
@@ -1581,7 +1818,7 @@ impl World {
         let cidx = self.idx(cx, cy);
         self.tiles[cidx] = TileKind::Scorched;
         self.fire[cidx] = 200;
-        self.buildings[cidx] = BuildingKind::None;
+        self.clear_building(cidx);
 
         for dy in -r..=r {
             for dx in -r..=r {
@@ -1604,7 +1841,15 @@ impl World {
                     // Obsidian & Mountains withstand TNT explosions!
                     continue;
                 }
-                self.buildings[idx] = BuildingKind::None;
+                if self.buildings[idx] == BuildingKind::Wall {
+                    // Stone Walls resist TNT blasts, taking partial structural damage
+                    self.building_hp[idx] = self.building_hp[idx].saturating_sub(55);
+                    if self.building_hp[idx] == 0 {
+                        self.clear_building(idx);
+                    }
+                    continue;
+                }
+                self.clear_building(idx);
                 if d2 <= 4 && !self.tiles[idx].is_water() {
                     if self.tiles[idx] == TileKind::Ice {
                         self.tiles[idx] = TileKind::ShallowWater;
@@ -1716,13 +1961,14 @@ impl World {
                         if tile != TileKind::Lava
                             && !tile.is_water()
                             && !tile.is_blast_resistant()
+                            && self.buildings[idx] != BuildingKind::Wall
                         {
                             self.tiles[idx] = TileKind::Scorched;
                             if matches!(
                                 self.buildings[idx],
                                 BuildingKind::House | BuildingKind::Watchtower
                             ) {
-                                self.buildings[idx] = BuildingKind::None;
+                                self.clear_building(idx);
                             }
                         }
                     } else {
@@ -1778,6 +2024,262 @@ impl World {
         }
     }
 
+    fn unit_defense_multiplier(&self, u: &Unit) -> f32 {
+        let mut mult = u.damage_multiplier();
+        if let Some(kid) = u.kingdom_id {
+            let gx = (u.x as isize).clamp(0, WORLD_W as isize - 1);
+            let gy = (u.y as isize).clamp(0, WORLD_H as isize - 1);
+            let tidx = (gy as usize) * WORLD_W + (gx as usize);
+            if self.buildings[tidx] == BuildingKind::Wall && self.owner[tidx] == kid {
+                return (mult * 0.75).max(0.2);
+            }
+            for dy in -6isize..=6 {
+                for dx in -6isize..=6 {
+                    if dx * dx + dy * dy > 36 {
+                        continue;
+                    }
+                    let nx = gx + dx;
+                    let ny = gy + dy;
+                    if nx >= 0 && ny >= 0 && (nx as usize) < WORLD_W && (ny as usize) < WORLD_H {
+                        let idx = (ny as usize) * WORLD_W + (nx as usize);
+                        if self.buildings[idx] == BuildingKind::HealingShrine
+                            && self.owner[idx] == kid
+                        {
+                            mult *= 0.75;
+                            return mult.max(0.2);
+                        }
+                    }
+                }
+            }
+        }
+        mult
+    }
+
+    fn step_buildings(&mut self) {
+        let mut recruits: Vec<(Race, f32, f32, u32)> = Vec::new();
+        let unit_snap: Vec<(usize, Option<u32>, f32, f32)> = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.hp > 0.0)
+            .map(|(i, u)| (i, u.kingdom_id, u.x, u.y))
+            .collect();
+
+        for idx in 0..self.buildings.len() {
+            let b = self.buildings[idx];
+            if matches!(
+                b,
+                BuildingKind::None
+                    | BuildingKind::TownHall
+                    | BuildingKind::House
+                    | BuildingKind::OreDeposit
+                    | BuildingKind::Forge
+                    | BuildingKind::Wall
+            ) {
+                continue;
+            }
+            let kid = self.owner[idx];
+            if kid == 0 {
+                continue;
+            }
+            let Some(k_idx) = self.kingdoms.iter().position(|k| k.id == kid && k.alive) else {
+                continue;
+            };
+            let bx = (idx % WORLD_W) as f32 + 0.5;
+            let by = (idx / WORLD_W) as f32 + 0.5;
+            let phase = self.tick_count + idx as u64;
+
+            match b {
+                BuildingKind::Barracks if phase % 35 == 0 => {
+                    let tech = self.kingdoms[k_idx].tech_level;
+                    let mut trained = 0usize;
+                    for &(ui, uk, ux, uy) in &unit_snap {
+                        if uk == Some(kid) && trained < 2 {
+                            let d2 = (ux - bx).powi(2) + (uy - by).powi(2);
+                            if d2 <= 36.0 {
+                                let u = &mut self.units[ui];
+                                if tech >= 4 {
+                                    u.inventory.equip(ItemKind::DiamondSword);
+                                } else {
+                                    u.inventory.equip(ItemKind::IronSword);
+                                }
+                                u.inventory.equip(ItemKind::Shield);
+                                u.traits.add(Traits::STRONG);
+                                u.hp = (u.hp + 12.0).min(u.max_hp);
+                                trained += 1;
+                            }
+                        }
+                    }
+                    if !self.kingdoms[k_idx].at_war_with.is_empty()
+                        && self.kingdoms[k_idx].food >= 20.0
+                        && self.units.len() + recruits.len() < MAX_UNITS
+                        && self.rng.chance(0.18)
+                    {
+                        self.kingdoms[k_idx].food -= 16.0;
+                        recruits.push((self.kingdoms[k_idx].race, bx, by, kid));
+                    }
+                }
+                BuildingKind::CannonTower if phase % 24 == 0 => {
+                    let mut best: Option<(f32, f32, f32)> = None;
+                    for &(_, ok, ux, uy) in &unit_snap {
+                        if let Some(enemy_k) = ok {
+                            if self.kingdoms[k_idx].is_at_war_with(enemy_k) {
+                                let d2 = (ux - bx).powi(2) + (uy - by).powi(2);
+                                if d2 <= 13.0 * 13.0 && best.map(|b| d2 < b.2).unwrap_or(true) {
+                                    best = Some((ux, uy, d2));
+                                }
+                            }
+                        }
+                    }
+                    if let Some((tx, ty, _)) = best {
+                        for &(ui, ok, ux, uy) in &unit_snap {
+                            if let Some(enemy_k) = ok {
+                                if self.kingdoms[k_idx].is_at_war_with(enemy_k) {
+                                    let sd2 = (ux - tx).powi(2) + (uy - ty).powi(2);
+                                    if sd2 <= 2.5 * 2.5 {
+                                        let mult = self.unit_defense_multiplier(&self.units[ui]);
+                                        self.units[ui].hp -= 28.0 * mult;
+                                        self.units[ui].attack_flash = 7;
+                                    }
+                                }
+                            }
+                        }
+                        self.blasts.push(BlastEffect {
+                            x: tx,
+                            y: ty,
+                            max_radius: 2.8,
+                            age: 0.0,
+                            duration: 0.34,
+                            color: [255, 112, 42],
+                        });
+                    }
+                }
+                BuildingKind::WizardTower if phase % 28 == 0 => {
+                    let mut best: Option<(usize, f32, f32, f32)> = None;
+                    for &(ui, ok, ux, uy) in &unit_snap {
+                        if let Some(enemy_k) = ok {
+                            if self.kingdoms[k_idx].is_at_war_with(enemy_k) {
+                                let d2 = (ux - bx).powi(2) + (uy - by).powi(2);
+                                if d2 <= 15.0 * 15.0 && best.map(|b| d2 < b.3).unwrap_or(true) {
+                                    best = Some((ui, ux, uy, d2));
+                                }
+                            }
+                        }
+                    }
+                    if let Some((ui, tx, ty, _)) = best {
+                        let mult = self.unit_defense_multiplier(&self.units[ui]);
+                        self.units[ui].hp -= 22.0 * mult;
+                        if !self.units[ui].inventory.has_torch()
+                            && !self.units[ui].traits.has(Traits::BLESSED)
+                        {
+                            self.units[ui].traits.add(Traits::CURSED);
+                        }
+                        self.units[ui].attack_flash = 7;
+                        self.blasts.push(BlastEffect {
+                            x: tx,
+                            y: ty,
+                            max_radius: 2.2,
+                            age: 0.0,
+                            duration: 0.32,
+                            color: [168, 96, 255],
+                        });
+                    }
+                }
+                BuildingKind::ArcherTower | BuildingKind::Watchtower => {
+                    let (cadence, range, dmg) = if b == BuildingKind::ArcherTower {
+                        (18u64, 11.0f32, 16.0f32)
+                    } else {
+                        (26u64, 9.0f32, 11.0f32)
+                    };
+                    if phase % cadence == 0 {
+                        let mut best: Option<(usize, f32, f32, f32)> = None;
+                        for &(ui, ok, ux, uy) in &unit_snap {
+                            if let Some(enemy_k) = ok {
+                                if self.kingdoms[k_idx].is_at_war_with(enemy_k) {
+                                    let d2 = (ux - bx).powi(2) + (uy - by).powi(2);
+                                    if d2 <= range * range
+                                        && best.map(|b| d2 < b.3).unwrap_or(true)
+                                    {
+                                        best = Some((ui, ux, uy, d2));
+                                    }
+                                }
+                            }
+                        }
+                        if let Some((ui, tx, ty, _)) = best {
+                            if !self.units[ui].inventory.has_shield() || self.rng.chance(0.75) {
+                                let mult = self.unit_defense_multiplier(&self.units[ui]);
+                                self.units[ui].hp -= dmg * mult;
+                                self.units[ui].attack_flash = 5;
+                            }
+                            self.blasts.push(BlastEffect {
+                                x: tx,
+                                y: ty,
+                                max_radius: 1.5,
+                                age: 0.0,
+                                duration: 0.20,
+                                color: [248, 226, 132],
+                            });
+                        }
+                    }
+                }
+                BuildingKind::HealingShrine if phase % 15 == 0 => {
+                    let mut healed_any = false;
+                    for &(ui, uk, ux, uy) in &unit_snap {
+                        if uk == Some(kid) {
+                            let d2 = (ux - bx).powi(2) + (uy - by).powi(2);
+                            if d2 <= 64.0 {
+                                let u = &mut self.units[ui];
+                                if u.hp < u.max_hp || u.traits.has(Traits::CURSED) {
+                                    u.hp = (u.hp + 5.0).min(u.max_hp);
+                                    u.traits.remove(Traits::CURSED);
+                                    healed_any = true;
+                                }
+                            }
+                        }
+                    }
+                    // Extinguish fire within 3 tiles of the shrine
+                    let cx = (idx % WORLD_W) as isize;
+                    let cy = (idx / WORLD_W) as isize;
+                    for dy in -3isize..=3 {
+                        for dx in -3isize..=3 {
+                            let nx = cx + dx;
+                            let ny = cy + dy;
+                            if nx >= 0
+                                && ny >= 0
+                                && (nx as usize) < WORLD_W
+                                && (ny as usize) < WORLD_H
+                            {
+                                let fidx = (ny as usize) * WORLD_W + (nx as usize);
+                                self.fire[fidx] = 0;
+                            }
+                        }
+                    }
+                    if healed_any {
+                        self.blasts.push(BlastEffect {
+                            x: bx,
+                            y: by,
+                            max_radius: 2.6,
+                            age: 0.0,
+                            duration: 0.35,
+                            color: [72, 242, 178],
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for (race, sx, sy, kid) in recruits {
+            if let Some(uid) = self.spawn_unit(race, sx, sy, Traits(Traits::STRONG)) {
+                if let Some(u) = self.units.iter_mut().find(|u| u.id == uid) {
+                    u.kingdom_id = Some(kid);
+                    u.inventory.equip(ItemKind::IronSword);
+                    u.inventory.equip(ItemKind::Shield);
+                }
+            }
+        }
+    }
+
     fn step_units(&mut self) {
         let mut found_requests: Vec<(usize, Race, usize, usize)> = Vec::new();
         let mut births: Vec<(Race, f32, f32, Traits)> = Vec::new();
@@ -1822,7 +2324,10 @@ impl World {
             let tidx = gy * WORLD_W + gx;
 
             // Active Water Bucket usage: extinguish fire around the civilian and cool lava to Obsidian!
-            if self.units[i].inventory.has_water_bucket() && self.units[i].action_cooldown == 0 {
+            // Decoupled from action_cooldown so firefighting never freezes wandering or detouring.
+            if self.units[i].inventory.has_water_bucket()
+                && (self.tick_count + u_id as u64) % 18 == 0
+            {
                 let near_fire = self.fire[tidx] > 0
                     || (gx > 0 && self.fire[tidx - 1] > 0)
                     || (gx + 1 < WORLD_W && self.fire[tidx + 1] > 0)
@@ -1843,7 +2348,15 @@ impl World {
                             }
                         }
                     }
-                    self.units[i].action_cooldown = 18;
+                    // Nudge target away from lingering lava/fire so civilian doesn't camp there
+                    let tx = (self.units[i].x + (self.rng.next_f32() - 0.5) * 14.0)
+                        .clamp(2.0, (WORLD_W - 3) as f32);
+                    let ty = (self.units[i].y + (self.rng.next_f32() - 0.5) * 14.0)
+                        .clamp(2.0, (WORLD_H - 3) as f32);
+                    if self.tile(tx as usize, ty as usize).is_walkable() {
+                        self.units[i].target_x = tx;
+                        self.units[i].target_y = ty;
+                    }
                     self.blasts.push(BlastEffect {
                         x: self.units[i].x,
                         y: self.units[i].y,
@@ -1989,43 +2502,51 @@ impl World {
                 }
             }
 
+            if self.units[i].detour_ticks > 0 {
+                self.units[i].detour_ticks -= 1;
+            }
+
             // Combat or marching/gathering
             if let Some((enemy_idx, ex, ey, d2)) = enemy_target {
-                // Active Ender Pearl teleportation: escape at low HP or blink onto distant enemy!
-                if self.units[i].inventory.consumable == Some(ItemKind::EnderPearl) {
-                    let low_hp = self.units[i].hp < self.units[i].max_hp * 0.35;
-                    let blink_in = !low_hp && d2 > 9.0 * 9.0 && d2 < 26.0 * 26.0;
-                    if low_hp || blink_in {
-                        let dest = if low_hp {
-                            kid.and_then(|k| self.kingdoms.iter().find(|kd| kd.id == k))
-                                .map(|kd| (kd.capital.0 as f32 + 0.5, kd.capital.1 as f32 + 0.5))
-                        } else {
-                            let tx = (ex - 1.0).clamp(2.0, (WORLD_W - 3) as f32);
-                            let ty = (ey - 1.0).clamp(2.0, (WORLD_H - 3) as f32);
-                            Some((tx, ty))
-                        };
-                        if let Some((tx, ty)) = dest {
-                            if self.tile(tx as usize, ty as usize).is_walkable() {
-                                self.units[i].x = tx;
-                                self.units[i].y = ty;
-                                self.units[i].inventory.consumable = None;
-                                self.blasts.push(BlastEffect {
-                                    x: tx,
-                                    y: ty,
-                                    max_radius: 2.5,
-                                    age: 0.0,
-                                    duration: 0.34,
-                                    color: [188, 72, 245],
-                                });
+                let atk_range = self.units[i].attack_range();
+                let in_range = d2 <= atk_range * atk_range;
+                // Preserve active obstacle detour until it expires or enemy is within attack range
+                if self.units[i].detour_ticks == 0 || in_range {
+                    // Active Ender Pearl teleportation: escape at low HP or blink onto distant enemy!
+                    if self.units[i].inventory.consumable == Some(ItemKind::EnderPearl) {
+                        let low_hp = self.units[i].hp < self.units[i].max_hp * 0.35;
+                        let blink_in = !low_hp && d2 > 9.0 * 9.0 && d2 < 26.0 * 26.0;
+                        if low_hp || blink_in {
+                            let dest = if low_hp {
+                                kid.and_then(|k| self.kingdoms.iter().find(|kd| kd.id == k))
+                                    .map(|kd| (kd.capital.0 as f32 + 0.5, kd.capital.1 as f32 + 0.5))
+                            } else {
+                                let tx = (ex - 1.0).clamp(2.0, (WORLD_W - 3) as f32);
+                                let ty = (ey - 1.0).clamp(2.0, (WORLD_H - 3) as f32);
+                                Some((tx, ty))
+                            };
+                            if let Some((tx, ty)) = dest {
+                                if self.tile(tx as usize, ty as usize).is_walkable() {
+                                    self.units[i].x = tx;
+                                    self.units[i].y = ty;
+                                    self.units[i].inventory.consumable = None;
+                                    self.blasts.push(BlastEffect {
+                                        x: tx,
+                                        y: ty,
+                                        max_radius: 2.5,
+                                        age: 0.0,
+                                        duration: 0.34,
+                                        color: [188, 72, 245],
+                                    });
+                                }
                             }
                         }
                     }
-                }
 
-                self.units[i].target_x = ex;
-                self.units[i].target_y = ey;
-                let atk_range = self.units[i].attack_range();
-                if d2 <= atk_range * atk_range && self.units[i].action_cooldown == 0 {
+                    self.units[i].target_x = ex;
+                    self.units[i].target_y = ey;
+                }
+                if in_range && self.units[i].action_cooldown == 0 {
                     let tech = kid
                         .and_then(|k| self.kingdoms.iter().find(|kd| kd.id == k))
                         .map(|kd| kd.tech_level)
@@ -2123,10 +2644,92 @@ impl World {
                             // Autonomously craft & equip one of the 20 Minecraft items from kingdom stockpile!
                             try_craft_item(&mut self.units[i], k_mut, &mut self.rng);
 
-                            // Build Houses, Watchtowers, Forges, or Farmland inside own territory
+                            // Build Attack/Defense structures, Forges, Houses, Watchtowers, or Farmland inside own territory
                             if self.owner[tidx] == my_k && self.buildings[tidx] == BuildingKind::None
                             {
-                                if matches!(self.tiles[tidx], TileKind::Plains | TileKind::Clay)
+                                let on_border = gx == 0
+                                    || gx + 1 >= WORLD_W
+                                    || gy == 0
+                                    || gy + 1 >= WORLD_H
+                                    || self.owner[tidx - 1] != my_k
+                                    || self.owner[tidx + 1] != my_k
+                                    || self.owner[tidx - WORLD_W] != my_k
+                                    || self.owner[tidx + WORLD_W] != my_k;
+                                let flat_land =
+                                    matches!(self.tiles[tidx], TileKind::Plains | TileKind::Clay);
+
+                                if flat_land
+                                    && on_border
+                                    && (k_mut.stone >= 8.0 || k_mut.clay >= 8.0)
+                                    && self.rng.chance(0.14)
+                                {
+                                    if k_mut.stone >= 8.0 {
+                                        k_mut.stone -= 8.0;
+                                    } else {
+                                        k_mut.clay -= 8.0;
+                                    }
+                                    self.buildings[tidx] = BuildingKind::Wall;
+                                    self.building_hp[tidx] = BuildingKind::Wall.max_hp();
+                                } else if flat_land
+                                    && k_mut.stone >= 16.0
+                                    && k_mut.iron >= 8.0
+                                    && (k_mut.redstone >= 3.0 || k_mut.coal >= 6.0)
+                                    && self.rng.chance(0.06)
+                                {
+                                    k_mut.stone -= 16.0;
+                                    k_mut.iron -= 8.0;
+                                    if k_mut.redstone >= 3.0 {
+                                        k_mut.redstone -= 3.0;
+                                    } else {
+                                        k_mut.coal -= 6.0;
+                                    }
+                                    self.buildings[tidx] = BuildingKind::CannonTower;
+                                    self.building_hp[tidx] = BuildingKind::CannonTower.max_hp();
+                                } else if flat_land
+                                    && k_mut.stone >= 14.0
+                                    && (k_mut.glowstone >= 4.0 || k_mut.gold >= 8.0)
+                                    && self.rng.chance(0.05)
+                                {
+                                    k_mut.stone -= 14.0;
+                                    if k_mut.glowstone >= 4.0 {
+                                        k_mut.glowstone -= 4.0;
+                                    } else {
+                                        k_mut.gold -= 8.0;
+                                    }
+                                    self.buildings[tidx] = BuildingKind::WizardTower;
+                                    self.building_hp[tidx] = BuildingKind::WizardTower.max_hp();
+                                } else if flat_land
+                                    && k_mut.wood >= 16.0
+                                    && k_mut.iron >= 6.0
+                                    && self.rng.chance(0.07)
+                                {
+                                    k_mut.wood -= 16.0;
+                                    k_mut.iron -= 6.0;
+                                    self.buildings[tidx] = BuildingKind::Barracks;
+                                    self.building_hp[tidx] = BuildingKind::Barracks.max_hp();
+                                } else if flat_land
+                                    && k_mut.stone >= 12.0
+                                    && (k_mut.glowstone >= 3.0 || k_mut.gold >= 6.0)
+                                    && self.rng.chance(0.06)
+                                {
+                                    k_mut.stone -= 12.0;
+                                    if k_mut.glowstone >= 3.0 {
+                                        k_mut.glowstone -= 3.0;
+                                    } else {
+                                        k_mut.gold -= 6.0;
+                                    }
+                                    self.buildings[tidx] = BuildingKind::HealingShrine;
+                                    self.building_hp[tidx] = BuildingKind::HealingShrine.max_hp();
+                                } else if flat_land
+                                    && k_mut.wood >= 12.0
+                                    && k_mut.stone >= 12.0
+                                    && self.rng.chance(0.08)
+                                {
+                                    k_mut.wood -= 12.0;
+                                    k_mut.stone -= 12.0;
+                                    self.buildings[tidx] = BuildingKind::ArcherTower;
+                                    self.building_hp[tidx] = BuildingKind::ArcherTower.max_hp();
+                                } else if flat_land
                                     && k_mut.stone >= 12.0
                                     && k_mut.iron >= 5.0
                                     && self.rng.chance(0.08)
@@ -2134,10 +2737,9 @@ impl World {
                                     k_mut.stone -= 12.0;
                                     k_mut.iron -= 5.0;
                                     self.buildings[tidx] = BuildingKind::Forge;
-                                } else if matches!(
-                                    self.tiles[tidx],
-                                    TileKind::Plains | TileKind::Clay
-                                ) && (k_mut.wood >= 14.0 || k_mut.clay >= 10.0)
+                                    self.building_hp[tidx] = BuildingKind::Forge.max_hp();
+                                } else if flat_land
+                                    && (k_mut.wood >= 14.0 || k_mut.clay >= 10.0)
                                     && self.rng.chance(0.09)
                                 {
                                     if k_mut.clay >= 10.0 {
@@ -2145,13 +2747,14 @@ impl World {
                                     } else {
                                         k_mut.wood -= 14.0;
                                     }
-                                    self.buildings[tidx] =
-                                        if k_mut.stone >= 10.0 && self.rng.chance(0.22) {
-                                            k_mut.stone -= 10.0;
-                                            BuildingKind::Watchtower
-                                        } else {
-                                            BuildingKind::House
-                                        };
+                                    let bkind = if k_mut.stone >= 10.0 && self.rng.chance(0.22) {
+                                        k_mut.stone -= 10.0;
+                                        BuildingKind::Watchtower
+                                    } else {
+                                        BuildingKind::House
+                                    };
+                                    self.buildings[tidx] = bkind;
+                                    self.building_hp[tidx] = bkind.max_hp();
                                 } else if self.tiles[tidx] == TileKind::Plains
                                     && self.rng.chance(0.06)
                                 {
@@ -2221,42 +2824,184 @@ impl World {
                 self.units[i].action_cooldown -= 1;
             }
 
-            // Move step toward target (Ice boosts skating speed!)
-            let dx = self.units[i].target_x - self.units[i].x;
-            let dy = self.units[i].target_y - self.units[i].y;
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist > 0.35 {
-                let mut sp = self.units[i].move_speed();
-                if self.tiles[tidx] == TileKind::ShallowWater {
-                    sp *= 0.45;
-                } else if self.tiles[tidx] == TileKind::Ice {
-                    sp *= 1.45;
+            // Siege damage & rampart thorns on enemy buildings/walls
+            if let Some(my_k) = kid {
+                let standing_b = self.buildings[tidx];
+                let tile_k = self.owner[tidx];
+                if tile_k != 0
+                    && tile_k != my_k
+                    && standing_b != BuildingKind::None
+                    && standing_b != BuildingKind::OreDeposit
+                {
+                    let at_war = self
+                        .kingdoms
+                        .iter()
+                        .find(|k| k.id == my_k)
+                        .map(|k| k.is_at_war_with(tile_k))
+                        .unwrap_or(false);
+                    if at_war && self.units[i].action_cooldown == 0 {
+                        if standing_b == BuildingKind::Wall {
+                            self.units[i].hp -= 1.5;
+                        }
+                        let tech = self
+                            .kingdoms
+                            .iter()
+                            .find(|k| k.id == my_k)
+                            .map(|k| k.tech_level)
+                            .unwrap_or(1);
+                        let siege = (self.units[i].attack_damage(tech) * 0.7).clamp(5.0, 60.0) as u8;
+                        self.building_hp[tidx] = self.building_hp[tidx].saturating_sub(siege);
+                        self.units[i].action_cooldown = 14;
+                        self.units[i].attack_flash = 4;
+                        if self.building_hp[tidx] == 0 {
+                            self.clear_building(tidx);
+                            self.blasts.push(BlastEffect {
+                                x: gx as f32 + 0.5,
+                                y: gy as f32 + 0.5,
+                                max_radius: 1.8,
+                                age: 0.0,
+                                duration: 0.28,
+                                color: [180, 174, 166],
+                            });
+                        }
+                    }
                 }
-                let nx = (self.units[i].x + (dx / dist) * sp).clamp(1.0, (WORLD_W - 2) as f32);
-                let ny = (self.units[i].y + (dy / dist) * sp).clamp(1.0, (WORLD_H - 2) as f32);
-                let ntile = self.tile(nx as usize, ny as usize);
-                if ntile.is_walkable() {
-                    self.units[i].x = nx;
-                    self.units[i].y = ny;
+            }
 
-                    // Capture enemy territory tiles while at war
+            // Movement step with unwalkable-tile ejection, axis-sliding, and stuck-detour escape
+            if !self.tile(gx, gy).is_walkable() {
+                if let Some((wx, wy)) = self.find_nearest_open_walkable(gx, gy, 8) {
+                    let tx = wx as f32 + 0.5;
+                    let ty = wy as f32 + 0.5;
+                    let edx = tx - self.units[i].x;
+                    let edy = ty - self.units[i].y;
+                    let edist = (edx * edx + edy * edy).sqrt();
+                    let sp = self.units[i].move_speed().max(0.35);
+                    if edist <= sp * 1.6 {
+                        self.units[i].x = tx;
+                        self.units[i].y = ty;
+                    } else {
+                        self.units[i].x = (self.units[i].x + (edx / edist) * sp)
+                            .clamp(1.0, (WORLD_W - 2) as f32);
+                        self.units[i].y = (self.units[i].y + (edy / edist) * sp)
+                            .clamp(1.0, (WORLD_H - 2) as f32);
+                    }
+                    self.units[i].target_x = tx;
+                    self.units[i].target_y = ty;
+                    self.units[i].stuck_ticks = 0;
+                }
+            } else {
+                let prev_x = self.units[i].x;
+                let prev_y = self.units[i].y;
+                let dx = self.units[i].target_x - prev_x;
+                let dy = self.units[i].target_y - prev_y;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist > 0.35 {
+                    let mut sp = self.units[i].move_speed();
+                    if self.tiles[tidx] == TileKind::ShallowWater {
+                        sp *= 0.45;
+                    } else if self.tiles[tidx] == TileKind::Ice {
+                        sp *= 1.45;
+                    }
                     if let Some(my_k) = kid {
-                        let nidx = (ny as usize) * WORLD_W + (nx as usize);
-                        let tile_k = self.owner[nidx];
-                        if tile_k != 0 && tile_k != my_k {
-                            let at_war = self
-                                .kingdoms
-                                .iter()
-                                .find(|k| k.id == my_k)
-                                .map(|k| k.is_at_war_with(tile_k))
-                                .unwrap_or(false);
-                            if at_war && self.rng.chance(0.25) {
-                                self.owner[nidx] = my_k;
+                        if self.buildings[tidx] == BuildingKind::Wall
+                            && self.owner[tidx] != 0
+                            && self.owner[tidx] != my_k
+                        {
+                            sp *= 0.40;
+                        }
+                    }
+
+                    let sx = (dx / dist) * sp;
+                    let sy = (dy / dist) * sp;
+                    let sign = if (u_id + self.units[i].stuck_ticks as u32) % 2 == 0 {
+                        1.0f32
+                    } else {
+                        -1.0f32
+                    };
+
+                    let candidates = [
+                        (prev_x + sx, prev_y + sy),
+                        (prev_x + sx, prev_y),
+                        (prev_x, prev_y + sy),
+                        (prev_x - sy * sign, prev_y + sx * sign),
+                        (prev_x + sy * sign, prev_y - sx * sign),
+                    ];
+
+                    let mut moved = false;
+                    for (cx_try, cy_try) in candidates {
+                        let nx = cx_try.clamp(1.0, (WORLD_W - 2) as f32);
+                        let ny = cy_try.clamp(1.0, (WORLD_H - 2) as f32);
+                        if self.tile(nx as usize, ny as usize).is_walkable() {
+                            let step_d2 = (nx - prev_x).powi(2) + (ny - prev_y).powi(2);
+                            if step_d2 >= 0.002 {
+                                self.units[i].x = nx;
+                                self.units[i].y = ny;
+                                moved = true;
+
+                                // Capture enemy territory tiles while at war
+                                if let Some(my_k) = kid {
+                                    let nidx = (ny as usize) * WORLD_W + (nx as usize);
+                                    let tile_k = self.owner[nidx];
+                                    if tile_k != 0 && tile_k != my_k {
+                                        let at_war = self
+                                            .kingdoms
+                                            .iter()
+                                            .find(|k| k.id == my_k)
+                                            .map(|k| k.is_at_war_with(tile_k))
+                                            .unwrap_or(false);
+                                        if at_war && self.rng.chance(0.25) {
+                                            self.owner[nidx] = my_k;
+                                        }
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+
+                    let actual_move = ((self.units[i].x - prev_x).powi(2)
+                        + (self.units[i].y - prev_y).powi(2))
+                    .sqrt();
+                    if moved && actual_move >= 0.06 {
+                        self.units[i].stuck_ticks = 0;
+                    } else {
+                        self.units[i].stuck_ticks = self.units[i].stuck_ticks.saturating_add(1);
+                    }
+
+                    if self.units[i].stuck_ticks >= 5 {
+                        // Sample walkable detour targets around the obstacle (avoiding blocked vector)
+                        let mut found_detour = false;
+                        for attempt in 0..10 {
+                            let angle = (attempt as f32 / 10.0) * std::f32::consts::TAU
+                                + self.rng.next_f32() * 0.6;
+                            let rad = 5.0 + self.rng.next_f32() * 7.0;
+                            let tx =
+                                (prev_x + angle.cos() * rad).clamp(2.0, (WORLD_W - 3) as f32);
+                            let ty =
+                                (prev_y + angle.sin() * rad).clamp(2.0, (WORLD_H - 3) as f32);
+                            if self.tile(tx as usize, ty as usize).is_walkable() {
+                                self.units[i].target_x = tx;
+                                self.units[i].target_y = ty;
+                                self.units[i].detour_ticks = 28;
+                                self.units[i].stuck_ticks = 0;
+                                found_detour = true;
+                                break;
+                            }
+                        }
+                        if !found_detour {
+                            if let Some((wx, wy)) = self.find_nearest_open_walkable(gx, gy, 12) {
+                                self.units[i].x = wx as f32 + 0.5;
+                                self.units[i].y = wy as f32 + 0.5;
+                                self.units[i].target_x = wx as f32 + 0.5;
+                                self.units[i].target_y = wy as f32 + 0.5;
+                                self.units[i].detour_ticks = 20;
+                                self.units[i].stuck_ticks = 0;
                             }
                         }
                     }
                 } else {
-                    self.units[i].action_cooldown = 0;
+                    self.units[i].stuck_ticks = 0;
                 }
             }
 
@@ -2266,15 +3011,20 @@ impl World {
             }
         }
 
-        // Apply combat damage (with Armor reduction & Shield blocking!) & record kills
+        // Apply combat damage (with Armor reduction, Defense Auras & Shield blocking!) & record kills
         for (victim_idx, dmg, attacker_opt) in damage_queue {
+            let def_mult = self
+                .units
+                .get(victim_idx)
+                .map(|v| self.unit_defense_multiplier(v))
+                .unwrap_or(1.0);
             if let Some(v) = self.units.get_mut(victim_idx) {
                 if v.inventory.has_shield() && self.rng.chance(0.25) {
                     // Shield blocked the strike!
                     v.attack_flash = 2;
                     continue;
                 }
-                let mitigated = dmg * v.damage_multiplier();
+                let mitigated = dmg * def_mult;
                 let was_alive = v.hp > 0.0;
                 v.hp -= mitigated;
                 v.attack_flash = 6;
@@ -2327,7 +3077,7 @@ impl World {
         let name = format!("{}{}", prefix, suffix);
 
         let idx = self.idx(gx, gy);
-        self.buildings[idx] = BuildingKind::TownHall;
+        self.place_building(idx, BuildingKind::TownHall);
         self.tiles[idx] = TileKind::Plains;
         self.claim_radius(id, gx, gy, 7);
 
@@ -2836,5 +3586,184 @@ mod tests {
             "Golden Apple must bless and heal injured unit"
         );
         assert!(u_after.inventory.consumable.is_none());
+    }
+
+    #[test]
+    fn civilians_never_get_stuck_on_mountain_or_metal_ores() {
+        let mut world = World::generate(707);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 16);
+
+        // 1. Painting Mountain directly over a civilian evicts them to a walkable tile
+        let uid = world
+            .spawn_unit(Race::Human, 80.0, 50.0, Traits::default())
+            .expect("unit should spawn");
+        world.apply_power(GodPower::Mountain, 80, 50, 2);
+        for _ in 0..5 {
+            world.tick();
+        }
+        let u = world.units.iter().find(|u| u.id == uid).unwrap();
+        assert!(
+            world.tile(u.x as usize, u.y as usize).is_walkable(),
+            "unit must be evicted off Mountain onto walkable tile"
+        );
+
+        // 2. Warring units separated by a Mountain + IronOre + Obsidian ridge detour around and never freeze
+        let mut world2 = World::generate(808);
+        world2.apply_power(GodPower::RaiseLand, 80, 50, 22);
+        let ka = world2.found_kingdom(Race::Human, 66, 50);
+        let kb = world2.found_kingdom(Race::Orc, 94, 50);
+        world2.declare_war(ka, kb);
+
+        // Build an impassable Mountain barrier flanked by IronOre & Obsidian
+        for y in 40..60 {
+            let m_idx = world2.idx(80, y);
+            world2.tiles[m_idx] = TileKind::Mountain;
+            let o_idx = world2.idx(79, y);
+            world2.tiles[o_idx] = TileKind::IronOre;
+            let ob_idx = world2.idx(81, y);
+            world2.tiles[ob_idx] = TileKind::Obsidian;
+        }
+
+        let runner_id = world2
+            .spawn_unit(Race::Human, 78.0, 50.0, Traits(Traits::IMMORTAL))
+            .unwrap();
+        if let Some(r) = world2.units.iter_mut().find(|u| u.id == runner_id) {
+            r.kingdom_id = Some(ka);
+            r.target_x = 94.0;
+            r.target_y = 50.0;
+            r.action_cooldown = 120;
+        }
+
+        let mut last_pos = (0.0f32, 0.0f32);
+        let mut same_ticks = 0usize;
+        let mut max_same_ticks = 0usize;
+        for _ in 0..120 {
+            world2.tick();
+            if let Some(r) = world2.units.iter().find(|u| u.id == runner_id) {
+                if (r.x - last_pos.0).abs() < 0.02 && (r.y - last_pos.1).abs() < 0.02 {
+                    same_ticks += 1;
+                    max_same_ticks = max_same_ticks.max(same_ticks);
+                } else {
+                    same_ticks = 0;
+                }
+                last_pos = (r.x, r.y);
+            }
+        }
+        assert!(
+            max_same_ticks < 15,
+            "civilian must detour instead of freezing for {} ticks",
+            max_same_ticks
+        );
+
+        // 3. WaterBucket civilian next to burning Netherrack extinguishes fire and keeps moving
+        let mut world3 = World::generate(909);
+        world3.apply_power(GodPower::RaiseLand, 80, 50, 10);
+        let nr_idx = world3.idx(81, 50);
+        world3.tiles[nr_idx] = TileKind::Netherrack;
+        world3.fire[nr_idx] = 200;
+        let wb_id = world3
+            .spawn_unit(Race::Human, 80.0, 50.0, Traits(Traits::IMMORTAL))
+            .unwrap();
+        if let Some(u) = world3.units.iter_mut().find(|u| u.id == wb_id) {
+            u.inventory.equip(ItemKind::WaterBucket);
+            u.target_x = 85.0;
+            u.target_y = 50.0;
+        }
+        for _ in 0..25 {
+            world3.tick();
+        }
+        let wb_u = world3.units.iter().find(|u| u.id == wb_id).unwrap();
+        assert_eq!(world3.fire[nr_idx], 0, "WaterBucket must extinguish fire");
+        assert!(
+            (wb_u.x - 80.5).abs() > 0.8 || (wb_u.y - 50.5).abs() > 0.8,
+            "WaterBucket unit must keep moving instead of getting stuck"
+        );
+    }
+
+    #[test]
+    fn attack_and_defense_buildings_operate_and_breach() {
+        let mut world = World::generate(1010);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 20);
+        let ka = world.found_kingdom(Race::Human, 70, 50);
+        let kb = world.found_kingdom(Race::Orc, 92, 50);
+        world.declare_war(ka, kb);
+
+        // Place Attack & Defense buildings for Kingdom A
+        let cannon_idx = world.idx(75, 50);
+        world.owner[cannon_idx] = ka;
+        world.place_building(cannon_idx, BuildingKind::CannonTower);
+
+        let wiz_idx = world.idx(75, 52);
+        world.owner[wiz_idx] = ka;
+        world.place_building(wiz_idx, BuildingKind::WizardTower);
+
+        let arch_idx = world.idx(75, 48);
+        world.owner[arch_idx] = ka;
+        world.place_building(arch_idx, BuildingKind::ArcherTower);
+
+        let bar_idx = world.idx(72, 50);
+        world.owner[bar_idx] = ka;
+        world.place_building(bar_idx, BuildingKind::Barracks);
+
+        let shrine_idx = world.idx(72, 52);
+        world.owner[shrine_idx] = ka;
+        world.place_building(shrine_idx, BuildingKind::HealingShrine);
+
+        let wall_idx = world.idx(78, 50);
+        world.owner[wall_idx] = ka;
+        world.place_building(wall_idx, BuildingKind::Wall);
+        let initial_wall_hp = world.building_hp[wall_idx];
+        assert!(initial_wall_hp > 100);
+
+        // Friendly unit near Barracks & HealingShrine (cursed & injured)
+        let ally_id = world
+            .spawn_unit(Race::Human, 72.0, 51.0, Traits(Traits::CURSED))
+            .unwrap();
+        if let Some(a) = world.units.iter_mut().find(|u| u.id == ally_id) {
+            a.kingdom_id = Some(ka);
+            a.hp = 40.0;
+        }
+
+        // Enemy Orc standing on the Wall within tower range
+        let foe_id = world
+            .spawn_unit(Race::Orc, 78.5, 50.5, Traits(Traits::IMMORTAL))
+            .unwrap();
+        if let Some(f) = world.units.iter_mut().find(|u| u.id == foe_id) {
+            f.kingdom_id = Some(kb);
+            f.max_hp = 500.0;
+            f.hp = 500.0;
+            f.action_cooldown = 0;
+            f.target_x = 78.5;
+            f.target_y = 50.5;
+        }
+
+        for _ in 0..70 {
+            world.tick();
+        }
+
+        let ally = world.units.iter().find(|u| u.id == ally_id).unwrap();
+        assert!(
+            ally.inventory.weapon.is_some() && ally.traits.has(Traits::STRONG),
+            "Barracks must train and equip nearby friendly unit"
+        );
+        assert!(
+            !ally.traits.has(Traits::CURSED) && ally.hp > 40.0,
+            "HealingShrine must un-curse and heal nearby friendly unit"
+        );
+
+        let foe_damaged = world
+            .units
+            .iter()
+            .find(|u| u.id == foe_id)
+            .map(|f| f.hp < 490.0)
+            .unwrap_or(true);
+        assert!(foe_damaged, "Attack/Defense towers must damage hostile units");
+        assert!(
+            world.building_hp[wall_idx] < initial_wall_hp,
+            "Hostile unit sieging a Wall must reduce its structural HP"
+        );
+
+        let (atk_count, def_count) = world.kingdom_building_counts(ka);
+        assert!(atk_count >= 3 && def_count >= 3);
     }
 }

@@ -121,8 +121,8 @@ pub fn update_world_texture(
                     clamp_u8(116 + grain * 2),
                 ],
                 TileKind::Mountain => [
-                    clamp_u8(96 + grain * 2),
-                    clamp_u8(94 + grain * 2),
+                    clamp_u8(108 + grain * 2),
+                    clamp_u8(102 + grain * 2),
                     clamp_u8(98 + grain * 2),
                 ],
                 TileKind::Lava => {
@@ -228,9 +228,9 @@ pub fn update_world_texture(
                         }
                         TileKind::Mountain => {
                             if sy == 0 && sx == 1 {
-                                col = [234, 242, 248]; // snow peak
+                                col = [240, 246, 252]; // snow peak
                             } else if sy == 1 && (sx == 0 || sx == 2) {
-                                col = [148, 152, 160];
+                                col = [146, 138, 130];
                             }
                         }
                         TileKind::Farmland => {
@@ -335,6 +335,72 @@ pub fn update_world_texture(
                                 col = [92, 96, 108]; // slate roof
                             } else {
                                 col = [132, 134, 140]; // cobblestone forge walls
+                            }
+                        }
+                        BuildingKind::Barracks => {
+                            if sy == 0 {
+                                col = [208, 52, 52]; // crimson roof banner
+                            } else if sx == 1 && sy == 1 {
+                                col = [220, 228, 236]; // crossed steel blades
+                            } else {
+                                col = [138, 118, 98]; // timber/stone walls
+                            }
+                        }
+                        BuildingKind::CannonTower => {
+                            if sx == 1 && sy == 0 {
+                                col = if (x + y + anim_tick) % 3 == 0 {
+                                    [255, 68, 48] // redstone fuse spark
+                                } else {
+                                    [214, 52, 42]
+                                };
+                            } else if sy == 1 && (sx == 0 || sx == 2) {
+                                col = [32, 34, 40]; // heavy cannon barrel
+                            } else {
+                                col = [62, 66, 76]; // blackstone turret
+                            }
+                        }
+                        BuildingKind::WizardTower => {
+                            if sx == 1 && sy == 0 {
+                                col = if (x + y + anim_tick) % 2 == 0 {
+                                    [96, 238, 255] // arcane cyan crystal
+                                } else {
+                                    [218, 92, 255] // arcane magenta crystal
+                                };
+                            } else if sx == 1 && sy == 1 {
+                                col = [132, 82, 214];
+                            } else {
+                                col = [84, 52, 146]; // royal indigo spire
+                            }
+                        }
+                        BuildingKind::Wall => {
+                            if sy == 0 {
+                                col = if sx == 1 { [94, 96, 104] } else { [204, 206, 212] }; // crenellation
+                            } else if sy == 2 && owner != 0 && (owner as usize) < k_colors.len() {
+                                col = blend_rgb([158, 162, 170], k_colors[owner as usize], 0.35);
+                            } else {
+                                col = [158, 162, 170]; // stone wall body
+                            }
+                        }
+                        BuildingKind::ArcherTower => {
+                            if sy == 0 {
+                                col = [158, 108, 56]; // wooden parapet
+                            } else if sx == 1 && sy == 1 {
+                                col = [42, 38, 34]; // arrow slit
+                            } else {
+                                col = [178, 172, 158]; // sandstone bastion
+                            }
+                        }
+                        BuildingKind::HealingShrine => {
+                            if sx == 1 && sy == 1 {
+                                col = if (x + y + anim_tick) % 2 == 0 {
+                                    [72, 242, 178] // emerald-cyan healing beacon
+                                } else {
+                                    [128, 255, 212]
+                                };
+                            } else if sy == 0 {
+                                col = [246, 212, 82]; // gold trim
+                            } else {
+                                col = [234, 238, 244]; // pale marble
                             }
                         }
                         BuildingKind::None => {}
