@@ -5436,7 +5436,8 @@ mod tests {
         let border_y = 50usize;
         let bidx = world.idx(border_x, border_y);
         world.owner[bidx] = ka;
-        world.owner[world.idx(border_x + 1, border_y)] = 0; // outer unowned neighbor => on_border
+        let outside_idx = world.idx(border_x + 1, border_y);
+        world.owner[outside_idx] = 0; // outer unowned neighbor => on_border
         world.tiles[bidx] = TileKind::Plains;
         world.clear_building(bidx);
 
