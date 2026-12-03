@@ -169,6 +169,122 @@
       }
     }
 
+    const BUILDING_KEYS = [
+      "RANGERS_HIDEOUT",
+      "MUSKETEER_GARRISON",
+      "HOLY_ORDER",
+      "BARBARIAN_HALL",
+      "ARCANE_WIZARD",
+      "SORCERER_MAGE",
+      "BIG_BERTHA",
+      "TESLA_X104",
+      "ARCHER_TOWER",
+      "BARRACKS",
+      "WIZARD_TOWER",
+      "CANNON_TOWER",
+      "STONE_WALL",
+      "HEALING_SHRINE",
+      "FORGE",
+      "HOUSE",
+    ];
+
+    function fallbackBuildDecision(data) {
+      const atk = Number(data.atk || 0);
+      const def = Number(data.def || 0);
+      const tech = Number(data.tech || 1);
+      const war = Boolean(data.war);
+      const redstone = Number(data.redstone || 0);
+      const glowstone = Number(data.glowstone || 0);
+      const iron = Number(data.iron || 0);
+      const stone = Number(data.stone || 0);
+
+      if (war) {
+        if (def < atk) {
+          if (tech >= 3 && iron >= 6) return ["MUSKETEER_GARRISON", "snipe distant invaders"];
+          if (tech >= 2) return ["RANGERS_HIDEOUT", "trap rushing enemies"];
+          return def === 0 ? ["STONE_WALL", "guard our borders"] : ["ARCHER_TOWER", "defend the perimeter"];
+        }
+        if (redstone >= 4 && iron >= 8) return ["TESLA_X104", "chain lightning defense"];
+        if (glowstone >= 3) return ["ARCANE_WIZARD", "pierce enemy armor"];
+        if (stone >= 14 && iron >= 6) return ["BIG_BERTHA", "blast clustered foes"];
+        if (data.race === "Orc") return ["BARBARIAN_HALL", "hurl axes at rivals"];
+        if (data.race === "Elf") return ["SORCERER_MAGE", "summon golems and hex"];
+        return ["HOLY_ORDER", "rally armored paladins"];
+      }
+      if (atk === 0 && iron >= 5) return ["BARRACKS", "train local defenders"];
+      if (def === 0 && stone >= 6) return ["ARCHER_TOWER", "watch the border"];
+      if (glowstone >= 2 && Math.random() < 0.45) return ["HEALING_SHRINE", "heal wounded villagers"];
+      if (iron >= 4 && stone >= 10 && Math.random() < 0.4) return ["FORGE", "craft stronger gear"];
+      const peacePool = [
+        ["RANGERS_HIDEOUT", "patrol nearby woods"],
+        ["WIZARD_TOWER", "study arcane defenses"],
+        ["HOLY_ORDER", "bless town guardians"],
+        ["STONE_WALL", "fortify town edge"],
+        ["HOUSE", "grow our community"],
+      ];
+      return peacePool[Math.floor(Math.random() * peacePool.length)];
+    }
+
+    function parseBuildReply(raw, data) {
+      const upper = String(raw || "").toUpperCase().replace(/[^A-Z0-9_|\s-]/g, " ");
+      let chosen = null;
+      for (const k of BUILDING_KEYS) {
+        if (upper.includes(k)) {
+          chosen = k;
+          break;
+        }
+      }
+      if (!chosen) {
+        return fallbackBuildDecision(data);
+      }
+      let reason = "";
+      const pipeIdx = String(raw || "").indexOf("|");
+      if (pipeIdx !== -1) {
+        reason = String(raw).slice(pipeIdx + 1).replace(/[\r\n"*:\t]/g, " ").trim().slice(0, 42);
+      }
+      if (reason.length < 4) {
+        reason = fallbackBuildDecision(data)[1];
+      }
+      return [chosen, reason];
+    }
+
+    async function generateBrowserBuildDecision(data) {
+      const gen = await ensureBrowserLLM();
+      if (!gen) {
+        const [k, r] = fallbackBuildDecision(data);
+        return `${k}\t${r}`;
+      }
+      const status = data.war ? "AT WAR" : "peaceful";
+      const messages = [
+        {
+          role: "system",
+          content: "You advise a medieval fantasy town what ONE building to build next. Pick ONLY from: RANGERS_HIDEOUT, MUSKETEER_GARRISON, HOLY_ORDER, BARBARIAN_HALL, ARCANE_WIZARD, SORCERER_MAGE, BIG_BERTHA, TESLA_X104, ARCHER_TOWER, BARRACKS, WIZARD_TOWER, CANNON_TOWER, STONE_WALL, HEALING_SHRINE, FORGE, HOUSE. Reply strictly as KEY | 3-word reason.",
+        },
+        {
+          role: "user",
+          content: "Town: Valoria (Human), Pop: 10, Status: AT WAR, Tech: 3, Atk: 0, Def: 1, Wood: 24, Stone: 22, Iron: 10, Redstone: 5.",
+        },
+        {
+          role: "assistant",
+          content: "TESLA_X104 | shock incoming raiders",
+        },
+        {
+          role: "user",
+          content: `Town: ${data.kingdom || "Village"} (${data.race || "Human"}), Pop: ${data.pop || 6}, Status: ${status}, Tech: ${data.tech || 1}, Atk: ${data.atk || 0}, Def: ${data.def || 0}, Wood: ${data.wood || 0}, Stone: ${data.stone || 0}, Iron: ${data.iron || 0}, Redstone: ${data.redstone || 0}.`,
+        },
+      ];
+      try {
+        const out = await gen(messages, { max_new_tokens: 18, do_sample: true, temperature: 0.75 });
+        const generated = out?.[0]?.generated_text;
+        const last = Array.isArray(generated) ? generated[generated.length - 1]?.content : String(generated || "");
+        const [k, r] = parseBuildReply(last, data);
+        return `${k}\t${r}`;
+      } catch {
+        const [k, r] = fallbackBuildDecision(data);
+        return `${k}\t${r}`;
+      }
+    }
+
     window.fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input?.url || "";
       if (url === "/api/chat" || url.endsWith("/api/chat")) {
@@ -188,6 +304,27 @@
 
         const line = await generateBrowserChat(data);
         return new Response(line, {
+          status: 200,
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
+      if (url === "/api/build_decision" || url.endsWith("/api/build_decision")) {
+        let data = {};
+        try { data = JSON.parse(init?.body || "{}"); } catch {}
+
+        if (backendAvailable !== false) {
+          try {
+            const resp = await origFetch(input, init);
+            if (resp.ok) {
+              backendAvailable = true;
+              return resp;
+            }
+          } catch {}
+          backendAvailable = false;
+        }
+
+        const decision = await generateBrowserBuildDecision(data);
+        return new Response(decision, {
           status: 200,
           headers: { "Content-Type": "text/plain; charset=utf-8" },
         });

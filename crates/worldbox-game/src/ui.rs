@@ -173,7 +173,7 @@ pub fn setup_ui(mut commands: Commands) {
                         ))
                         .with_children(|chat_box| {
                             chat_box.spawn((
-                                Text::new("VILLAGER CHAT  (Qwen2.5-0.5B Local LLM)"),
+                                Text::new("VILLAGER AI  (Local LLM Chat & Build Plans)"),
                                 TextFont {
                                     font_size: 10.5,
                                     ..default()
@@ -262,11 +262,14 @@ pub fn setup_ui(mut commands: Commands) {
                             ..default()
                         })
                         .with_children(|tabs| {
-                            spawn_btn(tabs, "Terrain", UiAction::SelectTab(PowerTab::World));
-                            spawn_btn(tabs, "Minecraft", UiAction::SelectTab(PowerTab::Minecraft));
-                            spawn_btn(tabs, "Buildings", UiAction::SelectTab(PowerTab::Buildings));
-                            spawn_btn(tabs, "Life", UiAction::SelectTab(PowerTab::Life));
-                            spawn_btn(tabs, "Disasters", UiAction::SelectTab(PowerTab::Disasters));
+                            spawn_btn(tabs, "World Terrain", UiAction::SelectTab(PowerTab::World));
+                            spawn_btn(tabs, "Minecraft Blocks", UiAction::SelectTab(PowerTab::Minecraft));
+                            spawn_btn(tabs, "Life & Traits", UiAction::SelectTab(PowerTab::Life));
+                            spawn_btn(
+                                tabs,
+                                "Nature & Disasters",
+                                UiAction::SelectTab(PowerTab::Disasters),
+                            );
                         });
 
                     top_row
@@ -319,19 +322,6 @@ pub fn setup_ui(mut commands: Commands) {
                         GodPower::Netherrack,
                         GodPower::Glowstone,
                         GodPower::SupplyCrate,
-                        GodPower::Inspect,
-                    ],
-                );
-                spawn_power_row(
-                    dock,
-                    PowerTab::Buildings,
-                    &[
-                        GodPower::BuildBarracks,
-                        GodPower::BuildCannonTower,
-                        GodPower::BuildWizardTower,
-                        GodPower::BuildWall,
-                        GodPower::BuildArcherTower,
-                        GodPower::BuildHealingShrine,
                         GodPower::Inspect,
                     ],
                 );
@@ -452,13 +442,13 @@ pub fn handle_ui_buttons(
                 chat.active_bubble = None;
                 chat.last_quote_by_unit.clear();
                 chat.timer = 1.0;
+                chat.build_timer = 2.2;
             }
             UiAction::SelectTab(tab) => {
                 sandbox.active_tab = tab;
                 sandbox.active_power = match tab {
                     PowerTab::World => GodPower::RaiseLand,
                     PowerTab::Minecraft => GodPower::DiamondOre,
-                    PowerTab::Buildings => GodPower::BuildCannonTower,
                     PowerTab::Life => GodPower::SpawnHuman,
                     PowerTab::Disasters => GodPower::Meteor,
                 };
@@ -627,8 +617,15 @@ pub fn sync_hud(
                     } else {
                         format!("At War ({})", k.at_war_with.len())
                     };
+                    let plan_str = match k.planned_building {
+                        Some(pb) if !k.build_plan_reason.is_empty() => {
+                            format!("{} ({})", pb.name(), k.build_plan_reason)
+                        }
+                        Some(pb) => pb.name().to_string(),
+                        None => "Deciding...".to_string(),
+                    };
                     out.push_str(&format!(
-                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nAtk Bldgs: {}  |  Def Bldgs: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDia {:.0} | Red {:.0} | Obs {:.0} | Glow {:.0}\nDiplomacy: {}",
+                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nAtk Bldgs: {}  |  Def Bldgs: {}\nLLM Plan: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDia {:.0} | Red {:.0} | Obs {:.0} | Glow {:.0}\nDiplomacy: {}",
                         k.name,
                         k.race.name(),
                         pop,
@@ -636,6 +633,7 @@ pub fn sync_hud(
                         k.items_crafted,
                         atk_b,
                         def_b,
+                        plan_str,
                         k.food,
                         k.wood,
                         k.stone,

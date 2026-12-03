@@ -89,8 +89,8 @@ fn handle_client(mut stream: TcpStream, root: &Path, llama_addr: &str) {
         }
     }
 
-    // Handle POST /api/chat -> local llama-server (Qwen2.5-0.5B-Instruct)
-    if method == "POST" && path_only == "/api/chat" {
+    // Handle POST /api/chat & /api/build_decision -> local llama-server (Qwen2.5-0.5B-Instruct)
+    if method == "POST" && (path_only == "/api/chat" || path_only == "/api/build_decision") {
         let body_start = header_end + 4;
         while raw.len() < body_start + content_length {
             match stream.read(&mut buf) {
@@ -100,13 +100,17 @@ fn handle_client(mut stream: TcpStream, root: &Path, llama_addr: &str) {
         }
         let body_bytes = &raw[body_start..raw.len().min(body_start + content_length)];
         let req_json = String::from_utf8_lossy(body_bytes);
-        let sentence = generate_civilian_sentence(&req_json, llama_addr);
+        let reply = if path_only == "/api/build_decision" {
+            generate_build_decision(&req_json, llama_addr)
+        } else {
+            generate_civilian_sentence(&req_json, llama_addr)
+        };
         write_response(
             &mut stream,
             "200 OK",
             "text/plain; charset=utf-8",
             None,
-            sentence.as_bytes(),
+            reply.as_bytes(),
             false,
         );
         return;
@@ -235,6 +239,79 @@ fn generate_civilian_sentence(req_json: &str, llama_addr: &str) -> String {
         format!("Stay sharp {}, our warriors march for {}!", listener, kingdom)
     } else {
         format!("Good day {}, {} looks peaceful today.", listener, kingdom)
+    }
+}
+
+/// Calls local llama-server (Qwen2.5-0.5B-Instruct) for a community building decision: "KEY\treason".
+fn generate_build_decision(req_json: &str, llama_addr: &str) -> String {
+    let kingdom = extract_json_str(req_json, "kingdom").unwrap_or_else(|| "Village".into());
+    let race = extract_json_str(req_json, "race").unwrap_or_else(|| "Human".into());
+    let war = req_json.contains("\"war\":true");
+    let status = if war { "AT WAR" } else { "peaceful" };
+
+    let sys = "You advise a fantasy kingdom what ONE building to construct next. Choose ONLY from: RANGERS_HIDEOUT, MUSKETEER_GARRISON, HOLY_ORDER, BARBARIAN_HALL, ARCANE_WIZARD, SORCERER_MAGE, BIG_BERTHA, TESLA_X104, ARCHER_TOWER, BARRACKS, WIZARD_TOWER, CANNON_TOWER, STONE_WALL, HEALING_SHRINE, FORGE, HOUSE. Reply strictly as KEY | 3-word reason.";
+    let user_prompt = format!(
+        "Town: {} ({}), Status: {}, Stats: {}",
+        kingdom, race, status, req_json
+    );
+
+    let payload = format!(
+        "{{\"model\":\"qwen\",\"max_tokens\":20,\"temperature\":0.75,\"stop\":[\"\\n\"],\"messages\":[\
+         {{\"role\":\"system\",\"content\":\"{}\"}},\
+         {{\"role\":\"user\",\"content\":\"Town: Valoria (Human), Status: AT WAR\"}},\
+         {{\"role\":\"assistant\",\"content\":\"TESLA_X104 | shock incoming raiders\"}},\
+         {{\"role\":\"user\",\"content\":\"{}\"}}\
+         ]}}",
+        escape_json(sys),
+        escape_json(&user_prompt)
+    );
+
+    let keys = [
+        "RANGERS_HIDEOUT",
+        "MUSKETEER_GARRISON",
+        "HOLY_ORDER",
+        "BARBARIAN_HALL",
+        "ARCANE_WIZARD",
+        "SORCERER_MAGE",
+        "BIG_BERTHA",
+        "TESLA_X104",
+        "ARCHER_TOWER",
+        "BARRACKS",
+        "WIZARD_TOWER",
+        "CANNON_TOWER",
+        "STONE_WALL",
+        "HEALING_SHRINE",
+        "FORGE",
+        "HOUSE",
+    ];
+
+    if let Some(raw_reply) = call_llama_server(llama_addr, &payload) {
+        let upper = raw_reply.to_ascii_uppercase().replace([' ', '-'], "_");
+        if let Some(&chosen) = keys.iter().find(|&&k| upper.contains(k)) {
+            let reason = raw_reply
+                .split_once('|')
+                .map(|(_, r)| r.replace(['\n', '\r', '\t', '"'], " ").trim().to_string())
+                .filter(|r| r.len() >= 4)
+                .unwrap_or_else(|| {
+                    if war {
+                        "bolster warfront".to_string()
+                    } else {
+                        "strengthen community".to_string()
+                    }
+                });
+            return format!("{}\t{}", chosen, reason);
+        }
+    }
+
+    if war {
+        match race.as_str() {
+            "Orc" => "BARBARIAN_HALL\thurl axes at foes".to_string(),
+            "Elf" => "RANGERS_HIDEOUT\tsnare forest invaders".to_string(),
+            "Dwarf" => "BIG_BERTHA\tblast enemy lines".to_string(),
+            _ => "MUSKETEER_GARRISON\tsnipe advancing foes".to_string(),
+        }
+    } else {
+        "HOLY_ORDER\ttrain town guardians".to_string()
     }
 }
 

@@ -2,7 +2,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use worldbox_core::{BuildingKind, TileKind, Traits, WORLD_H, WORLD_W};
+use worldbox_core::{AttackAnim, AttackAnimKind, BuildingKind, TileKind, Traits, WORLD_H, WORLD_W};
 
 use crate::chat::ChatRes;
 use crate::SandboxRes;
@@ -403,6 +403,88 @@ pub fn update_world_texture(
                                 col = [234, 238, 244]; // pale marble
                             }
                         }
+                        BuildingKind::RangersHideout => {
+                            if sy == 0 {
+                                col = [46, 148, 66]; // forest canopy roof
+                            } else if sx == 1 && sy == 1 {
+                                col = [94, 242, 124]; // emerald vine crystal
+                            } else {
+                                col = [102, 72, 42]; // dark oak base
+                            }
+                        }
+                        BuildingKind::MusketeerGarrison => {
+                            if sx == 1 && sy == 0 {
+                                col = [242, 206, 86]; // gold trim crest
+                            } else if sy == 0 {
+                                col = [52, 82, 152]; // navy roof
+                            } else if sx == 1 && sy == 1 {
+                                col = [34, 34, 42]; // rifle slit
+                            } else {
+                                col = [198, 186, 158]; // sandstone walls
+                            }
+                        }
+                        BuildingKind::HolyOrder => {
+                            if sx == 1 && (sy == 0 || sy == 1) {
+                                col = [255, 218, 72]; // golden paladin cross
+                            } else {
+                                col = [242, 242, 248]; // radiant white citadel
+                            }
+                        }
+                        BuildingKind::BarbarianHall => {
+                            if sy == 0 {
+                                col = if sx == 0 || sx == 2 {
+                                    [238, 228, 202] // horned roof tips
+                                } else {
+                                    [158, 56, 44] // crimson ridge
+                                };
+                            } else {
+                                col = [132, 92, 54]; // Nordic timber hall
+                            }
+                        }
+                        BuildingKind::ArcaneWizard => {
+                            if sx == 1 && sy == 0 {
+                                col = if (x + y + anim_tick) % 2 == 0 {
+                                    [226, 98, 255] // violet orb
+                                } else {
+                                    [255, 226, 255] // white flash core
+                                };
+                            } else {
+                                col = [58, 34, 108]; // obsidian-indigo spire
+                            }
+                        }
+                        BuildingKind::SorcererMage => {
+                            if sx == 1 && sy == 0 {
+                                col = if (x + y + anim_tick) % 2 == 0 {
+                                    [255, 168, 46] // amber hex flame
+                                } else {
+                                    [255, 226, 112]
+                                };
+                            } else if sy == 0 {
+                                col = [132, 46, 108]; // fiery purple roof
+                            } else {
+                                col = [76, 62, 82]; // dark stone
+                            }
+                        }
+                        BuildingKind::BigBertha => {
+                            if sx == 1 && sy == 0 {
+                                col = [238, 78, 42]; // giant mortar mouth
+                            } else if sy == 2 && (sx == 0 || sx == 2) {
+                                col = [224, 182, 72]; // brass rivets
+                            } else {
+                                col = [48, 50, 58]; // iron-blackened bunker
+                            }
+                        }
+                        BuildingKind::TeslaTower => {
+                            if sx == 1 && (sy == 0 || sy == 1) {
+                                col = if (x + y + anim_tick) % 2 == 0 {
+                                    [138, 246, 255] // crackling cyan coil
+                                } else {
+                                    [255, 255, 255] // electric white arc
+                                };
+                            } else {
+                                col = [124, 138, 158]; // steel pylon
+                            }
+                        }
                         BuildingKind::None => {}
                     }
 
@@ -505,6 +587,9 @@ pub fn update_world_texture(
         }
     }
 
+    // 2b. Render live war attack animations (slashes, arrows, tracers, cannonballs, rays, lightning, axes)
+    draw_attack_anims(data, &world.attack_anims, anim_tick);
+
     // 3. Render transient blast / spell shockwave rings
     for b in &world.blasts {
         let p = (b.age / b.duration).clamp(0.0, 1.0);
@@ -533,6 +618,133 @@ pub fn update_world_texture(
             let py = (cy + a.sin() * r_px) as i32;
             put_px_i32(data, px, py, [255, 255, 255]);
         }
+    }
+}
+
+fn draw_attack_anims(data: &mut [u8], anims: &[AttackAnim], anim_tick: usize) {
+    let scale = PX_PER_TILE as f32;
+    for a in anims {
+        let p = (a.age / a.duration.max(0.01)).clamp(0.0, 1.0);
+        let fx = a.from_x * scale;
+        let fy = a.from_y * scale;
+        let tx = a.to_x * scale;
+        let ty = a.to_y * scale;
+        let dx = tx - fx;
+        let dy = ty - fy;
+        let dist = (dx * dx + dy * dy).sqrt().max(0.1);
+        let nx = dx / dist;
+        let ny = dy / dist;
+
+        match a.kind {
+            AttackAnimKind::SwordSlash => {
+                // Dynamic sweeping arc across the clash midpoint
+                let mx = fx + dx * 0.65;
+                let my = fy + dy * 0.65;
+                let base_ang = dy.atan2(dx);
+                let sweep = -1.15 + p * 2.3;
+                for off in [-0.45f32, 0.0, 0.45] {
+                    let ang = base_ang + sweep + off;
+                    for r in [2.0f32, 3.6, 5.0] {
+                        let px = (mx + ang.cos() * r) as i32;
+                        let py = (my + ang.sin() * r) as i32;
+                        put_px_i32(data, px, py, a.color);
+                    }
+                }
+                put_px_i32(data, mx as i32, my as i32, [255, 255, 255]);
+            }
+            AttackAnimKind::Arrow => {
+                let arc_y = -(p * std::f32::consts::PI).sin() * 5.0;
+                let hx = fx + dx * p;
+                let hy = fy + dy * p + arc_y;
+                put_px_i32(data, hx as i32, hy as i32, [255, 255, 255]);
+                put_px_i32(data, (hx - nx * 1.4) as i32, (hy - ny * 1.4) as i32, a.color);
+                put_px_i32(data, (hx - nx * 2.8) as i32, (hy - ny * 2.8) as i32, [156, 108, 62]);
+            }
+            AttackAnimKind::SniperTracer => {
+                let start_t = (p * 0.65).clamp(0.0, 0.9);
+                let sx = fx + dx * start_t;
+                let sy = fy + dy * start_t;
+                draw_line_px(data, sx, sy, tx, ty, a.color);
+                put_px_i32(data, fx as i32, fy as i32, [255, 255, 255]);
+                put_px_i32(data, fx as i32 + 1, fy as i32, [255, 224, 112]);
+                put_px_i32(data, tx as i32, ty as i32, [255, 255, 255]);
+            }
+            AttackAnimKind::Cannonball => {
+                let arc_y = -(p * std::f32::consts::PI).sin() * 14.0;
+                let bx = fx + dx * p;
+                let by = fy + dy * p + arc_y;
+                // Smoke trail pixel behind projectile
+                let prev_p = (p - 0.12).max(0.0);
+                let trail_arc = -(prev_p * std::f32::consts::PI).sin() * 14.0;
+                put_px_i32(
+                    data,
+                    (fx + dx * prev_p) as i32,
+                    (fy + dy * prev_p + trail_arc) as i32,
+                    a.color,
+                );
+                // 2x2 dark iron cannonball
+                let ix = bx as i32;
+                let iy = by as i32;
+                put_px_i32(data, ix, iy, [34, 34, 40]);
+                put_px_i32(data, ix + 1, iy, [58, 58, 66]);
+                put_px_i32(data, ix, iy + 1, [34, 34, 40]);
+                put_px_i32(data, ix + 1, iy + 1, a.color);
+            }
+            AttackAnimKind::ArcaneBeam => {
+                draw_line_px(data, fx, fy, tx, ty, a.color);
+                let pulse_t = ((anim_tick as f32 * 0.35 + p) % 1.0).clamp(0.0, 1.0);
+                let px = (fx + dx * pulse_t) as i32;
+                let py = (fy + dy * pulse_t) as i32;
+                put_px_i32(data, px, py, [255, 255, 255]);
+                put_px_i32(data, tx as i32, ty as i32, [255, 255, 255]);
+            }
+            AttackAnimKind::ChainLightning => {
+                // 4-segment jagged electric zigzag alternating every frame
+                let perp_x = -ny;
+                let perp_y = nx;
+                let mut prev_x = fx;
+                let mut prev_y = fy;
+                for seg in 1..=4 {
+                    let t = seg as f32 / 4.0;
+                    let jitter = if seg == 4 {
+                        0.0
+                    } else {
+                        let sign = if (seg + anim_tick) % 2 == 0 { 1.0 } else { -1.0 };
+                        sign * 3.5
+                    };
+                    let cx = fx + dx * t + perp_x * jitter;
+                    let cy = fy + dy * t + perp_y * jitter;
+                    draw_line_px(data, prev_x, prev_y, cx, cy, a.color);
+                    put_px_i32(data, cx as i32, cy as i32, [255, 255, 255]);
+                    prev_x = cx;
+                    prev_y = cy;
+                }
+            }
+            AttackAnimKind::ThrowingAxe => {
+                let arc_y = -(p * std::f32::consts::PI).sin() * 7.0;
+                let ax = (fx + dx * p) as i32;
+                let ay = (fy + dy * p + arc_y) as i32;
+                if (anim_tick + (p * 10.0) as usize) % 2 == 0 {
+                    put_px_i32(data, ax, ay, [232, 238, 246]);
+                    put_px_i32(data, ax + 1, ay + 1, a.color);
+                } else {
+                    put_px_i32(data, ax + 1, ay, [232, 238, 246]);
+                    put_px_i32(data, ax, ay + 1, a.color);
+                }
+            }
+        }
+    }
+}
+
+fn draw_line_px(data: &mut [u8], x0: f32, y0: f32, x1: f32, y1: f32, col: [u8; 3]) {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
+    for s in 0..=steps.min(240) {
+        let t = s as f32 / steps as f32;
+        let px = (x0 + dx * t) as i32;
+        let py = (y0 + dy * t) as i32;
+        put_px_i32(data, px, py, col);
     }
 }
 

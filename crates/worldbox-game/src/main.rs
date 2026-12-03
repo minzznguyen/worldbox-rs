@@ -10,7 +10,6 @@ use worldbox_core::{GodPower, World};
 pub enum PowerTab {
     World,
     Minecraft,
-    Buildings,
     Life,
     Disasters,
 }
