@@ -64,6 +64,7 @@ jobs:
             --target web \
             --no-typescript \
             target/wasm32-unknown-unknown/wasm-release/worldbox-game.wasm
+          sed -i "s/__BUILD_SHA__/${GITHUB_SHA::8}/g" web/index.html
           ls -lh web/pkg/
 
       - name: Setup Pages

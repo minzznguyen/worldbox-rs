@@ -354,8 +354,6 @@
       return origFetch(input, init);
     };
 
-    import init from "./pkg/worldbox_game.js";
-
     const loader = document.getElementById("loader");
     const statusEl = document.getElementById("loader-status");
     const canvas = document.getElementById("bevy-canvas");
@@ -364,7 +362,10 @@
 
     async function boot() {
       try {
-        await init();
+        const buildTag = new URLSearchParams(location.search).get("v") || "__BUILD_SHA__";
+        const q = `?v=${encodeURIComponent(buildTag)}`;
+        const { default: init } = await import(`./pkg/worldbox_game.js${q}`);
+        await init({ module_or_path: `./pkg/worldbox_game_bg.wasm${q}` });
         loader.classList.add("fade-out");
         setTimeout(() => loader.remove(), 320);
         canvas.focus();
