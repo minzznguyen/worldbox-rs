@@ -1890,7 +1890,11 @@ impl World {
         let candidates: Vec<u32> = self
             .kingdoms
             .iter()
-            .filter(|k| k.alive && k.planned_building.is_none())
+            .filter(|k| {
+                k.alive
+                    && k.planned_building.is_none()
+                    && self.units.iter().any(|u| u.kingdom_id == Some(k.id))
+            })
             .map(|k| k.id)
             .collect();
         if candidates.is_empty() {
@@ -3022,7 +3026,7 @@ impl World {
                     self.units[i].attack_flash = 5;
                     let ux = self.units[i].x;
                     let uy = self.units[i].y;
-                    if self.units[i].inventory.has_bow() && d2 > 3.0 * 3.0 {
+                    if self.units[i].inventory.has_bow() {
                         self.push_attack_anim(AttackAnim {
                             from_x: ux,
                             from_y: uy,
@@ -3033,14 +3037,16 @@ impl World {
                             color: [248, 232, 162],
                             kind: AttackAnimKind::Arrow,
                         });
-                        self.blasts.push(BlastEffect {
-                            x: ex,
-                            y: ey,
-                            max_radius: 1.4,
-                            age: 0.0,
-                            duration: 0.18,
-                            color: [248, 232, 162],
-                        });
+                        if d2 > 2.5 * 2.5 {
+                            self.blasts.push(BlastEffect {
+                                x: ex,
+                                y: ey,
+                                max_radius: 1.4,
+                                age: 0.0,
+                                duration: 0.18,
+                                color: [248, 232, 162],
+                            });
+                        }
                     } else {
                         let slash_col = if self.units[i].inventory.has_diamond_gear() {
                             [84, 244, 252]
@@ -4518,7 +4524,7 @@ mod tests {
         world.declare_war(ka, kb);
 
         let melee_id = world
-            .spawn_unit(Race::Human, 79.0, 50.0, Traits(Traits::IMMORTAL))
+            .spawn_unit(Race::Human, 74.0, 50.0, Traits(Traits::IMMORTAL))
             .unwrap();
         if let Some(u) = world.units.iter_mut().find(|u| u.id == melee_id) {
             u.kingdom_id = Some(ka);
@@ -4526,8 +4532,16 @@ mod tests {
             u.action_cooldown = 0;
         }
 
+        let melee_foe_id = world
+            .spawn_unit(Race::Orc, 75.5, 50.0, Traits(Traits::IMMORTAL))
+            .unwrap();
+        if let Some(u) = world.units.iter_mut().find(|u| u.id == melee_foe_id) {
+            u.kingdom_id = Some(kb);
+            u.action_cooldown = 50;
+        }
+
         let bow_id = world
-            .spawn_unit(Race::Orc, 80.5, 50.0, Traits(Traits::IMMORTAL))
+            .spawn_unit(Race::Orc, 86.0, 56.0, Traits(Traits::IMMORTAL))
             .unwrap();
         if let Some(u) = world.units.iter_mut().find(|u| u.id == bow_id) {
             u.kingdom_id = Some(kb);
@@ -4535,9 +4549,8 @@ mod tests {
             u.action_cooldown = 0;
         }
 
-        // Also place a distant bow duel target at 5 tiles away so Bow animation fires
         let target_id = world
-            .spawn_unit(Race::Human, 85.0, 50.0, Traits(Traits::IMMORTAL))
+            .spawn_unit(Race::Human, 86.0, 50.5, Traits(Traits::IMMORTAL))
             .unwrap();
         if let Some(u) = world.units.iter_mut().find(|u| u.id == target_id) {
             u.kingdom_id = Some(ka);
