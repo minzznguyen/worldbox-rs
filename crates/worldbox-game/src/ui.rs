@@ -35,6 +35,17 @@ pub struct VictoryPanel;
 #[derive(Component)]
 pub struct VictoryText;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiSection {
+    TopBar,
+    Chat,
+    Inspector,
+    Dock,
+}
+
+#[derive(Component)]
+pub struct CollapsiblePanel(pub UiSection);
+
 #[derive(Component)]
 pub struct TabPowersRow(pub PowerTab);
 
@@ -46,6 +57,8 @@ pub enum UiAction {
     SelectTab(PowerTab),
     SelectPower(GodPower),
     SetBrush(i32),
+    ToggleSection(UiSection),
+    ToggleAllUi,
 }
 
 pub fn setup_ui(mut commands: Commands) {
@@ -59,8 +72,54 @@ pub fn setup_ui(mut commands: Commands) {
             ..default()
         })
         .with_children(|root| {
+            // ---- COMPACT UI COLLAPSE TOGGLE STRIP (always accessible in top-right) ----
+            root.spawn(Node {
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::FlexEnd,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(5.0),
+                margin: UiRect::bottom(Val::Px(4.0)),
+                ..default()
+            })
+            .with_children(|strip| {
+                strip
+                    .spawn((
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(4.0),
+                            padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.85)),
+                        BorderColor(BORDER_SUBTLE),
+                        BorderRadius::all(Val::Px(8.0)),
+                    ))
+                    .with_children(|pills| {
+                        pills.spawn((
+                            Text::new("UI:"),
+                            TextFont {
+                                font_size: 11.0,
+                                ..default()
+                            },
+                            TextColor(TEXT_MUTED),
+                        ));
+                        spawn_compact_btn(pills, "Info", UiAction::ToggleSection(UiSection::TopBar));
+                        spawn_compact_btn(pills, "Chat", UiAction::ToggleSection(UiSection::Chat));
+                        spawn_compact_btn(
+                            pills,
+                            "Inspector",
+                            UiAction::ToggleSection(UiSection::Inspector),
+                        );
+                        spawn_compact_btn(pills, "Tools", UiAction::ToggleSection(UiSection::Dock));
+                        spawn_compact_btn(pills, "All", UiAction::ToggleAllUi);
+                    });
+            });
+
             // ---- TOP BAR ----
             root.spawn((
+                CollapsiblePanel(UiSection::TopBar),
                 Node {
                     width: Val::Percent(100.0),
                     justify_content: JustifyContent::SpaceBetween,
@@ -134,12 +193,15 @@ pub fn setup_ui(mut commands: Commands) {
             })
             .with_children(|mid| {
                 // Left column: World Log + Live LLM Villager Chat
-                mid.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(8.0),
-                    max_width: Val::Px(340.0),
-                    ..default()
-                })
+                mid.spawn((
+                    CollapsiblePanel(UiSection::Chat),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(8.0),
+                        max_width: Val::Px(340.0),
+                        ..default()
+                    },
+                ))
                 .with_children(|left_col| {
                     left_col
                         .spawn((
@@ -201,6 +263,7 @@ pub fn setup_ui(mut commands: Commands) {
                 // Unit & Kingdom Inspector Card (visible when Inspect selects a unit, kingdom, or block)
                 mid.spawn((
                     InspectorPanel,
+                    CollapsiblePanel(UiSection::Inspector),
                     Node {
                         width: Val::Px(280.0),
                         padding: UiRect::all(Val::Px(11.0)),
@@ -237,6 +300,7 @@ pub fn setup_ui(mut commands: Commands) {
 
             // ---- BOTTOM GOD POWERS DOCK ----
             root.spawn((
+                CollapsiblePanel(UiSection::Dock),
                 Node {
                     width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Column,
@@ -434,6 +498,34 @@ fn spawn_power_row(parent: &mut ChildBuilder, tab: PowerTab, powers: &[GodPower]
         });
 }
 
+fn spawn_compact_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
+    parent
+        .spawn((
+            Button,
+            action,
+            Node {
+                padding: UiRect::axes(Val::Px(7.0), Val::Px(2.5)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(BG_BTN),
+            BorderColor(BORDER_SUBTLE),
+            BorderRadius::all(Val::Px(6.0)),
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new(label),
+                TextFont {
+                    font_size: 11.0,
+                    ..default()
+                },
+                TextColor(TEXT_MAIN),
+            ));
+        });
+}
+
 fn spawn_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
     parent
         .spawn((
@@ -501,6 +593,23 @@ pub fn handle_ui_buttons(
             UiAction::SetBrush(r) => {
                 sandbox.brush_radius = r;
             }
+            UiAction::ToggleSection(sec) => match sec {
+                UiSection::TopBar => sandbox.show_top_bar = !sandbox.show_top_bar,
+                UiSection::Chat => sandbox.show_chat = !sandbox.show_chat,
+                UiSection::Inspector => sandbox.show_inspector = !sandbox.show_inspector,
+                UiSection::Dock => sandbox.show_dock = !sandbox.show_dock,
+            },
+            UiAction::ToggleAllUi => {
+                let any_open = sandbox.show_top_bar
+                    || sandbox.show_chat
+                    || sandbox.show_inspector
+                    || sandbox.show_dock;
+                let next = !any_open;
+                sandbox.show_top_bar = next;
+                sandbox.show_chat = next;
+                sandbox.show_inspector = next;
+                sandbox.show_dock = next;
+            }
         }
     }
 }
@@ -558,12 +667,18 @@ pub fn sync_hud(
             Without<InspectorText>,
         ),
     >,
-    mut insp_vis_q: Query<&mut Visibility, (With<InspectorPanel>, Without<VictoryPanel>)>,
+    mut collapsible_q: Query<
+        (&CollapsiblePanel, &mut Node, &mut Visibility),
+        (Without<VictoryPanel>, Without<TabPowersRow>),
+    >,
     mut victory_panel_q: Query<
         (&mut Visibility, &mut Node),
-        (With<VictoryPanel>, Without<InspectorPanel>, Without<TabPowersRow>),
+        (With<VictoryPanel>, Without<CollapsiblePanel>, Without<TabPowersRow>),
     >,
-    mut tab_rows_q: Query<(&TabPowersRow, &mut Node), Without<VictoryPanel>>,
+    mut tab_rows_q: Query<
+        (&TabPowersRow, &mut Node),
+        (Without<VictoryPanel>, Without<CollapsiblePanel>),
+    >,
     mut btns_q: Query<(
         &UiAction,
         &Interaction,
@@ -639,12 +754,20 @@ pub fn sync_hud(
         }
     }
 
-    // Update Inspector Panel
-    let show_inspector = sandbox.selected_unit.is_some()
+    // Update Inspector Panel & all collapsible UI sections
+    let has_selection = sandbox.selected_unit.is_some()
         || sandbox.selected_kingdom.is_some()
         || sandbox.selected_tile.is_some();
-    if let Ok(mut vis) = insp_vis_q.get_single_mut() {
-        *vis = if show_inspector {
+    let show_inspector = sandbox.show_inspector && has_selection;
+    for (panel, mut node, mut vis) in collapsible_q.iter_mut() {
+        let visible = match panel.0 {
+            UiSection::TopBar => sandbox.show_top_bar,
+            UiSection::Chat => sandbox.show_chat,
+            UiSection::Inspector => show_inspector,
+            UiSection::Dock => sandbox.show_dock,
+        };
+        node.display = if visible { Display::Flex } else { Display::None };
+        *vis = if visible {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -789,6 +912,18 @@ pub fn sync_hud(
             UiAction::SelectPower(p) => sandbox.active_power == p,
             UiAction::SetBrush(r) => sandbox.brush_radius == r,
             UiAction::NewWorld => false,
+            UiAction::ToggleSection(sec) => match sec {
+                UiSection::TopBar => sandbox.show_top_bar,
+                UiSection::Chat => sandbox.show_chat,
+                UiSection::Inspector => sandbox.show_inspector,
+                UiSection::Dock => sandbox.show_dock,
+            },
+            UiAction::ToggleAllUi => {
+                sandbox.show_top_bar
+                    || sandbox.show_chat
+                    || sandbox.show_inspector
+                    || sandbox.show_dock
+            }
         };
 
         if active {

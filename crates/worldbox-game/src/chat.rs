@@ -387,6 +387,11 @@ pub fn position_floating_bubble(
         return;
     };
 
+    if !sandbox.show_chat {
+        *vis = Visibility::Hidden;
+        return;
+    }
+
     let Some(bubble) = &chat.active_bubble else {
         *vis = Visibility::Hidden;
         return;
@@ -427,8 +432,22 @@ pub fn position_floating_bubble(
 
     **text = format!("{}: \"{}\"", bubble.speaker, bubble.text);
     let top_px = (vp.y - 44.0).clamp(62.0, (window.height() - 165.0).max(62.0));
-    let min_left = if top_px < 290.0 { 360.0 } else { 12.0 };
-    node.left = Val::Px((vp.x - 90.0).clamp(min_left, (window.width() - 270.0).max(min_left)));
+    let min_left = if sandbox.show_chat && top_px < 310.0 {
+        360.0
+    } else {
+        12.0
+    };
+    let inspector_open = sandbox.show_inspector
+        && (sandbox.selected_unit.is_some()
+            || sandbox.selected_kingdom.is_some()
+            || sandbox.selected_tile.is_some());
+    let right_margin = if inspector_open && top_px < 460.0 {
+        565.0
+    } else {
+        270.0
+    };
+    let max_left = (window.width() - right_margin).max(min_left);
+    node.left = Val::Px((vp.x - 90.0).clamp(min_left, max_left));
     node.top = Val::Px(top_px);
     *vis = Visibility::Visible;
 }

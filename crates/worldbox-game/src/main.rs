@@ -28,6 +28,10 @@ pub struct SandboxRes {
     pub selected_tile: Option<(usize, usize)>,
     pub seed_counter: u64,
     pub paint_cooldown: f32,
+    pub show_top_bar: bool,
+    pub show_chat: bool,
+    pub show_inspector: bool,
+    pub show_dock: bool,
 }
 
 impl Default for SandboxRes {
@@ -46,6 +50,10 @@ impl Default for SandboxRes {
             selected_tile: None,
             seed_counter: 2026,
             paint_cooldown: 0.0,
+            show_top_bar: true,
+            show_chat: true,
+            show_inspector: true,
+            show_dock: true,
         }
     }
 }

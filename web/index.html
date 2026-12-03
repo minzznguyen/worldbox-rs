@@ -249,9 +249,15 @@
       let reason = "";
       const pipeIdx = String(raw || "").indexOf("|");
       if (pipeIdx !== -1) {
-        reason = String(raw).slice(pipeIdx + 1).replace(/[\r\n"*:\t]/g, " ").trim().slice(0, 42);
+        reason = String(raw)
+          .slice(pipeIdx + 1)
+          .replace(/[^\x20-\x7E]/g, " ")
+          .replace(/[\r\n"*:\t|]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 42);
       }
-      if (reason.length < 4) {
+      if (reason.length < 4 || /[_0-9]/.test(reason)) {
         reason = fallbackBuildDecision(data)[1];
       }
       return [chosen, reason];
