@@ -3404,6 +3404,7 @@ impl World {
                                     || self.owner[tidx + WORLD_W] != my_k;
                                 let flat_land =
                                     matches!(self.tiles[tidx], TileKind::Plains | TileKind::Clay);
+                                let mut built_here = false;
 
                                 if flat_land {
                                     if let Some(planned) = k_mut.planned_building {
@@ -3423,6 +3424,7 @@ impl World {
                                             self.building_hp[tidx] = planned.max_hp();
                                             k_mut.planned_building = None;
                                             k_mut.build_decision_age = 0;
+                                            built_here = true;
                                             self.blasts.push(BlastEffect {
                                                 x: gx as f32 + 0.5,
                                                 y: gy as f32 + 0.5,
@@ -3432,18 +3434,47 @@ impl World {
                                                 color: [255, 224, 96],
                                             });
                                         }
-                                    } else if on_border
-                                        && (k_mut.stone >= 8.0 || k_mut.clay >= 8.0)
-                                        && self.rng.chance(0.10)
-                                    {
-                                        if k_mut.stone >= 8.0 {
-                                            k_mut.stone -= 8.0;
+                                    }
+                                }
+
+                                // Civilians actively fortify their kingdom's outer border with a Border Wall
+                                if !built_here
+                                    && on_border
+                                    && self.tiles[tidx].is_walkable()
+                                    && !self.tiles[tidx].is_water()
+                                    && (k_mut.stone >= 4.0
+                                        || k_mut.clay >= 4.0
+                                        || k_mut.wood >= 5.0)
+                                {
+                                    let wall_chance = if !k_mut.at_war_with.is_empty() {
+                                        0.70
+                                    } else {
+                                        0.50
+                                    };
+                                    if self.rng.chance(wall_chance) {
+                                        if k_mut.stone >= 4.0 {
+                                            k_mut.stone -= 4.0;
+                                        } else if k_mut.clay >= 4.0 {
+                                            k_mut.clay -= 4.0;
                                         } else {
-                                            k_mut.clay -= 8.0;
+                                            k_mut.wood -= 5.0;
                                         }
                                         self.buildings[tidx] = BuildingKind::Wall;
                                         self.building_hp[tidx] = BuildingKind::Wall.max_hp();
-                                    } else if k_mut.stone >= 12.0
+                                        built_here = true;
+                                        self.blasts.push(BlastEffect {
+                                            x: gx as f32 + 0.5,
+                                            y: gy as f32 + 0.5,
+                                            max_radius: 1.3,
+                                            age: 0.0,
+                                            duration: 0.22,
+                                            color: [198, 202, 210],
+                                        });
+                                    }
+                                }
+
+                                if !built_here && flat_land && k_mut.planned_building.is_none() {
+                                    if k_mut.stone >= 12.0
                                         && k_mut.iron >= 5.0
                                         && self.rng.chance(0.06)
                                     {
@@ -3521,6 +3552,42 @@ impl World {
                                 } else {
                                     (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 16.0)
                                 }
+                            } else if self.rng.chance(0.28)
+                                && (k_ref.stone >= 4.0 || k_ref.clay >= 4.0 || k_ref.wood >= 5.0)
+                            {
+                                // Patrol/fortify an unfortified border tile or clear an obsolete interior wall
+                                let mut found_site: Option<(f32, f32)> = None;
+                                for _ in 0..14 {
+                                    let sx = (gx as isize + self.rng.range_usize(25) as isize - 12)
+                                        .clamp(1, (WORLD_W - 2) as isize)
+                                        as usize;
+                                    let sy = (gy as isize + self.rng.range_usize(25) as isize - 12)
+                                        .clamp(1, (WORLD_H - 2) as isize)
+                                        as usize;
+                                    let sidx = sy * WORLD_W + sx;
+                                    if self.owner[sidx] != my_k
+                                        || !self.tiles[sidx].is_walkable()
+                                        || self.tiles[sidx].is_water()
+                                    {
+                                        continue;
+                                    }
+                                    let is_border = self.owner[sidx - 1] != my_k
+                                        || self.owner[sidx + 1] != my_k
+                                        || self.owner[sidx - WORLD_W] != my_k
+                                        || self.owner[sidx + WORLD_W] != my_k;
+                                    if (is_border && self.buildings[sidx] == BuildingKind::None)
+                                        || (!is_border
+                                            && self.buildings[sidx] == BuildingKind::Wall)
+                                    {
+                                        found_site = Some((sx as f32 + 0.5, sy as f32 + 0.5));
+                                        break;
+                                    }
+                                }
+                                if let Some((bx, by)) = found_site {
+                                    (bx, by, 0.4)
+                                } else {
+                                    (self.units[i].x, self.units[i].y, 16.0)
+                                }
                             } else if self.rng.chance(0.45) {
                                 (self.units[i].x, self.units[i].y, 18.0)
                             } else {
@@ -3545,45 +3612,149 @@ impl World {
                 self.units[i].action_cooldown -= 1;
             }
 
-            // Siege damage & rampart thorns on enemy buildings/walls
+            // Border wall maintenance & siege:
+            // 1. Current civilians dismantle their own old interior walls when the border expands past them.
+            // 2. Enemy civilians at war attack & destroy border walls / buildings (standing on or adjacent).
             if let Some(my_k) = kid {
-                let standing_b = self.buildings[tidx];
-                let tile_k = self.owner[tidx];
-                if tile_k != 0
-                    && tile_k != my_k
-                    && standing_b != BuildingKind::None
-                    && standing_b != BuildingKind::OreDeposit
-                {
-                    let at_war = self
-                        .kingdoms
-                        .iter()
-                        .find(|k| k.id == my_k)
-                        .map(|k| k.is_at_war_with(tile_k))
-                        .unwrap_or(false);
-                    if at_war && self.units[i].action_cooldown == 0 {
-                        if standing_b == BuildingKind::Wall {
-                            self.units[i].hp -= 1.5;
+                if self.units[i].action_cooldown == 0 {
+                    let mut check_tiles = [tidx; 5];
+                    let mut check_len = 1usize;
+                    if gx > 0 {
+                        check_tiles[check_len] = tidx - 1;
+                        check_len += 1;
+                    }
+                    if gx + 1 < WORLD_W {
+                        check_tiles[check_len] = tidx + 1;
+                        check_len += 1;
+                    }
+                    if gy > 0 {
+                        check_tiles[check_len] = tidx - WORLD_W;
+                        check_len += 1;
+                    }
+                    if gy + 1 < WORLD_H {
+                        check_tiles[check_len] = tidx + WORLD_W;
+                        check_len += 1;
+                    }
+
+                    // (A) Dismantle own obsolete interior walls (no longer on the kingdom border)
+                    let mut did_wall_action = false;
+                    for &cidx in &check_tiles[..check_len] {
+                        if self.owner[cidx] == my_k && self.buildings[cidx] == BuildingKind::Wall {
+                            let cx = cidx % WORLD_W;
+                            let cy = cidx / WORLD_W;
+                            let still_on_border = cx == 0
+                                || cx + 1 >= WORLD_W
+                                || cy == 0
+                                || cy + 1 >= WORLD_H
+                                || self.owner[cidx - 1] != my_k
+                                || self.owner[cidx + 1] != my_k
+                                || self.owner[cidx - WORLD_W] != my_k
+                                || self.owner[cidx + WORLD_W] != my_k;
+                            if !still_on_border {
+                                self.building_hp[cidx] = self.building_hp[cidx].saturating_sub(45);
+                                self.units[i].action_cooldown = 10;
+                                self.units[i].attack_flash = 3;
+                                self.push_attack_anim(AttackAnim {
+                                    from_x: self.units[i].x,
+                                    from_y: self.units[i].y,
+                                    to_x: cx as f32 + 0.5,
+                                    to_y: cy as f32 + 0.5,
+                                    age: 0.0,
+                                    duration: 0.20,
+                                    color: [216, 212, 198],
+                                    kind: AttackAnimKind::SwordSlash,
+                                });
+                                if self.building_hp[cidx] == 0 {
+                                    self.clear_building(cidx);
+                                    if let Some(k_mut) =
+                                        self.kingdoms.iter_mut().find(|k| k.id == my_k)
+                                    {
+                                        k_mut.stone += 3.0;
+                                    }
+                                    self.blasts.push(BlastEffect {
+                                        x: cx as f32 + 0.5,
+                                        y: cy as f32 + 0.5,
+                                        max_radius: 1.5,
+                                        age: 0.0,
+                                        duration: 0.24,
+                                        color: [190, 186, 178],
+                                    });
+                                }
+                                did_wall_action = true;
+                                break;
+                            }
                         }
-                        let tech = self
-                            .kingdoms
-                            .iter()
-                            .find(|k| k.id == my_k)
-                            .map(|k| k.tech_level)
-                            .unwrap_or(1);
-                        let siege = (self.units[i].attack_damage(tech) * 0.7).clamp(5.0, 60.0) as u8;
-                        self.building_hp[tidx] = self.building_hp[tidx].saturating_sub(siege);
-                        self.units[i].action_cooldown = 14;
-                        self.units[i].attack_flash = 4;
-                        if self.building_hp[tidx] == 0 {
-                            self.clear_building(tidx);
-                            self.blasts.push(BlastEffect {
-                                x: gx as f32 + 0.5,
-                                y: gy as f32 + 0.5,
-                                max_radius: 1.8,
+                    }
+
+                    // (B) Enemy siege on hostile border walls & buildings during war
+                    if !did_wall_action {
+                        let war_target = check_tiles[..check_len].iter().copied().find(|&cidx| {
+                            let b = self.buildings[cidx];
+                            let tk = self.owner[cidx];
+                            tk != 0
+                                && tk != my_k
+                                && b != BuildingKind::None
+                                && b != BuildingKind::OreDeposit
+                                && self
+                                    .kingdoms
+                                    .iter()
+                                    .find(|k| k.id == my_k)
+                                    .map(|k| k.is_at_war_with(tk))
+                                    .unwrap_or(false)
+                        });
+                        if let Some(cidx) = war_target {
+                            let standing_b = self.buildings[cidx];
+                            let cx = cidx % WORLD_W;
+                            let cy = cidx / WORLD_W;
+                            if standing_b == BuildingKind::Wall {
+                                self.units[i].hp -= 1.2;
+                            }
+                            let tech = self
+                                .kingdoms
+                                .iter()
+                                .find(|k| k.id == my_k)
+                                .map(|k| k.tech_level)
+                                .unwrap_or(1);
+                            let siege =
+                                (self.units[i].attack_damage(tech) * 0.85).clamp(10.0, 65.0) as u8;
+                            self.building_hp[cidx] = self.building_hp[cidx].saturating_sub(siege);
+                            self.units[i].action_cooldown = 12;
+                            self.units[i].attack_flash = 4;
+                            let anim_kind = if self.units[i].inventory.has_bow() {
+                                AttackAnimKind::Arrow
+                            } else {
+                                AttackAnimKind::SwordSlash
+                            };
+                            self.push_attack_anim(AttackAnim {
+                                from_x: self.units[i].x,
+                                from_y: self.units[i].y,
+                                to_x: cx as f32 + 0.5,
+                                to_y: cy as f32 + 0.5,
                                 age: 0.0,
-                                duration: 0.28,
-                                color: [180, 174, 166],
+                                duration: 0.22,
+                                color: [248, 198, 120],
+                                kind: anim_kind,
                             });
+                            if self.building_hp[cidx] == 0 {
+                                self.clear_building(cidx);
+                                self.blasts.push(BlastEffect {
+                                    x: cx as f32 + 0.5,
+                                    y: cy as f32 + 0.5,
+                                    max_radius: 1.9,
+                                    age: 0.0,
+                                    duration: 0.28,
+                                    color: [184, 178, 170],
+                                });
+                            } else {
+                                self.blasts.push(BlastEffect {
+                                    x: cx as f32 + 0.5,
+                                    y: cy as f32 + 0.5,
+                                    max_radius: 1.0,
+                                    age: 0.0,
+                                    duration: 0.16,
+                                    color: [204, 196, 184],
+                                });
+                            }
                         }
                     }
                 }
@@ -3936,6 +4107,12 @@ impl World {
                     score -= 2.0;
                 } else {
                     score += 1.0;
+                }
+                if cur_owner != 0
+                    && self.buildings[idx] == BuildingKind::Wall
+                    && self.building_hp[idx] > 0
+                {
+                    score -= 3.0;
                 }
                 score += self.rng.next_f32() * 0.4;
                 candidates.push((idx, score));
@@ -5238,5 +5415,118 @@ mod tests {
         assert!(UNIT_NAMES.contains(&"Liam") && UNIT_NAMES.contains(&"Camille"));
         assert!(UNIT_NAMES.contains(&"Aarav") && UNIT_NAMES.contains(&"Minh"));
         assert!(UNIT_NAMES.contains(&"Wei"));
+    }
+
+    #[test]
+    fn civilians_build_border_walls_and_both_sides_can_destroy_them() {
+        let mut world = World::generate(1818);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 14);
+        let ka = world.found_kingdom(Race::Human, 74, 50);
+        let kb = world.found_kingdom(Race::Orc, 90, 50);
+        world.declare_war(ka, kb);
+
+        // Give kingdom A stone to build border walls
+        if let Some(k) = world.kingdoms.iter_mut().find(|k| k.id == ka) {
+            k.stone = 60.0;
+            k.planned_building = None;
+        }
+
+        // 1. Place a civilian on kingdom A's border tile -> must build BuildingKind::Wall
+        let border_x = 80usize;
+        let border_y = 50usize;
+        let bidx = world.idx(border_x, border_y);
+        world.owner[bidx] = ka;
+        world.owner[world.idx(border_x + 1, border_y)] = 0; // outer unowned neighbor => on_border
+        world.tiles[bidx] = TileKind::Plains;
+        world.clear_building(bidx);
+
+        let builder_id = world
+            .spawn_unit(
+                Race::Human,
+                border_x as f32 + 0.5,
+                border_y as f32 + 0.5,
+                Traits(Traits::IMMORTAL),
+            )
+            .unwrap();
+        for _ in 0..25 {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == builder_id) {
+                u.kingdom_id = Some(ka);
+                u.x = border_x as f32 + 0.5;
+                u.y = border_y as f32 + 0.5;
+                u.target_x = u.x;
+                u.target_y = u.y;
+                u.action_cooldown = 0;
+            }
+            world.tick();
+            if world.buildings[bidx] == BuildingKind::Wall {
+                break;
+            }
+        }
+        assert_eq!(
+            world.buildings[bidx],
+            BuildingKind::Wall,
+            "civilian on border must autonomously build a Border Wall"
+        );
+
+        // 2. Enemy civilian at war adjacent to the border wall attacks & destroys it
+        let enemy_id = world
+            .spawn_unit(
+                Race::Orc,
+                (border_x + 1) as f32 + 0.5,
+                border_y as f32 + 0.5,
+                Traits(Traits::IMMORTAL),
+            )
+            .unwrap();
+        let mut saw_anim = false;
+        for _ in 0..25 {
+            if let Some(e) = world.units.iter_mut().find(|u| u.id == enemy_id) {
+                e.kingdom_id = Some(kb);
+                e.x = (border_x + 1) as f32 + 0.5;
+                e.y = border_y as f32 + 0.5;
+                e.target_x = e.x;
+                e.target_y = e.y;
+                e.action_cooldown = 0;
+            }
+            world.tick();
+            if !world.attack_anims.is_empty() {
+                saw_anim = true;
+            }
+            if world.buildings[bidx] == BuildingKind::None {
+                break;
+            }
+        }
+        assert_eq!(
+            world.buildings[bidx],
+            BuildingKind::None,
+            "enemy civilian at war must destroy border wall"
+        );
+        assert!(saw_anim, "sieging border wall must emit an attack animation");
+
+        // 3. When kingdom A expands past an existing wall (making it interior), A's own civilian dismantles it
+        world.units.retain(|u| u.id == builder_id);
+        world.place_building(bidx, BuildingKind::Wall);
+        for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+            let nidx = world.idx((border_x as isize + dx) as usize, (border_y as isize + dy) as usize);
+            world.owner[nidx] = ka;
+        }
+        for _ in 0..15 {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == builder_id) {
+                u.kingdom_id = Some(ka);
+                u.x = border_x as f32 + 0.5;
+                u.y = border_y as f32 + 0.5;
+                u.target_x = u.x;
+                u.target_y = u.y;
+                u.action_cooldown = 0;
+            }
+            world.tick();
+            if world.buildings[bidx] == BuildingKind::None {
+                break;
+            }
+        }
+        assert_eq!(
+            world.buildings[bidx],
+            BuildingKind::None,
+            "current kingdom's civilian must dismantle obsolete interior wall when border expands"
+        );
     }
 }
