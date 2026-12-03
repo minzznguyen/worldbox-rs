@@ -3620,7 +3620,7 @@ impl World {
             // 1. Current civilians dismantle their own old interior walls when the border expands past them.
             // 2. Enemy civilians at war attack & destroy border walls / buildings (standing on or adjacent).
             if let Some(my_k) = kid {
-                if self.units[i].action_cooldown == 0 {
+                if (self.tick_count + u_id as u64) % 8 == 0 || self.units[i].action_cooldown == 0 {
                     let mut check_tiles = [tidx; 5];
                     let mut check_len = 1usize;
                     if gx > 0 {
@@ -5490,14 +5490,13 @@ mod tests {
             )
             .unwrap();
         let mut saw_anim = false;
-        for _ in 0..25 {
+        for _ in 0..55 {
             if let Some(e) = world.units.iter_mut().find(|u| u.id == enemy_id) {
                 e.kingdom_id = Some(kb);
                 e.x = (border_x + 1) as f32 + 0.5;
                 e.y = border_y as f32 + 0.5;
                 e.target_x = e.x;
                 e.target_y = e.y;
-                e.action_cooldown = 0;
             }
             world.tick();
             if !world.attack_anims.is_empty() {
@@ -5521,14 +5520,13 @@ mod tests {
             let nidx = world.idx((border_x as isize + dx) as usize, (border_y as isize + dy) as usize);
             world.owner[nidx] = ka;
         }
-        for _ in 0..15 {
+        for _ in 0..45 {
             if let Some(u) = world.units.iter_mut().find(|u| u.id == builder_id) {
                 u.kingdom_id = Some(ka);
                 u.x = border_x as f32 + 0.5;
                 u.y = border_y as f32 + 0.5;
                 u.target_x = u.x;
                 u.target_y = u.y;
-                u.action_cooldown = 0;
             }
             world.tick();
             if world.buildings[bidx] == BuildingKind::None {
