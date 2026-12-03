@@ -3592,6 +3592,38 @@ impl World {
                                 } else {
                                     (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 16.0)
                                 }
+                            } else if k_ref.expansion_budget >= 1.0 && self.rng.chance(0.55) {
+                                // Walk to an expandable border tile to remove old wall, push frontier, and lay new stone wall
+                                let war_list = &k_ref.at_war_with;
+                                let mut found_frontier: Option<(f32, f32)> = None;
+                                for _ in 0..24 {
+                                    let sx = (gx as isize + self.rng.range_usize(33) as isize - 16)
+                                        .clamp(1, (WORLD_W - 2) as isize)
+                                        as usize;
+                                    let sy = (gy as isize + self.rng.range_usize(33) as isize - 16)
+                                        .clamp(1, (WORLD_H - 2) as isize)
+                                        as usize;
+                                    let sidx = sy * WORLD_W + sx;
+                                    if self.owner[sidx] != my_k || !self.tiles[sidx].is_walkable() {
+                                        continue;
+                                    }
+                                    let can_push = [sidx - 1, sidx + 1, sidx - WORLD_W, sidx + WORLD_W]
+                                        .iter()
+                                        .any(|&nidx| {
+                                            let o = self.owner[nidx];
+                                            self.tiles[nidx].is_walkable()
+                                                && (o == 0 || (o != my_k && war_list.contains(&o)))
+                                        });
+                                    if can_push {
+                                        found_frontier = Some((sx as f32 + 0.5, sy as f32 + 0.5));
+                                        break;
+                                    }
+                                }
+                                if let Some((bx, by)) = found_frontier {
+                                    (bx, by, 0.3)
+                                } else {
+                                    (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 14.0)
+                                }
                             } else if self.rng.chance(0.42)
                                 && (k_ref.stone >= 4.0 || k_ref.clay >= 4.0 || k_ref.wood >= 5.0)
                             {
@@ -3722,6 +3754,121 @@ impl World {
                                 }
                                 did_wall_action = true;
                                 break;
+                            }
+                        }
+                    }
+
+                    // (A2) Civilian border expansion work: remove old border wall -> claim outer tile -> build new Stone Wall (~2%/yr budget)
+                    if !did_wall_action {
+                        let can_expand_budget = self
+                            .kingdoms
+                            .iter()
+                            .find(|k| k.id == my_k && k.alive)
+                            .map(|k| (k.expansion_budget >= 1.0, k.at_war_with.clone()))
+                            .unwrap_or((false, Vec::new()));
+                        if can_expand_budget.0 {
+                            let war_list = &can_expand_budget.1;
+                            for &bidx in &check_tiles[..check_len] {
+                                if self.owner[bidx] != my_k {
+                                    continue;
+                                }
+                                let bx = bidx % WORLD_W;
+                                let by = bidx / WORLD_W;
+                                if bx == 0 || bx + 1 >= WORLD_W || by == 0 || by + 1 >= WORLD_H {
+                                    continue;
+                                }
+                                let neighbors = [bidx - 1, bidx + 1, bidx - WORLD_W, bidx + WORLD_W];
+                                let outer_target = neighbors.iter().copied().find(|&nidx| {
+                                    let o = self.owner[nidx];
+                                    self.tiles[nidx].is_walkable()
+                                        && !self.tiles[nidx].is_water()
+                                        && (o == 0
+                                            || (o != my_k
+                                                && war_list.contains(&o)
+                                                && !(self.buildings[nidx] == BuildingKind::Wall
+                                                    && self.building_hp[nidx] > 0)))
+                                }).or_else(|| {
+                                    neighbors.iter().copied().find(|&nidx| {
+                                        let o = self.owner[nidx];
+                                        self.tiles[nidx].is_walkable()
+                                            && (o == 0
+                                                || (o != my_k
+                                                    && war_list.contains(&o)
+                                                    && !(self.buildings[nidx] == BuildingKind::Wall
+                                                        && self.building_hp[nidx] > 0)))
+                                    })
+                                });
+
+                                if let Some(nidx) = outer_target {
+                                    if self.buildings[bidx] == BuildingKind::Wall {
+                                        // Step 1: Remove the old border wall first so the border can advance
+                                        self.building_hp[bidx] =
+                                            self.building_hp[bidx].saturating_sub(60);
+                                        self.units[i].attack_flash = 3;
+                                        self.push_attack_anim(AttackAnim {
+                                            from_x: self.units[i].x,
+                                            from_y: self.units[i].y,
+                                            to_x: bx as f32 + 0.5,
+                                            to_y: by as f32 + 0.5,
+                                            age: 0.0,
+                                            duration: 0.20,
+                                            color: [216, 212, 198],
+                                            kind: AttackAnimKind::SwordSlash,
+                                        });
+                                        if self.building_hp[bidx] == 0 {
+                                            self.clear_building(bidx);
+                                            self.blasts.push(BlastEffect {
+                                                x: bx as f32 + 0.5,
+                                                y: by as f32 + 0.5,
+                                                max_radius: 1.4,
+                                                age: 0.0,
+                                                duration: 0.22,
+                                                color: [190, 186, 178],
+                                            });
+                                        }
+                                    } else {
+                                        // Step 2: Claim the new outer tile & build the new Stone Wall on the expanded border
+                                        let nx = nidx % WORLD_W;
+                                        let ny = nidx / WORLD_W;
+                                        self.owner[nidx] = my_k;
+                                        if self.buildings[nidx] == BuildingKind::Wall {
+                                            self.clear_building(nidx);
+                                        }
+                                        if !self.tiles[nidx].is_water()
+                                            && self.buildings[nidx] == BuildingKind::None
+                                        {
+                                            self.buildings[nidx] = BuildingKind::Wall;
+                                            self.building_hp[nidx] = BuildingKind::Wall.max_hp();
+                                        }
+                                        if let Some(km) =
+                                            self.kingdoms.iter_mut().find(|k| k.id == my_k)
+                                        {
+                                            km.expansion_budget =
+                                                (km.expansion_budget - 1.0).max(0.0);
+                                        }
+                                        self.units[i].attack_flash = 3;
+                                        self.push_attack_anim(AttackAnim {
+                                            from_x: self.units[i].x,
+                                            from_y: self.units[i].y,
+                                            to_x: nx as f32 + 0.5,
+                                            to_y: ny as f32 + 0.5,
+                                            age: 0.0,
+                                            duration: 0.20,
+                                            color: [224, 228, 236],
+                                            kind: AttackAnimKind::SwordSlash,
+                                        });
+                                        self.blasts.push(BlastEffect {
+                                            x: nx as f32 + 0.5,
+                                            y: ny as f32 + 0.5,
+                                            max_radius: 1.5,
+                                            age: 0.0,
+                                            duration: 0.24,
+                                            color: [210, 214, 222],
+                                        });
+                                    }
+                                    did_wall_action = true;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -3871,31 +4018,13 @@ impl World {
                                 self.units[i].y = ny;
                                 moved = true;
 
-                                // Pioneer frontier claiming & wartime territory capture
+                                // Wartime territory capture (peaceful expansion is done via civilian border wall work)
                                 if let Some(my_k) = kid {
                                     let ux = nx as usize;
                                     let uy = ny as usize;
                                     let nidx = uy * WORLD_W + ux;
                                     let tile_k = self.owner[nidx];
-                                    if tile_k == 0 {
-                                        let adj_owned = (ux > 0 && self.owner[nidx - 1] == my_k)
-                                            || (ux + 1 < WORLD_W && self.owner[nidx + 1] == my_k)
-                                            || (uy > 0 && self.owner[nidx - WORLD_W] == my_k)
-                                            || (uy + 1 < WORLD_H
-                                                && self.owner[nidx + WORLD_W] == my_k);
-                                        if adj_owned {
-                                            if let Some(km) = self
-                                                .kingdoms
-                                                .iter_mut()
-                                                .find(|k| k.id == my_k && k.alive)
-                                            {
-                                                if km.expansion_budget >= 1.0 {
-                                                    km.expansion_budget -= 1.0;
-                                                    self.owner[nidx] = my_k;
-                                                }
-                                            }
-                                        }
-                                    } else if tile_k != my_k {
+                                    if tile_k != 0 && tile_k != my_k {
                                         let at_war = self
                                             .kingdoms
                                             .iter()
@@ -4093,6 +4222,35 @@ impl World {
                 }
             }
         }
+    }
+
+    fn has_land_frontier(&self, kid: u32) -> bool {
+        let war_list = self
+            .kingdoms
+            .iter()
+            .find(|k| k.id == kid && k.alive)
+            .map(|k| k.at_war_with.as_slice())
+            .unwrap_or(&[]);
+        for y in 0..WORLD_H {
+            for x in 0..WORLD_W {
+                let idx = y * WORLD_W + x;
+                if self.owner[idx] == kid || !self.tiles[idx].is_walkable() {
+                    continue;
+                }
+                let o = self.owner[idx];
+                if o != 0 && !war_list.contains(&o) {
+                    continue;
+                }
+                let adj = (x > 0 && self.owner[idx - 1] == kid)
+                    || (x + 1 < WORLD_W && self.owner[idx + 1] == kid)
+                    || (y > 0 && self.owner[idx - WORLD_W] == kid)
+                    || (y + 1 < WORLD_H && self.owner[idx + WORLD_W] == kid);
+                if adj {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn expand_kingdom_frontier(&mut self, kid: u32, max_tiles: usize) -> usize {
@@ -4330,14 +4488,22 @@ impl World {
             return;
         }
 
+        // Land border expansion is now performed physically by civilians working at the border
+        // (removing old stone walls & laying new ones using expansion_budget).
+        // Only trigger cross-ocean beachhead expansion when a kingdom has zero land frontier left.
         let mut boxed_in = false;
         for (kid, budget_tiles) in frontier_jobs {
-            let claimed = self.expand_kingdom_frontier(kid, budget_tiles);
-            if claimed == 0 {
-                boxed_in = true;
-            }
-            if let Some(km) = self.kingdoms.iter_mut().find(|k| k.id == kid) {
-                km.expansion_budget = (km.expansion_budget - claimed as f32).max(0.0);
+            if !self.has_land_frontier(kid) {
+                let claimed = if budget_tiles >= 2 {
+                    self.expand_kingdom_frontier(kid, budget_tiles)
+                } else {
+                    0
+                };
+                if claimed == 0 {
+                    boxed_in = true;
+                } else if let Some(km) = self.kingdoms.iter_mut().find(|k| k.id == kid) {
+                    km.expansion_budget = (km.expansion_budget - claimed as f32).max(0.0);
+                }
             }
         }
 
@@ -5583,6 +5749,89 @@ mod tests {
             world.buildings[bidx],
             BuildingKind::None,
             "current kingdom's civilian must dismantle obsolete interior wall when border expands"
+        );
+    }
+
+    #[test]
+    fn civilian_border_work_removes_old_wall_expands_and_builds_new_wall() {
+        let mut world = World::generate(1919);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 16);
+        world.units.clear();
+        world.kingdoms.clear();
+        world.owner.fill(0);
+        world.buildings.fill(BuildingKind::None);
+
+        let ka = world.found_kingdom(Race::Human, 73, 50);
+        // Set up exact border tile (80, 50) owned by ka with an old Stone Wall, next to unowned (81, 50)
+        let bidx = world.idx(80, 50);
+        let outer_idx = world.idx(81, 50);
+        world.owner[bidx] = ka;
+        world.tiles[bidx] = TileKind::Plains;
+        world.place_building(bidx, BuildingKind::Wall);
+        world.owner[outer_idx] = 0;
+        world.tiles[outer_idx] = TileKind::Plains;
+        // Make sure all other neighbors of bidx are owned by ka so outer_idx is the unique outer target
+        for (dx, dy) in [(-1isize, 0isize), (0, -1), (0, 1)] {
+            let nidx = world.idx((80isize + dx) as usize, (50isize + dy) as usize);
+            world.owner[nidx] = ka;
+        }
+
+        // Spawn one civilian pinned at capital (far from border) -> border must NOT expand passively!
+        let worker_id = world
+            .spawn_unit(Race::Human, 73.5, 50.5, Traits(Traits::IMMORTAL))
+            .unwrap();
+        if let Some(k) = world.kingdoms.iter_mut().find(|k| k.id == ka) {
+            k.expansion_budget = 1.5;
+        }
+        let area_before = world.kingdom_area(ka);
+        for _ in 0..40 {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == worker_id) {
+                u.kingdom_id = Some(ka);
+                u.x = 73.5;
+                u.y = 50.5;
+                u.target_x = 73.5;
+                u.target_y = 50.5;
+            }
+            world.tick();
+        }
+        assert_eq!(
+            world.kingdom_area(ka),
+            area_before,
+            "border must not expand passively when no civilian is working at the border"
+        );
+        assert_eq!(world.buildings[bidx], BuildingKind::Wall);
+
+        // Now send the civilian to work at the border tile (80, 50):
+        // Must remove old wall on (80, 50), claim (81, 50), and build new Stone Wall on (81, 50)!
+        if let Some(k) = world.kingdoms.iter_mut().find(|k| k.id == ka) {
+            k.expansion_budget = 1.5;
+        }
+        for _ in 0..80 {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == worker_id) {
+                u.kingdom_id = Some(ka);
+                u.x = 80.5;
+                u.y = 50.5;
+                u.target_x = 80.5;
+                u.target_y = 50.5;
+            }
+            world.tick();
+            if world.owner[outer_idx] == ka && world.buildings[outer_idx] == BuildingKind::Wall {
+                break;
+            }
+        }
+        assert_eq!(
+            world.buildings[bidx],
+            BuildingKind::None,
+            "civilian must remove old border wall before expanding"
+        );
+        assert_eq!(
+            world.owner[outer_idx], ka,
+            "civilian working at border must claim the outer tile"
+        );
+        assert_eq!(
+            world.buildings[outer_idx],
+            BuildingKind::Wall,
+            "civilian must place a new Stone Wall on the expanded border tile"
         );
     }
 }
