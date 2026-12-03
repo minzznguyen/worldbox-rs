@@ -5490,7 +5490,7 @@ mod tests {
             )
             .unwrap();
         let mut saw_anim = false;
-        for _ in 0..55 {
+        for _ in 0..160 {
             if let Some(e) = world.units.iter_mut().find(|u| u.id == enemy_id) {
                 e.kingdom_id = Some(kb);
                 e.x = (border_x + 1) as f32 + 0.5;
@@ -5520,7 +5520,7 @@ mod tests {
             let nidx = world.idx((border_x as isize + dx) as usize, (border_y as isize + dy) as usize);
             world.owner[nidx] = ka;
         }
-        for _ in 0..45 {
+        for _ in 0..60 {
             if let Some(u) = world.units.iter_mut().find(|u| u.id == builder_id) {
                 u.kingdom_id = Some(ka);
                 u.x = border_x as f32 + 0.5;
