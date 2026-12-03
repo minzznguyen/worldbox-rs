@@ -4024,9 +4024,19 @@ impl World {
         let id = self.next_kingdom_id;
         self.next_kingdom_id += 1;
         let color = KINGDOM_PALETTE[(id as usize - 1) % KINGDOM_PALETTE.len()];
-        let prefix = KINGDOM_PREFIXES[self.rng.range_usize(KINGDOM_PREFIXES.len())];
-        let suffix = KINGDOM_SUFFIXES[self.rng.range_usize(KINGDOM_SUFFIXES.len())];
-        let name = format!("{}{}", prefix, suffix);
+        let mut name = String::new();
+        for _ in 0..24 {
+            let prefix = KINGDOM_PREFIXES[self.rng.range_usize(KINGDOM_PREFIXES.len())];
+            let suffix = KINGDOM_SUFFIXES[self.rng.range_usize(KINGDOM_SUFFIXES.len())];
+            let candidate = format!("{}{}", prefix, suffix);
+            if !self.kingdoms.iter().any(|k| k.name == candidate) {
+                name = candidate;
+                break;
+            }
+        }
+        if name.is_empty() {
+            name = format!("Kingdom {}", id);
+        }
 
         let idx = self.idx(gx, gy);
         self.place_building(idx, BuildingKind::TownHall);
