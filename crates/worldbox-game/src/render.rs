@@ -245,7 +245,7 @@ pub fn update_world_texture(
                         }
                         TileKind::IronOre => {
                             if (sx == 1 && sy == 1) || (sx == 2 && sy == 0) || (sx == 0 && sy == 2) {
-                                col = [218, 184, 152]; // raw iron ore specks
+                                col = [236, 192, 146]; // bright raw iron ore specks
                             }
                         }
                         TileKind::DiamondOre => {

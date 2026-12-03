@@ -85,7 +85,7 @@ impl TileKind {
             Self::CoalOre | Self::IronOre | Self::Clay => 5,
             Self::RedstoneOre | Self::Obsidian => 4,
             Self::DiamondOre | Self::Glowstone => 3,
-            Self::Forest => 6,
+            Self::Forest | Self::Hills => 6,
             _ => 0,
         }
     }
@@ -1022,21 +1022,21 @@ impl World {
                 let d2 = ((nx - 0.36).powi(2) * 1.15 + (ny * 1.15).powi(2)).sqrt();
                 let island_mask = (1.0 - d1.min(d2) * 1.05).clamp(-0.3, 1.0);
 
-                let elev = fbm(x as f32 * 0.045 + ox, y as f32 * 0.045 + oy, seed) * 0.72
-                    + island_mask * 0.52;
+                let elev = fbm(x as f32 * 0.045 + ox, y as f32 * 0.045 + oy, seed) * 0.62
+                    + island_mask * 0.38;
                 let moist = fbm(x as f32 * 0.07 + mx, y as f32 * 0.07 + my, seed ^ 0x55AA);
 
                 let idx = y * WORLD_W + x;
                 let polar = ny.abs() > 0.78;
-                let tile = if elev < 0.35 {
+                let tile = if elev < 0.31 {
                     TileKind::DeepOcean
-                } else if elev < 0.44 {
+                } else if elev < 0.39 {
                     if polar && rng.chance(0.45) {
                         TileKind::Ice
                     } else {
                         TileKind::ShallowWater
                     }
-                } else if elev < 0.485 {
+                } else if elev < 0.43 {
                     if polar {
                         TileKind::Ice
                     } else if moist > 0.62 && rng.chance(0.42) {
@@ -1044,25 +1044,33 @@ impl World {
                     } else {
                         TileKind::Sand
                     }
-                } else if elev < 0.69 {
+                } else if elev < 0.71 {
                     if polar && rng.chance(0.28) {
                         TileKind::Ice
                     } else if moist > 0.53 {
                         TileKind::Forest
+                    } else if rng.chance(0.012) {
+                        if rng.chance(0.55) {
+                            TileKind::CoalOre
+                        } else {
+                            TileKind::IronOre
+                        }
                     } else {
                         TileKind::Plains
                     }
-                } else if elev < 0.79 {
-                    if rng.chance(0.11) {
+                } else if elev < 0.80 {
+                    if rng.chance(0.14) {
                         TileKind::CoalOre
-                    } else if rng.chance(0.09) {
+                    } else if rng.chance(0.12) {
                         TileKind::IronOre
-                    } else if rng.chance(0.04) {
+                    } else if rng.chance(0.05) {
                         TileKind::RedstoneOre
-                    } else if rng.chance(0.025) {
+                    } else if rng.chance(0.03) {
                         TileKind::DiamondOre
-                    } else if rng.chance(0.015) {
+                    } else if rng.chance(0.02) {
                         TileKind::Glowstone
+                    } else if rng.chance(0.015) {
+                        TileKind::Obsidian
                     } else {
                         TileKind::Hills
                     }
@@ -2296,7 +2304,7 @@ impl World {
             }
         }
 
-        // 3. Random natural resource spawning (new ore veins on Hills & Clay along shorelines)
+        // 3. Random natural resource spawning (auto-spawns ores & Minecraft blocks across Hills, Plains & Sand)
         if self.tick_count % 20 == 0 {
             let ore_count = self
                 .tiles
@@ -2310,44 +2318,51 @@ impl World {
                             | TileKind::DiamondOre
                             | TileKind::RedstoneOre
                             | TileKind::Glowstone
+                            | TileKind::Obsidian
                     ) || self.buildings[i] == BuildingKind::OreDeposit
                 })
                 .count();
-            if ore_count < 650 {
-                for _ in 0..12 {
+            if ore_count < 420 {
+                for _ in 0..14 {
                     let x = 1 + self.rng.range_usize(WORLD_W - 2);
                     let y = 1 + self.rng.range_usize(WORLD_H - 2);
                     let idx = y * WORLD_W + x;
-                    if self.tiles[idx] == TileKind::Hills
-                        && self.buildings[idx] == BuildingKind::None
+                    let can_spawn_ore = self.buildings[idx] == BuildingKind::None
                         && self.fire[idx] == 0
-                        && self.rng.chance(0.035)
-                    {
+                        && ((self.tiles[idx] == TileKind::Hills && self.rng.chance(0.045))
+                            || (self.tiles[idx] == TileKind::Plains && self.rng.chance(0.012)));
+                    if can_spawn_ore {
                         let r = self.rng.next_f32();
-                        if r < 0.30 {
+                        if r < 0.28 {
                             self.tiles[idx] = TileKind::CoalOre;
                             self.resource_hp[idx] = TileKind::CoalOre.initial_resource_charges();
-                        } else if r < 0.56 {
+                        } else if r < 0.54 {
                             self.tiles[idx] = TileKind::IronOre;
                             self.resource_hp[idx] = TileKind::IronOre.initial_resource_charges();
-                        } else if r < 0.70 {
+                        } else if r < 0.68 {
                             self.tiles[idx] = TileKind::RedstoneOre;
                             self.resource_hp[idx] =
                                 TileKind::RedstoneOre.initial_resource_charges();
-                        } else if r < 0.80 {
+                        } else if r < 0.78 {
                             self.tiles[idx] = TileKind::DiamondOre;
                             self.resource_hp[idx] =
                                 TileKind::DiamondOre.initial_resource_charges();
-                        } else if r < 0.88 {
+                        } else if r < 0.86 {
                             self.tiles[idx] = TileKind::Glowstone;
                             self.resource_hp[idx] = TileKind::Glowstone.initial_resource_charges();
-                        } else {
+                        } else if r < 0.92 {
+                            self.tiles[idx] = TileKind::Obsidian;
+                            self.resource_hp[idx] = TileKind::Obsidian.initial_resource_charges();
+                        } else if self.tiles[idx] == TileKind::Hills {
                             self.place_building(idx, BuildingKind::OreDeposit);
                             self.resource_hp[idx] = 5;
+                        } else {
+                            self.tiles[idx] = TileKind::IronOre;
+                            self.resource_hp[idx] = TileKind::IronOre.initial_resource_charges();
                         }
                     } else if self.tiles[idx] == TileKind::Sand
                         && self.buildings[idx] == BuildingKind::None
-                        && self.rng.chance(0.025)
+                        && self.rng.chance(0.03)
                     {
                         let near_shallow = [idx - 1, idx + 1, idx - WORLD_W, idx + WORLD_W]
                             .iter()
@@ -3306,7 +3321,7 @@ impl World {
                                 _ => {}
                             }
 
-                            // Deplete mineable ores, deposits, clay & forests after harvesting!
+                            // Deplete mineable ores, hills, deposits, clay & forests after harvesting!
                             let is_harvestable = matches!(
                                 self.tiles[tidx],
                                 TileKind::CoalOre
@@ -3317,8 +3332,8 @@ impl World {
                                     | TileKind::Clay
                                     | TileKind::Glowstone
                                     | TileKind::Forest
-                            ) || (self.tiles[tidx] == TileKind::Hills
-                                && self.buildings[tidx] == BuildingKind::OreDeposit);
+                                    | TileKind::Hills
+                            ) || self.buildings[tidx] == BuildingKind::OreDeposit;
                             if is_harvestable {
                                 let deplete = if pick_tier >= 2
                                     || self.units[i].inventory.tool == Some(ItemKind::IronAxe)
@@ -3336,6 +3351,15 @@ impl World {
                                     if self.buildings[tidx] == BuildingKind::OreDeposit {
                                         self.buildings[tidx] = BuildingKind::None;
                                         self.building_hp[tidx] = 0;
+                                        self.tiles[tidx] = TileKind::Plains;
+                                        self.blasts.push(BlastEffect {
+                                            x: gx as f32 + 0.5,
+                                            y: gy as f32 + 0.5,
+                                            max_radius: 1.2,
+                                            age: 0.0,
+                                            duration: 0.22,
+                                            color: [190, 186, 178],
+                                        });
                                     } else {
                                         match self.tiles[tidx] {
                                             TileKind::CoalOre
@@ -3343,8 +3367,9 @@ impl World {
                                             | TileKind::DiamondOre
                                             | TileKind::RedstoneOre
                                             | TileKind::Obsidian
-                                            | TileKind::Glowstone => {
-                                                self.tiles[tidx] = TileKind::Hills;
+                                            | TileKind::Glowstone
+                                            | TileKind::Hills => {
+                                                self.tiles[tidx] = TileKind::Plains;
                                                 self.blasts.push(BlastEffect {
                                                     x: gx as f32 + 0.5,
                                                     y: gy as f32 + 0.5,
@@ -5113,7 +5138,33 @@ mod tests {
 
     #[test]
     fn resources_deplete_when_mined_and_respawn_randomly() {
-        // 1. Mining IronOre depletes resource_hp until the tile turns back into Hills
+        // 1. World generation must not produce a massive gray Mountain/Hills core
+        let fresh = World::generate(2026);
+        let total = fresh.tiles.len();
+        let mountains = fresh
+            .tiles
+            .iter()
+            .filter(|&&t| t == TileKind::Mountain)
+            .count();
+        let hills_and_mountains = fresh
+            .tiles
+            .iter()
+            .filter(|&&t| matches!(t, TileKind::Mountain | TileKind::Hills))
+            .count();
+        assert!(
+            mountains * 100 < total * 10,
+            "Mountains should be compact peaks (<10% of map), got {}/{}",
+            mountains,
+            total
+        );
+        assert!(
+            hills_and_mountains * 100 < total * 25,
+            "Hills+Mountains should not form a giant 40% gray core, got {}/{}",
+            hills_and_mountains,
+            total
+        );
+
+        // 2. Mining IronOre depletes resource_hp until the tile visibly clears into green Plains
         let mut world = World::generate(1616);
         world.apply_power(GodPower::RaiseLand, 80, 50, 10);
         let ka = world.found_kingdom(Race::Human, 75, 50);
@@ -5136,18 +5187,18 @@ mod tests {
                 m.action_cooldown = 0;
             }
             world.tick();
-            if world.tiles[ore_idx] == TileKind::Hills {
+            if world.tiles[ore_idx] == TileKind::Plains {
                 break;
             }
         }
         assert_eq!(
             world.tiles[ore_idx],
-            TileKind::Hills,
-            "mined IronOre must deplete and turn back into bare Hills"
+            TileKind::Plains,
+            "mined IronOre must deplete and visibly clear into green Plains"
         );
         assert_eq!(world.resource_hp[ore_idx], 0);
 
-        // 2. Bare Hills randomly spawn new ore veins over time
+        // 3. World auto-spawns fresh ore veins naturally on Plains and Hills
         let mut world2 = World::generate(1717);
         world2.units.clear();
         world2.kingdoms.clear();
@@ -5156,7 +5207,7 @@ mod tests {
         for y in 1..(WORLD_H - 1) {
             for x in 1..(WORLD_W - 1) {
                 let idx = world2.idx(x, y);
-                world2.tiles[idx] = TileKind::Hills;
+                world2.tiles[idx] = TileKind::Plains;
             }
         }
         for _ in 0..600 {
@@ -5174,15 +5225,16 @@ mod tests {
                         | TileKind::DiamondOre
                         | TileKind::RedstoneOre
                         | TileKind::Glowstone
+                        | TileKind::Obsidian
                 ) || world2.buildings[i] == BuildingKind::OreDeposit
             })
             .count();
         assert!(
             spawned_ores > 0,
-            "random resource spawner must create fresh ore veins on Hills"
+            "random resource spawner must auto-spawn fresh ore veins naturally"
         );
 
-        // 3. Verify modern diverse name pools are present
+        // 4. Verify modern diverse name pools are present
         assert!(UNIT_NAMES.contains(&"Liam") && UNIT_NAMES.contains(&"Camille"));
         assert!(UNIT_NAMES.contains(&"Aarav") && UNIT_NAMES.contains(&"Minh"));
         assert!(UNIT_NAMES.contains(&"Wei"));

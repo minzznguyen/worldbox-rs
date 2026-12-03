@@ -9,7 +9,6 @@ use worldbox_core::{GodPower, World};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerTab {
     World,
-    Minecraft,
     Life,
     Disasters,
 }
@@ -38,8 +37,8 @@ impl Default for SandboxRes {
             sim_speed: 1,
             tick_accum: 0.0,
             show_borders: true,
-            active_tab: PowerTab::Minecraft,
-            active_power: GodPower::DiamondOre,
+            active_tab: PowerTab::Life,
+            active_power: GodPower::Inspect,
             brush_radius: 4,
             hover_tile: None,
             selected_unit: None,

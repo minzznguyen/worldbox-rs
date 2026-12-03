@@ -269,7 +269,6 @@ pub fn setup_ui(mut commands: Commands) {
                         })
                         .with_children(|tabs| {
                             spawn_btn(tabs, "World Terrain", UiAction::SelectTab(PowerTab::World));
-                            spawn_btn(tabs, "Minecraft Blocks", UiAction::SelectTab(PowerTab::Minecraft));
                             spawn_btn(tabs, "Life & Traits", UiAction::SelectTab(PowerTab::Life));
                             spawn_btn(
                                 tabs,
@@ -310,25 +309,6 @@ pub fn setup_ui(mut commands: Commands) {
                         GodPower::Sand,
                         GodPower::ForestSeeds,
                         GodPower::Mountain,
-                        GodPower::OreDeposit,
-                    ],
-                );
-                spawn_power_row(
-                    dock,
-                    PowerTab::Minecraft,
-                    &[
-                        GodPower::CoalOre,
-                        GodPower::IronOre,
-                        GodPower::DiamondOre,
-                        GodPower::RedstoneOre,
-                        GodPower::Obsidian,
-                        GodPower::TNT,
-                        GodPower::Ice,
-                        GodPower::Clay,
-                        GodPower::Netherrack,
-                        GodPower::Glowstone,
-                        GodPower::SupplyCrate,
-                        GodPower::Inspect,
                     ],
                 );
                 spawn_power_row(
@@ -439,7 +419,7 @@ fn spawn_power_row(parent: &mut ChildBuilder, tab: PowerTab, powers: &[GodPower]
                 justify_content: JustifyContent::Center,
                 column_gap: Val::Px(6.0),
                 row_gap: Val::Px(5.0),
-                display: if tab == PowerTab::Minecraft {
+                display: if tab == PowerTab::Life {
                     Display::Flex
                 } else {
                     Display::None
@@ -511,7 +491,6 @@ pub fn handle_ui_buttons(
                 sandbox.active_tab = tab;
                 sandbox.active_power = match tab {
                     PowerTab::World => GodPower::RaiseLand,
-                    PowerTab::Minecraft => GodPower::DiamondOre,
                     PowerTab::Life => GodPower::SpawnHuman,
                     PowerTab::Disasters => GodPower::Meteor,
                 };
