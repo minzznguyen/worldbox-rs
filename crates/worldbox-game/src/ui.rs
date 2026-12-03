@@ -30,6 +30,12 @@ pub struct InspectorPanel;
 pub struct InspectorText;
 
 #[derive(Component)]
+pub struct VictoryPanel;
+
+#[derive(Component)]
+pub struct VictoryText;
+
+#[derive(Component)]
 pub struct TabPowersRow(pub PowerTab);
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -364,6 +370,62 @@ pub fn setup_ui(mut commands: Commands) {
                     TextColor(TEXT_MUTED),
                 ));
             });
+
+            // ---- VICTORY OVERLAY (visible when a kingdom conquers >= 90% of the map) ----
+            root.spawn((
+                VictoryPanel,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.03, 0.05, 0.08, 0.58)),
+                Visibility::Hidden,
+                ZIndex(30),
+            ))
+            .with_children(|overlay| {
+                overlay
+                    .spawn((
+                        Node {
+                            width: Val::Px(380.0),
+                            padding: UiRect::all(Val::Px(20.0)),
+                            border: UiRect::all(Val::Px(2.0)),
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            row_gap: Val::Px(12.0),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.96)),
+                        BorderColor(BORDER_GOLD),
+                        BorderRadius::all(Val::Px(14.0)),
+                    ))
+                    .with_children(|card| {
+                        card.spawn((
+                            Text::new("WORLD CONQUERED — VICTORY!"),
+                            TextFont {
+                                font_size: 18.0,
+                                ..default()
+                            },
+                            TextColor(BORDER_GOLD),
+                        ));
+                        card.spawn((
+                            VictoryText,
+                            Text::new(""),
+                            TextFont {
+                                font_size: 13.5,
+                                ..default()
+                            },
+                            TextColor(TEXT_MAIN),
+                        ));
+                        spawn_btn(card, "Play New World", UiAction::NewWorld);
+                    });
+            });
         });
 }
 
@@ -435,6 +497,7 @@ pub fn handle_ui_buttons(
             UiAction::NewWorld => {
                 sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
                 sandbox.world = World::generate(sandbox.seed_counter);
+                sandbox.sim_speed = 1;
                 sandbox.selected_unit = None;
                 sandbox.selected_kingdom = None;
                 sandbox.selected_tile = None;
@@ -473,6 +536,7 @@ pub fn sync_hud(
             Without<WorldLogText>,
             Without<ChatLogText>,
             Without<InspectorText>,
+            Without<VictoryText>,
         ),
     >,
     mut log_q: Query<
@@ -482,6 +546,7 @@ pub fn sync_hud(
             Without<HudStatsText>,
             Without<ChatLogText>,
             Without<InspectorText>,
+            Without<VictoryText>,
         ),
     >,
     mut chat_log_q: Query<
@@ -491,6 +556,7 @@ pub fn sync_hud(
             Without<HudStatsText>,
             Without<WorldLogText>,
             Without<InspectorText>,
+            Without<VictoryText>,
         ),
     >,
     mut insp_text_q: Query<
@@ -500,10 +566,25 @@ pub fn sync_hud(
             Without<HudStatsText>,
             Without<WorldLogText>,
             Without<ChatLogText>,
+            Without<VictoryText>,
         ),
     >,
-    mut insp_vis_q: Query<&mut Visibility, With<InspectorPanel>>,
-    mut tab_rows_q: Query<(&TabPowersRow, &mut Node)>,
+    mut victory_text_q: Query<
+        &mut Text,
+        (
+            With<VictoryText>,
+            Without<HudStatsText>,
+            Without<WorldLogText>,
+            Without<ChatLogText>,
+            Without<InspectorText>,
+        ),
+    >,
+    mut insp_vis_q: Query<&mut Visibility, (With<InspectorPanel>, Without<VictoryPanel>)>,
+    mut victory_panel_q: Query<
+        (&mut Visibility, &mut Node),
+        (With<VictoryPanel>, Without<InspectorPanel>, Without<TabPowersRow>),
+    >,
+    mut tab_rows_q: Query<(&TabPowersRow, &mut Node), Without<VictoryPanel>>,
     mut btns_q: Query<(
         &UiAction,
         &Interaction,
@@ -518,6 +599,7 @@ pub fn sync_hud(
             Without<WorldLogText>,
             Without<ChatLogText>,
             Without<InspectorText>,
+            Without<VictoryText>,
         ),
     >,
 ) {
@@ -532,12 +614,18 @@ pub fn sync_hud(
         / 2;
 
     if let Ok(mut text) = stats_q.get_single_mut() {
+        let lead_str = if let Some((_, lname, pct)) = world.leading_kingdom() {
+            format!("  |  Lead: {} {:.1}%", lname, pct)
+        } else {
+            String::new()
+        };
         **text = format!(
-            "Year {}  |  Pop {}  |  Kingdoms {}  |  Wars {}  |  Power: {}",
+            "Year {}  |  Pop {}  |  Kingdoms {}  |  Wars {}{}  |  Power: {}",
             world.year(),
             world.units.len(),
             alive_kingdoms,
             active_wars,
+            lead_str,
             sandbox.active_power.label()
         );
     }
@@ -611,6 +699,8 @@ pub fn sync_hud(
                         out.push_str("\n");
                     }
                     let pop = world.kingdom_population(kid);
+                    let area = world.kingdom_area(kid);
+                    let map_pct = world.kingdom_map_percent(kid);
                     let (atk_b, def_b) = world.kingdom_building_counts(kid);
                     let war_status = if k.at_war_with.is_empty() {
                         "Peace".to_string()
@@ -625,12 +715,14 @@ pub fn sync_hud(
                         None => "Deciding...".to_string(),
                     };
                     out.push_str(&format!(
-                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nAtk Bldgs: {}  |  Def Bldgs: {}\nLLM Plan: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDia {:.0} | Red {:.0} | Obs {:.0} | Glow {:.0}\nDiplomacy: {}",
+                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nTerritory: {} tiles ({:.1}% of map)\nAtk Bldgs: {}  |  Def Bldgs: {}\nLLM Plan: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDia {:.0} | Red {:.0} | Obs {:.0} | Glow {:.0}\nDiplomacy: {}",
                         k.name,
                         k.race.name(),
                         pop,
                         k.tech_level,
                         k.items_crafted,
+                        area,
+                        map_pct,
                         atk_b,
                         def_b,
                         plan_str,
@@ -655,6 +747,10 @@ pub fn sync_hud(
                 let t = world.tile(tx, ty);
                 out.push_str(&format!("Block ({},{}): {}", tx, ty, t.name()));
                 let idx = world.idx(tx, ty);
+                let rhp = world.resource_hp[idx];
+                if rhp > 0 {
+                    out.push_str(&format!("  (Resource left: {})", rhp));
+                }
                 let b = world.buildings[idx];
                 if b != BuildingKind::None {
                     let bhp = world.building_hp[idx];
@@ -672,6 +768,27 @@ pub fn sync_hud(
                 }
             }
             **text = out;
+        }
+    }
+
+    // Update Victory Modal Overlay
+    if let Ok((mut v_vis, mut v_node)) = victory_panel_q.get_single_mut() {
+        if let Some(v) = &world.victory {
+            *v_vis = Visibility::Visible;
+            v_node.display = Display::Flex;
+            if let Ok(mut vtext) = victory_text_q.get_single_mut() {
+                **vtext = format!(
+                    "Kingdom of {} ({}s) conquered {:.1}% of the world!\nCompleted in Year {}  |  Final Pop: {}\n\nThe realm stands united under one banner.",
+                    v.kingdom_name,
+                    v.race.name(),
+                    v.map_percent,
+                    v.year,
+                    v.population
+                );
+            }
+        } else {
+            *v_vis = Visibility::Hidden;
+            v_node.display = Display::None;
         }
     }
 

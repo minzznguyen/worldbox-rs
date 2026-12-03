@@ -39,6 +39,7 @@ pub fn camera_controls(
     if keys.just_pressed(KeyCode::KeyG) {
         sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
         sandbox.world = World::generate(sandbox.seed_counter);
+        sandbox.sim_speed = 1;
         sandbox.selected_unit = None;
         sandbox.selected_kingdom = None;
         sandbox.selected_tile = None;

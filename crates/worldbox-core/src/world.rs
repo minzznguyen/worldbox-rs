@@ -79,6 +79,16 @@ impl TileKind {
     pub fn is_blast_resistant(self) -> bool {
         matches!(self, Self::Obsidian | Self::DeepOcean | Self::Mountain)
     }
+
+    pub fn initial_resource_charges(self) -> u8 {
+        match self {
+            Self::CoalOre | Self::IronOre | Self::Clay => 5,
+            Self::RedstoneOre | Self::Obsidian => 4,
+            Self::DiamondOre | Self::Glowstone => 3,
+            Self::Forest => 6,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -760,6 +770,7 @@ pub struct Kingdom {
     pub planned_building: Option<BuildingKind>,
     pub build_plan_reason: String,
     pub build_decision_age: u16,
+    pub expansion_budget: f32,
     pub alive: bool,
 }
 
@@ -767,6 +778,16 @@ impl Kingdom {
     pub fn is_at_war_with(&self, other: u32) -> bool {
         self.at_war_with.contains(&other)
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct VictoryInfo {
+    pub kingdom_id: u32,
+    pub kingdom_name: String,
+    pub race: Race,
+    pub year: u64,
+    pub map_percent: f32,
+    pub population: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -940,8 +961,19 @@ const KINGDOM_SUFFIXES: &[&str] = &[
     "heim", "crown", "ford",
 ];
 const UNIT_NAMES: &[&str] = &[
-    "Alden", "Lyra", "Grom", "Thrain", "Mira", "Kael", "Bryn", "Torg", "Sera", "Orin", "Faye",
-    "Ruk", "Dain", "Elowen", "Vex", "Hilda", "Rowan", "Zug", "Bram", "Nora", "Cyrus", "Aela",
+    // American
+    "Liam", "Noah", "Emma", "Olivia", "Mason", "Ethan", "Hannah", "Jack", "Grace", "Caleb",
+    "Chloe", "Ryan",
+    // French
+    "Leo", "Louis", "Camille", "Claire", "Hugo", "Manon", "Jules", "Sophie", "Theo", "Lucie",
+    "Arthur", "Mathilde",
+    // Indian
+    "Aarav", "Priya", "Rohan", "Ananya", "Vikram", "Meera", "Arjun", "Diya", "Kabir", "Neha",
+    "Dev", "Kavya",
+    // Vietnamese
+    "Minh", "Linh", "Huy", "Trang", "Nam", "Mai", "Khang", "Thao", "Tuan", "Vy", "Duc", "Nhi",
+    // Chinese
+    "Wei", "Mei", "Jun", "Lin", "Hao", "Yue", "Chen", "Jing", "Ming", "Xin", "Bo", "Lan",
 ];
 
 pub struct World {
@@ -951,6 +983,7 @@ pub struct World {
     pub tiles: Vec<TileKind>,
     pub buildings: Vec<BuildingKind>,
     pub building_hp: Vec<u8>,
+    pub resource_hp: Vec<u8>,
     pub owner: Vec<u32>, // 0 = unclaimed, otherwise kingdom id
     pub fire: Vec<u8>,   // 0 = no fire, 1..=255 burning intensity
     pub units: Vec<Unit>,
@@ -958,6 +991,7 @@ pub struct World {
     pub blasts: Vec<BlastEffect>,
     pub attack_anims: Vec<AttackAnim>,
     pub events: Vec<WorldEvent>,
+    pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
     next_unit_id: u32,
     next_kingdom_id: u32,
@@ -971,6 +1005,7 @@ impl World {
         let mut tiles = vec![TileKind::DeepOcean; len];
         let mut buildings = vec![BuildingKind::None; len];
         let building_hp = vec![0u8; len];
+        let mut resource_hp = vec![0u8; len];
 
         let ox = rng.next_f32() * 100.0;
         let oy = rng.next_f32() * 100.0;
@@ -1035,9 +1070,11 @@ impl World {
                     TileKind::Mountain
                 };
                 tiles[idx] = tile;
+                resource_hp[idx] = tile.initial_resource_charges();
 
                 if tile == TileKind::Hills && rng.chance(0.07) {
                     buildings[idx] = BuildingKind::OreDeposit;
+                    resource_hp[idx] = 5;
                 }
             }
         }
@@ -1049,6 +1086,7 @@ impl World {
             tiles,
             buildings,
             building_hp,
+            resource_hp,
             owner: vec![0; len],
             fire: vec![0; len],
             units: Vec::new(),
@@ -1056,6 +1094,7 @@ impl World {
             blasts: Vec::new(),
             attack_anims: Vec::new(),
             events: Vec::new(),
+            victory: None,
             tick_count: 0,
             next_unit_id: 1,
             next_kingdom_id: 1,
@@ -1157,6 +1196,34 @@ impl World {
 
     pub fn kingdom_population(&self, id: u32) -> usize {
         self.units.iter().filter(|u| u.kingdom_id == Some(id)).count()
+    }
+
+    pub fn conquerable_tile_count(&self) -> usize {
+        self.tiles.iter().filter(|t| t.is_walkable()).count()
+    }
+
+    pub fn kingdom_area(&self, id: u32) -> usize {
+        self.owner.iter().filter(|&&o| o == id).count()
+    }
+
+    pub fn kingdom_map_percent(&self, id: u32) -> f32 {
+        let total = self.conquerable_tile_count().max(1);
+        (self.kingdom_area(id) as f32 / total as f32) * 100.0
+    }
+
+    pub fn leading_kingdom(&self) -> Option<(u32, String, f32)> {
+        let total = self.conquerable_tile_count().max(1) as f32;
+        let mut best: Option<(u32, String, usize)> = None;
+        for k in &self.kingdoms {
+            if !k.alive {
+                continue;
+            }
+            let area = self.kingdom_area(k.id);
+            if best.as_ref().map(|b| area > b.2).unwrap_or(true) {
+                best = Some((k.id, k.name.clone(), area));
+            }
+        }
+        best.map(|(id, name, area)| (id, name, (area as f32 / total) * 100.0))
     }
 
     pub fn kingdom_building_counts(&self, id: u32) -> (usize, usize) {
@@ -1346,6 +1413,7 @@ impl World {
                         match power {
                             GodPower::RaiseLand => {
                                 self.tiles[idx] = TileKind::Plains;
+                                self.resource_hp[idx] = 0;
                                 self.fire[idx] = 0;
                             }
                             GodPower::LowerOcean => {
@@ -1355,6 +1423,7 @@ impl World {
                                     TileKind::ShallowWater
                                 };
                                 self.clear_building(idx);
+                                self.resource_hp[idx] = 0;
                                 self.owner[idx] = 0;
                                 self.fire[idx] = 0;
                             }
@@ -1368,10 +1437,12 @@ impl World {
                                     self.clear_building(idx);
                                     self.owner[idx] = 0;
                                 }
+                                self.resource_hp[idx] = 0;
                                 self.fire[idx] = 0;
                             }
                             GodPower::Sand => {
                                 self.tiles[idx] = TileKind::Sand;
+                                self.resource_hp[idx] = 0;
                                 self.fire[idx] = 0;
                             }
                             GodPower::ForestSeeds => {
@@ -1380,6 +1451,8 @@ impl World {
                                     && self.rng.chance(0.55)
                                 {
                                     self.tiles[idx] = TileKind::Forest;
+                                    self.resource_hp[idx] =
+                                        TileKind::Forest.initial_resource_charges();
                                 }
                             }
                             GodPower::OreDeposit => {
@@ -1391,53 +1464,70 @@ impl World {
                                 {
                                     self.tiles[idx] = TileKind::Hills;
                                     self.place_building(idx, BuildingKind::OreDeposit);
+                                    self.resource_hp[idx] = 5;
                                 }
                             }
                             GodPower::CoalOre => {
                                 self.tiles[idx] = TileKind::CoalOre;
                                 self.clear_building(idx);
+                                self.resource_hp[idx] =
+                                    TileKind::CoalOre.initial_resource_charges();
                                 self.fire[idx] = 0;
                             }
                             GodPower::IronOre => {
                                 self.tiles[idx] = TileKind::IronOre;
                                 self.clear_building(idx);
+                                self.resource_hp[idx] =
+                                    TileKind::IronOre.initial_resource_charges();
                                 self.fire[idx] = 0;
                             }
                             GodPower::DiamondOre => {
                                 self.tiles[idx] = TileKind::DiamondOre;
                                 self.clear_building(idx);
+                                self.resource_hp[idx] =
+                                    TileKind::DiamondOre.initial_resource_charges();
                                 self.fire[idx] = 0;
                             }
                             GodPower::RedstoneOre => {
                                 self.tiles[idx] = TileKind::RedstoneOre;
                                 self.clear_building(idx);
+                                self.resource_hp[idx] =
+                                    TileKind::RedstoneOre.initial_resource_charges();
                                 self.fire[idx] = 0;
                             }
                             GodPower::Obsidian => {
                                 self.tiles[idx] = TileKind::Obsidian;
                                 self.clear_building(idx);
+                                self.resource_hp[idx] =
+                                    TileKind::Obsidian.initial_resource_charges();
                                 self.fire[idx] = 0;
                             }
                             GodPower::TNT => {
                                 self.tiles[idx] = TileKind::TNT;
                                 self.clear_building(idx);
+                                self.resource_hp[idx] = 0;
                                 self.fire[idx] = 0;
                             }
                             GodPower::Ice => {
                                 self.tiles[idx] = TileKind::Ice;
+                                self.resource_hp[idx] = 0;
                                 self.fire[idx] = 0;
                             }
                             GodPower::Clay => {
                                 self.tiles[idx] = TileKind::Clay;
+                                self.resource_hp[idx] = TileKind::Clay.initial_resource_charges();
                                 self.fire[idx] = 0;
                             }
                             GodPower::Netherrack => {
                                 self.tiles[idx] = TileKind::Netherrack;
                                 self.clear_building(idx);
+                                self.resource_hp[idx] = 0;
                             }
                             GodPower::Glowstone => {
                                 self.tiles[idx] = TileKind::Glowstone;
                                 self.clear_building(idx);
+                                self.resource_hp[idx] =
+                                    TileKind::Glowstone.initial_resource_charges();
                                 self.fire[idx] = 0;
                             }
                             GodPower::Rain => {
@@ -1445,6 +1535,8 @@ impl World {
                                 if self.tiles[idx] == TileKind::Lava {
                                     // Minecraft physics: water/rain turns Lava into Obsidian!
                                     self.tiles[idx] = TileKind::Obsidian;
+                                    self.resource_hp[idx] =
+                                        TileKind::Obsidian.initial_resource_charges();
                                 } else if self.tiles[idx] == TileKind::Scorched
                                     && self.rng.chance(0.45)
                                 {
@@ -1454,6 +1546,8 @@ impl World {
                                     && self.rng.chance(0.10)
                                 {
                                     self.tiles[idx] = TileKind::Forest;
+                                    self.resource_hp[idx] =
+                                        TileKind::Forest.initial_resource_charges();
                                 }
                             }
                             GodPower::Fire => {
@@ -1978,6 +2072,9 @@ impl World {
 
     /// Advance the entire WorldBox sandbox by one simulation tick.
     pub fn tick(&mut self) {
+        if self.victory.is_some() {
+            return;
+        }
         self.tick_count += 1;
 
         self.step_environment();
@@ -2153,6 +2250,7 @@ impl World {
                     let neighbors = [idx - 1, idx + 1, idx - WORLD_W, idx + WORLD_W];
                     if neighbors.iter().any(|&n| self.tiles[n].is_water()) {
                         self.tiles[idx] = TileKind::Obsidian;
+                        self.resource_hp[idx] = TileKind::Obsidian.initial_resource_charges();
                     } else {
                         let n = neighbors[self.rng.range_usize(4)];
                         if self.tiles[n].is_flammable() {
@@ -2191,9 +2289,75 @@ impl World {
                         .any(|&n| self.tiles[n] == TileKind::Forest);
                     if adj_forest {
                         self.tiles[idx] = TileKind::Forest;
+                        self.resource_hp[idx] = TileKind::Forest.initial_resource_charges();
                     }
                 }
                 _ => {}
+            }
+        }
+
+        // 3. Random natural resource spawning (new ore veins on Hills & Clay along shorelines)
+        if self.tick_count % 20 == 0 {
+            let ore_count = self
+                .tiles
+                .iter()
+                .enumerate()
+                .filter(|&(i, t)| {
+                    matches!(
+                        t,
+                        TileKind::CoalOre
+                            | TileKind::IronOre
+                            | TileKind::DiamondOre
+                            | TileKind::RedstoneOre
+                            | TileKind::Glowstone
+                    ) || self.buildings[i] == BuildingKind::OreDeposit
+                })
+                .count();
+            if ore_count < 650 {
+                for _ in 0..12 {
+                    let x = 1 + self.rng.range_usize(WORLD_W - 2);
+                    let y = 1 + self.rng.range_usize(WORLD_H - 2);
+                    let idx = y * WORLD_W + x;
+                    if self.tiles[idx] == TileKind::Hills
+                        && self.buildings[idx] == BuildingKind::None
+                        && self.fire[idx] == 0
+                        && self.rng.chance(0.035)
+                    {
+                        let r = self.rng.next_f32();
+                        if r < 0.30 {
+                            self.tiles[idx] = TileKind::CoalOre;
+                            self.resource_hp[idx] = TileKind::CoalOre.initial_resource_charges();
+                        } else if r < 0.56 {
+                            self.tiles[idx] = TileKind::IronOre;
+                            self.resource_hp[idx] = TileKind::IronOre.initial_resource_charges();
+                        } else if r < 0.70 {
+                            self.tiles[idx] = TileKind::RedstoneOre;
+                            self.resource_hp[idx] =
+                                TileKind::RedstoneOre.initial_resource_charges();
+                        } else if r < 0.80 {
+                            self.tiles[idx] = TileKind::DiamondOre;
+                            self.resource_hp[idx] =
+                                TileKind::DiamondOre.initial_resource_charges();
+                        } else if r < 0.88 {
+                            self.tiles[idx] = TileKind::Glowstone;
+                            self.resource_hp[idx] = TileKind::Glowstone.initial_resource_charges();
+                        } else {
+                            self.place_building(idx, BuildingKind::OreDeposit);
+                            self.resource_hp[idx] = 5;
+                        }
+                    } else if self.tiles[idx] == TileKind::Sand
+                        && self.buildings[idx] == BuildingKind::None
+                        && self.rng.chance(0.025)
+                    {
+                        let near_shallow = [idx - 1, idx + 1, idx - WORLD_W, idx + WORLD_W]
+                            .iter()
+                            .any(|&n| self.tiles[n] == TileKind::ShallowWater);
+                        if near_shallow {
+                            self.tiles[idx] = TileKind::Clay;
+                            self.resource_hp[idx] = TileKind::Clay.initial_resource_charges();
+                        }
+                    }
+                }
             }
         }
     }
@@ -3142,6 +3306,66 @@ impl World {
                                 _ => {}
                             }
 
+                            // Deplete mineable ores, deposits, clay & forests after harvesting!
+                            let is_harvestable = matches!(
+                                self.tiles[tidx],
+                                TileKind::CoalOre
+                                    | TileKind::IronOre
+                                    | TileKind::DiamondOre
+                                    | TileKind::RedstoneOre
+                                    | TileKind::Obsidian
+                                    | TileKind::Clay
+                                    | TileKind::Glowstone
+                                    | TileKind::Forest
+                            ) || (self.tiles[tidx] == TileKind::Hills
+                                && self.buildings[tidx] == BuildingKind::OreDeposit);
+                            if is_harvestable {
+                                let deplete = if pick_tier >= 2
+                                    || self.units[i].inventory.tool == Some(ItemKind::IronAxe)
+                                {
+                                    2u8
+                                } else {
+                                    1u8
+                                };
+                                if self.resource_hp[tidx] == 0 {
+                                    self.resource_hp[tidx] = 1;
+                                }
+                                self.resource_hp[tidx] =
+                                    self.resource_hp[tidx].saturating_sub(deplete);
+                                if self.resource_hp[tidx] == 0 {
+                                    if self.buildings[tidx] == BuildingKind::OreDeposit {
+                                        self.buildings[tidx] = BuildingKind::None;
+                                        self.building_hp[tidx] = 0;
+                                    } else {
+                                        match self.tiles[tidx] {
+                                            TileKind::CoalOre
+                                            | TileKind::IronOre
+                                            | TileKind::DiamondOre
+                                            | TileKind::RedstoneOre
+                                            | TileKind::Obsidian
+                                            | TileKind::Glowstone => {
+                                                self.tiles[tidx] = TileKind::Hills;
+                                                self.blasts.push(BlastEffect {
+                                                    x: gx as f32 + 0.5,
+                                                    y: gy as f32 + 0.5,
+                                                    max_radius: 1.2,
+                                                    age: 0.0,
+                                                    duration: 0.22,
+                                                    color: [190, 186, 178],
+                                                });
+                                            }
+                                            TileKind::Clay => {
+                                                self.tiles[tidx] = TileKind::Sand;
+                                            }
+                                            TileKind::Forest => {
+                                                self.tiles[tidx] = TileKind::Plains;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                            }
+
                             // Autonomous civilian construction driven by local LLM decision (prioritized before crafting)
                             if self.owner[tidx] == my_k && self.buildings[tidx] == BuildingKind::None
                             {
@@ -3256,7 +3480,7 @@ impl World {
                         }
                     }
 
-                    // Pick next wander/patrol destination
+                    // Pick next wander/patrol destination (45% chance pioneers roam from current position toward the frontier!)
                     let (anchor_x, anchor_y, spread) = if let Some(my_k) = kid {
                         if let Some(k_ref) = self.kingdoms.iter().find(|kd| kd.id == my_k) {
                             // If at war with a distant kingdom, some soldiers march toward enemy capital!
@@ -3272,6 +3496,8 @@ impl World {
                                 } else {
                                     (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 16.0)
                                 }
+                            } else if self.rng.chance(0.45) {
+                                (self.units[i].x, self.units[i].y, 18.0)
                             } else {
                                 (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 16.0)
                             }
@@ -3409,18 +3635,38 @@ impl World {
                                 self.units[i].y = ny;
                                 moved = true;
 
-                                // Capture enemy territory tiles while at war
+                                // Pioneer frontier claiming & wartime territory capture
                                 if let Some(my_k) = kid {
-                                    let nidx = (ny as usize) * WORLD_W + (nx as usize);
+                                    let ux = nx as usize;
+                                    let uy = ny as usize;
+                                    let nidx = uy * WORLD_W + ux;
                                     let tile_k = self.owner[nidx];
-                                    if tile_k != 0 && tile_k != my_k {
+                                    if tile_k == 0 {
+                                        let adj_owned = (ux > 0 && self.owner[nidx - 1] == my_k)
+                                            || (ux + 1 < WORLD_W && self.owner[nidx + 1] == my_k)
+                                            || (uy > 0 && self.owner[nidx - WORLD_W] == my_k)
+                                            || (uy + 1 < WORLD_H
+                                                && self.owner[nidx + WORLD_W] == my_k);
+                                        if adj_owned {
+                                            if let Some(km) = self
+                                                .kingdoms
+                                                .iter_mut()
+                                                .find(|k| k.id == my_k && k.alive)
+                                            {
+                                                if km.expansion_budget >= 1.0 {
+                                                    km.expansion_budget -= 1.0;
+                                                    self.owner[nidx] = my_k;
+                                                }
+                                            }
+                                        }
+                                    } else if tile_k != my_k {
                                         let at_war = self
                                             .kingdoms
                                             .iter()
                                             .find(|k| k.id == my_k)
                                             .map(|k| k.is_at_war_with(tile_k))
                                             .unwrap_or(false);
-                                        if at_war && self.rng.chance(0.25) {
+                                        if at_war && self.rng.chance(0.06) {
                                             self.owner[nidx] = my_k;
                                         }
                                     }
@@ -3575,6 +3821,7 @@ impl World {
             planned_building: None,
             build_plan_reason: String::new(),
             build_decision_age: 0,
+            expansion_budget: 0.0,
             alive: true,
         });
 
@@ -3602,15 +3849,168 @@ impl World {
         }
     }
 
+    fn expand_kingdom_frontier(&mut self, kid: u32, max_tiles: usize) -> usize {
+        if max_tiles == 0 {
+            return 0;
+        }
+        let Some((k_name, war_list)) = self
+            .kingdoms
+            .iter()
+            .find(|k| k.id == kid && k.alive)
+            .map(|k| (k.name.clone(), k.at_war_with.clone()))
+        else {
+            return 0;
+        };
+
+        let unit_pts: Vec<(f32, f32)> = self
+            .units
+            .iter()
+            .filter(|u| u.kingdom_id == Some(kid))
+            .map(|u| (u.x, u.y))
+            .collect();
+
+        let mut candidates: Vec<(usize, f32)> = Vec::new();
+        for y in 0..WORLD_H {
+            for x in 0..WORLD_W {
+                let idx = y * WORLD_W + x;
+                if self.owner[idx] == kid || !self.tiles[idx].is_walkable() {
+                    continue;
+                }
+                let cur_owner = self.owner[idx];
+                if cur_owner != 0 && !war_list.contains(&cur_owner) {
+                    continue;
+                }
+
+                let mut adj_owned = 0i32;
+                if x > 0 && self.owner[idx - 1] == kid {
+                    adj_owned += 1;
+                }
+                if x + 1 < WORLD_W && self.owner[idx + 1] == kid {
+                    adj_owned += 1;
+                }
+                if y > 0 && self.owner[idx - WORLD_W] == kid {
+                    adj_owned += 1;
+                }
+                if y + 1 < WORLD_H && self.owner[idx + WORLD_W] == kid {
+                    adj_owned += 1;
+                }
+                if adj_owned == 0 {
+                    continue;
+                }
+
+                let mut score = adj_owned as f32;
+                let tx = x as f32 + 0.5;
+                let ty = y as f32 + 0.5;
+                if unit_pts
+                    .iter()
+                    .any(|&(ux, uy)| (ux - tx).powi(2) + (uy - ty).powi(2) <= 25.0)
+                {
+                    score += 5.0;
+                }
+                if self.tiles[idx].is_water() {
+                    score -= 2.0;
+                } else {
+                    score += 1.0;
+                }
+                score += self.rng.next_f32() * 0.4;
+                candidates.push((idx, score));
+            }
+        }
+
+        if !candidates.is_empty() {
+            candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let mut claimed = 0usize;
+            for (idx, _) in candidates.into_iter().take(max_tiles) {
+                self.owner[idx] = kid;
+                if self.buildings[idx] == BuildingKind::Wall {
+                    self.clear_building(idx);
+                }
+                claimed += 1;
+            }
+            return claimed;
+        }
+
+        // Cross-ocean beachhead fallback when landmass is conquered and kingdom hits DeepOcean
+        if max_tiles >= 2 {
+            let owned_samples: Vec<(usize, usize)> = (0..(WORLD_W * WORLD_H))
+                .step_by(3)
+                .filter(|&i| self.owner[i] == kid)
+                .map(|i| (i % WORLD_W, i / WORLD_W))
+                .collect();
+            if !owned_samples.is_empty() {
+                let mut best: Option<(usize, usize, usize, usize)> = None;
+                for y in (1..(WORLD_H - 1)).step_by(2) {
+                    for x in (1..(WORLD_W - 1)).step_by(2) {
+                        let idx = y * WORLD_W + x;
+                        let o = self.owner[idx];
+                        if o == kid || !self.tiles[idx].is_walkable() || self.tiles[idx].is_water() {
+                            continue;
+                        }
+                        if o != 0 && !war_list.contains(&o) {
+                            continue;
+                        }
+                        let mut min_d2 = usize::MAX;
+                        for &(ox, oy) in &owned_samples {
+                            let dx = ox.abs_diff(x);
+                            let dy = oy.abs_diff(y);
+                            let d2 = dx * dx + dy * dy;
+                            if d2 < min_d2 {
+                                min_d2 = d2;
+                            }
+                        }
+                        if best.map(|b| min_d2 < b.3).unwrap_or(true) {
+                            best = Some((idx, x, y, min_d2));
+                        }
+                    }
+                }
+                if let Some((bidx, bx, by, _)) = best {
+                    self.owner[bidx] = kid;
+                    let mut moved_pioneers = 0usize;
+                    for u in &mut self.units {
+                        if u.kingdom_id == Some(kid) && moved_pioneers < 2 {
+                            u.x = bx as f32 + 0.5;
+                            u.y = by as f32 + 0.5;
+                            u.target_x = u.x;
+                            u.target_y = u.y;
+                            moved_pioneers += 1;
+                        }
+                    }
+                    self.blasts.push(BlastEffect {
+                        x: bx as f32 + 0.5,
+                        y: by as f32 + 0.5,
+                        max_radius: 3.0,
+                        age: 0.0,
+                        duration: 0.45,
+                        color: [84, 196, 255],
+                    });
+                    self.push_event(format!("{} expanded across the sea!", k_name));
+                    return 2;
+                }
+            }
+        }
+
+        0
+    }
+
     fn step_kingdoms(&mut self) {
-        // Every 30 ticks, update kingdom tech levels, border expansion, extinction, and spontaneous diplomacy
+        // Every 30 ticks (twice per 60-tick year), update tech, slow 2%/yr border expansion, 90% victory, and diplomacy
         if self.tick_count % 30 != 0 {
             return;
         }
 
+        let conquerable = self.conquerable_tile_count().max(1);
         let mut fallen_ids: Vec<(u32, String)> = Vec::new();
-        let mut expand_jobs: Vec<(u32, usize, usize, i32)> = Vec::new();
+        let mut frontier_jobs: Vec<(u32, usize)> = Vec::new();
         let mut tech_events: Vec<String> = Vec::new();
+        let mut winner: Option<VictoryInfo> = None;
+
+        // Precompute area per kingdom before mutating kingdoms
+        let areas: Vec<(u32, usize)> = self
+            .kingdoms
+            .iter()
+            .filter(|k| k.alive)
+            .map(|k| (k.id, self.kingdom_area(k.id)))
+            .collect();
 
         for k in &mut self.kingdoms {
             if !k.alive {
@@ -3620,6 +4020,24 @@ impl World {
             if pop == 0 {
                 k.alive = false;
                 fallen_ids.push((k.id, k.name.clone()));
+                continue;
+            }
+
+            let area = areas
+                .iter()
+                .find(|(id, _)| *id == k.id)
+                .map(|(_, a)| *a)
+                .unwrap_or(0);
+            let frac = area as f32 / conquerable as f32;
+            if conquerable >= 100 && frac >= 0.90 && winner.is_none() {
+                winner = Some(VictoryInfo {
+                    kingdom_id: k.id,
+                    kingdom_name: k.name.clone(),
+                    race: k.race,
+                    year: 1 + self.tick_count / TICKS_PER_YEAR,
+                    map_percent: frac * 100.0,
+                    population: pop,
+                });
                 continue;
             }
 
@@ -3639,13 +4057,36 @@ impl World {
                 }
             }
 
-            // Expand territory gradually with population & tech
-            let target_r = (7 + (pop as i32 / 4) + k.tech_level as i32).min(18);
-            expand_jobs.push((k.id, k.capital.0, k.capital.1, target_r));
+            // Slow border expansion: +1% of current area per 30 ticks = 2% per 60-tick year!
+            let half_year_gain = (area.max(1) as f32) * 0.01;
+            let cap = (area.max(10) as f32) * 0.05;
+            k.expansion_budget = (k.expansion_budget + half_year_gain).min(cap);
+            if k.expansion_budget >= 1.0 {
+                frontier_jobs.push((k.id, k.expansion_budget.floor() as usize));
+            }
         }
 
-        for (kid, cx, cy, r) in expand_jobs {
-            self.claim_radius(kid, cx, cy, r);
+        if let Some(v) = winner {
+            self.push_event(format!(
+                "VICTORY! {} ({}s) conquered {:.1}% of the map in Year {}!",
+                v.kingdom_name,
+                v.race.name(),
+                v.map_percent,
+                v.year
+            ));
+            self.victory = Some(v);
+            return;
+        }
+
+        let mut boxed_in = false;
+        for (kid, budget_tiles) in frontier_jobs {
+            let claimed = self.expand_kingdom_frontier(kid, budget_tiles);
+            if claimed == 0 {
+                boxed_in = true;
+            }
+            if let Some(km) = self.kingdoms.iter_mut().find(|k| k.id == kid) {
+                km.expansion_budget = (km.expansion_budget - claimed as f32).max(0.0);
+            }
         }
 
         for ev in tech_events {
@@ -3664,14 +4105,15 @@ impl World {
             self.push_event(format!("Kingdom of {} has fallen!", name));
         }
 
-        // Occasional organic war declaration between rival kingdoms
+        // Occasional organic war declaration (boosted if boxed in and seeking 90% world conquest)
         let alive_ids: Vec<u32> = self
             .kingdoms
             .iter()
             .filter(|k| k.alive)
             .map(|k| k.id)
             .collect();
-        if alive_ids.len() >= 2 && self.rng.chance(0.025) {
+        let war_chance = if boxed_in { 0.12 } else { 0.025 };
+        if alive_ids.len() >= 2 && self.rng.chance(war_chance) {
             let a = alive_ids[self.rng.range_usize(alive_ids.len())];
             let b = alive_ids[self.rng.range_usize(alive_ids.len())];
             if a != b {
@@ -4582,5 +5024,167 @@ mod tests {
         }
         assert!(saw_slash, "melee combat must emit SwordSlash animation");
         assert!(saw_arrow, "ranged bow combat must emit Arrow animation");
+    }
+
+    #[test]
+    fn border_expansion_grows_at_two_percent_per_year() {
+        let mut world = World::generate(1414);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 30);
+        // Remove other starter units so only one kingdom expands cleanly
+        world.units.clear();
+        world.kingdoms.clear();
+        world.owner.fill(0);
+
+        let ka = world.found_kingdom(Race::Human, 80, 50);
+        for dx in -2..=2 {
+            let uid = world
+                .spawn_unit(Race::Human, 80.0 + dx as f32, 50.0, Traits(Traits::IMMORTAL))
+                .unwrap();
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+                u.kingdom_id = Some(ka);
+            }
+        }
+
+        let area_start = world.kingdom_area(ka);
+        // Run 10 years (600 ticks)
+        for _ in 0..(10 * TICKS_PER_YEAR) {
+            world.tick();
+        }
+        let area_end = world.kingdom_area(ka);
+        assert!(
+            area_end > area_start,
+            "border must expand over 10 years (start={}, end={})",
+            area_start,
+            area_end
+        );
+        assert!(
+            area_end <= ((area_start as f32) * 1.55) as usize,
+            "border expansion must remain slow (~2%/yr), got start={}, end={}",
+            area_start,
+            area_end
+        );
+    }
+
+    #[test]
+    fn conquering_ninety_percent_wins_and_ends_game() {
+        let mut world = World::generate(1515);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 12);
+        let ka = world.found_kingdom(Race::Human, 80, 50);
+        let uid = world
+            .spawn_unit(Race::Human, 80.0, 50.0, Traits(Traits::IMMORTAL))
+            .unwrap();
+        if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+            u.kingdom_id = Some(ka);
+        }
+
+        let walkable_total = world.conquerable_tile_count();
+        let target = ((walkable_total as f32) * 0.91).ceil() as usize;
+        let mut owned = 0usize;
+        for idx in 0..world.tiles.len() {
+            if world.tiles[idx].is_walkable() && owned < target {
+                world.owner[idx] = ka;
+                owned += 1;
+            }
+        }
+
+        for _ in 0..35 {
+            world.tick();
+            if world.victory.is_some() {
+                break;
+            }
+        }
+
+        let v = world
+            .victory
+            .as_ref()
+            .expect("90%+ conquest must trigger Victory");
+        assert_eq!(v.kingdom_id, ka);
+        assert!(v.map_percent >= 90.0);
+
+        let frozen_tick = world.tick_count;
+        for _ in 0..5 {
+            world.tick();
+        }
+        assert_eq!(
+            world.tick_count, frozen_tick,
+            "simulation must freeze after Victory"
+        );
+    }
+
+    #[test]
+    fn resources_deplete_when_mined_and_respawn_randomly() {
+        // 1. Mining IronOre depletes resource_hp until the tile turns back into Hills
+        let mut world = World::generate(1616);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 10);
+        let ka = world.found_kingdom(Race::Human, 75, 50);
+        let ore_idx = world.idx(80, 50);
+        world.owner[ore_idx] = ka;
+        world.tiles[ore_idx] = TileKind::IronOre;
+        world.resource_hp[ore_idx] = TileKind::IronOre.initial_resource_charges();
+        assert!(world.resource_hp[ore_idx] > 0);
+
+        let miner_id = world
+            .spawn_unit(Race::Human, 80.0, 50.0, Traits(Traits::IMMORTAL))
+            .unwrap();
+        for _ in 0..8 {
+            if let Some(m) = world.units.iter_mut().find(|u| u.id == miner_id) {
+                m.kingdom_id = Some(ka);
+                m.x = 80.5;
+                m.y = 50.5;
+                m.target_x = 80.5;
+                m.target_y = 50.5;
+                m.action_cooldown = 0;
+            }
+            world.tick();
+            if world.tiles[ore_idx] == TileKind::Hills {
+                break;
+            }
+        }
+        assert_eq!(
+            world.tiles[ore_idx],
+            TileKind::Hills,
+            "mined IronOre must deplete and turn back into bare Hills"
+        );
+        assert_eq!(world.resource_hp[ore_idx], 0);
+
+        // 2. Bare Hills randomly spawn new ore veins over time
+        let mut world2 = World::generate(1717);
+        world2.units.clear();
+        world2.kingdoms.clear();
+        world2.buildings.fill(BuildingKind::None);
+        world2.resource_hp.fill(0);
+        for y in 1..(WORLD_H - 1) {
+            for x in 1..(WORLD_W - 1) {
+                let idx = world2.idx(x, y);
+                world2.tiles[idx] = TileKind::Hills;
+            }
+        }
+        for _ in 0..600 {
+            world2.tick();
+        }
+        let spawned_ores = world2
+            .tiles
+            .iter()
+            .enumerate()
+            .filter(|&(i, t)| {
+                matches!(
+                    t,
+                    TileKind::CoalOre
+                        | TileKind::IronOre
+                        | TileKind::DiamondOre
+                        | TileKind::RedstoneOre
+                        | TileKind::Glowstone
+                ) || world2.buildings[i] == BuildingKind::OreDeposit
+            })
+            .count();
+        assert!(
+            spawned_ores > 0,
+            "random resource spawner must create fresh ore veins on Hills"
+        );
+
+        // 3. Verify modern diverse name pools are present
+        assert!(UNIT_NAMES.contains(&"Liam") && UNIT_NAMES.contains(&"Camille"));
+        assert!(UNIT_NAMES.contains(&"Aarav") && UNIT_NAMES.contains(&"Minh"));
+        assert!(UNIT_NAMES.contains(&"Wei"));
     }
 }

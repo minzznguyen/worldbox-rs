@@ -103,6 +103,11 @@ fn step_simulation(time: Res<Time>, mut sandbox: ResMut<SandboxRes>) {
         sandbox.paint_cooldown = (sandbox.paint_cooldown - dt).max(0.0);
     }
 
+    if sandbox.world.victory.is_some() {
+        sandbox.sim_speed = 0;
+        return;
+    }
+
     if sandbox.sim_speed == 0 {
         return;
     }
@@ -115,6 +120,10 @@ fn step_simulation(time: Res<Time>, mut sandbox: ResMut<SandboxRes>) {
         sandbox.world.tick();
         sandbox.tick_accum -= step_dt;
         steps += 1;
+        if sandbox.world.victory.is_some() {
+            sandbox.sim_speed = 0;
+            break;
+        }
     }
     if steps == 10 {
         sandbox.tick_accum = 0.0;
