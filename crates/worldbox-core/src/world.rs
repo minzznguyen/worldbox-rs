@@ -3473,7 +3473,11 @@ impl World {
                                     }
                                 }
 
-                                if !built_here && flat_land && k_mut.planned_building.is_none() {
+                                if !built_here
+                                    && !on_border
+                                    && flat_land
+                                    && k_mut.planned_building.is_none()
+                                {
                                     if k_mut.stone >= 12.0
                                         && k_mut.iron >= 5.0
                                         && self.rng.chance(0.06)
