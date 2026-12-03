@@ -3142,10 +3142,7 @@ impl World {
                                 _ => {}
                             }
 
-                            // Autonomously craft & equip one of the 20 Minecraft items from kingdom stockpile!
-                            try_craft_item(&mut self.units[i], k_mut, &mut self.rng);
-
-                            // Autonomous civilian construction driven by local LLM decision (or fallback organic growth)
+                            // Autonomous civilian construction driven by local LLM decision (prioritized before crafting)
                             if self.owner[tidx] == my_k && self.buildings[tidx] == BuildingKind::None
                             {
                                 let on_border = gx == 0
@@ -3162,9 +3159,9 @@ impl World {
                                 if flat_land {
                                     if let Some(planned) = k_mut.planned_building {
                                         let site_chance = if planned.prefers_border() {
-                                            if on_border { 0.35 } else { 0.06 }
+                                            if on_border { 0.65 } else { 0.25 }
                                         } else {
-                                            0.28
+                                            0.45
                                         };
                                         if self.rng.chance(site_chance)
                                             && try_pay_building_cost(
@@ -3228,6 +3225,11 @@ impl World {
                                         self.tiles[tidx] = TileKind::Farmland;
                                     }
                                 }
+                            }
+
+                            // Autonomously craft & equip one of the 20 Minecraft items once no building plan is waiting for ores
+                            if k_mut.planned_building.is_none() {
+                                try_craft_item(&mut self.units[i], k_mut, &mut self.rng);
                             }
 
                             // Natural reproduction when kingdom has food surplus
@@ -4411,13 +4413,18 @@ mod tests {
         let mut world = World::generate(1212);
         world.apply_power(GodPower::RaiseLand, 80, 50, 22);
         let ka = world.found_kingdom(Race::Human, 68, 50);
-        let kb = world.found_kingdom(Race::Orc, 92, 50);
-        world.declare_war(ka, kb);
 
-        // Give Kingdom A resources and spawn builders so find_build_decision_request works
-        for _ in 0..6 {
+        // Give Kingdom A resources and spawn builders on open flat owned tiles around the Town Hall
+        for (bx, by) in [
+            (66.0, 50.0),
+            (70.0, 50.0),
+            (68.0, 48.0),
+            (68.0, 52.0),
+            (67.0, 49.0),
+            (69.0, 51.0),
+        ] {
             let uid = world
-                .spawn_unit(Race::Human, 68.0, 50.0, Traits::default())
+                .spawn_unit(Race::Human, bx, by, Traits::default())
                 .unwrap();
             if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
                 u.kingdom_id = Some(ka);
@@ -4457,7 +4464,10 @@ mod tests {
             "civilians must autonomously construct the LLM-planned TeslaTower"
         );
 
-        // Now place all Kingdom Rush Tier-4 towers and verify war attacks & animations
+        // Found rival kingdom & declare war right before placing all 8 Kingdom Rush Tier-4 towers
+        let kb = world.found_kingdom(Race::Orc, 92, 50);
+        world.declare_war(ka, kb);
+
         let kr_towers = [
             (74, 48, BuildingKind::TeslaTower),
             (74, 50, BuildingKind::BigBertha),
@@ -4466,7 +4476,7 @@ mod tests {
             (72, 50, BuildingKind::ArcaneWizard),
             (72, 52, BuildingKind::SorcererMage),
             (70, 48, BuildingKind::HolyOrder),
-            (70, 52, BuildingKind::BarbarianHall),
+            (73, 52, BuildingKind::BarbarianHall),
         ];
         for (tx, ty, bkind) in kr_towers {
             let idx = world.idx(tx, ty);
