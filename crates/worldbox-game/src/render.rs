@@ -91,39 +91,48 @@ pub fn update_world_texture(
             // Deterministic subtle grain per tile
             let grain = ((x.wrapping_mul(37) ^ y.wrapping_mul(73)) & 7) as i16 - 3;
 
+            let th = &sandbox.theme;
             let mut base = match tile {
                 TileKind::DeepOcean => {
                     let shimmer = if ((x + y + anim_tick) % 19) == 0 { 10 } else { 0 };
-                    [20 + shimmer, 68 + shimmer, 118 + shimmer]
+                    [
+                        th.deep_water[0].saturating_add(shimmer),
+                        th.deep_water[1].saturating_add(shimmer),
+                        th.deep_water[2].saturating_add(shimmer),
+                    ]
                 }
                 TileKind::ShallowWater => {
                     let shimmer = if ((x * 2 + y + anim_tick) % 13) == 0 { 14 } else { 0 };
-                    [44 + shimmer, 128 + shimmer, 184 + shimmer]
+                    [
+                        th.shallow_water[0].saturating_add(shimmer),
+                        th.shallow_water[1].saturating_add(shimmer),
+                        th.shallow_water[2].saturating_add(shimmer),
+                    ]
                 }
                 TileKind::Sand => [
-                    clamp_u8(232 + grain * 2),
-                    clamp_u8(208 + grain * 2),
-                    clamp_u8(136 + grain),
+                    clamp_u8(th.sand[0] as i16 + grain * 2),
+                    clamp_u8(th.sand[1] as i16 + grain * 2),
+                    clamp_u8(th.sand[2] as i16 + grain),
                 ],
                 TileKind::Plains => [
-                    clamp_u8(94 + grain * 2),
-                    clamp_u8(168 + grain * 2),
-                    clamp_u8(68 + grain),
+                    clamp_u8(th.plains[0] as i16 + grain * 2),
+                    clamp_u8(th.plains[1] as i16 + grain * 2),
+                    clamp_u8(th.plains[2] as i16 + grain),
                 ],
                 TileKind::Forest => [
-                    clamp_u8(54 + grain),
-                    clamp_u8(126 + grain * 2),
-                    clamp_u8(52 + grain),
+                    clamp_u8(th.forest[0] as i16 + grain),
+                    clamp_u8(th.forest[1] as i16 + grain * 2),
+                    clamp_u8(th.forest[2] as i16 + grain),
                 ],
                 TileKind::Hills => [
-                    clamp_u8(134 + grain * 2),
-                    clamp_u8(128 + grain * 2),
-                    clamp_u8(116 + grain * 2),
+                    clamp_u8(th.hills[0] as i16 + grain * 2),
+                    clamp_u8(th.hills[1] as i16 + grain * 2),
+                    clamp_u8(th.hills[2] as i16 + grain * 2),
                 ],
                 TileKind::Mountain => [
-                    clamp_u8(108 + grain * 2),
-                    clamp_u8(102 + grain * 2),
-                    clamp_u8(98 + grain * 2),
+                    clamp_u8(th.mountain[0] as i16 + grain * 2),
+                    clamp_u8(th.mountain[1] as i16 + grain * 2),
+                    clamp_u8(th.mountain[2] as i16 + grain * 2),
                 ],
                 TileKind::Lava => {
                     let pulse = ((x + y + anim_tick * 2) % 4) as u8 * 18;
@@ -219,18 +228,26 @@ pub fn update_world_texture(
                     match tile {
                         TileKind::Forest => {
                             if sx == 1 && sy == 0 {
-                                col = [74, 162, 66]; // sunlit canopy crown
+                                col = blend_rgb(th.forest, th.accent, 0.25); // sunlit canopy crown
                             } else if sx == 1 && sy == 2 {
-                                col = [86, 56, 34]; // tree trunk
+                                col = [
+                                    (th.hills[0] as u16 * 2 / 3) as u8,
+                                    (th.hills[1] as u16 / 2) as u8,
+                                    (th.hills[2] as u16 / 3) as u8,
+                                ]; // tree trunk
                             } else if (sx == 0 || sx == 2) && sy == 1 {
-                                col = [34, 96, 38]; // tree foliage
+                                col = [
+                                    th.forest[0].saturating_sub(18),
+                                    th.forest[1].saturating_sub(24),
+                                    th.forest[2].saturating_sub(14),
+                                ]; // deep foliage
                             }
                         }
                         TileKind::Mountain => {
                             if sy == 0 && sx == 1 {
-                                col = [240, 246, 252]; // snow peak
+                                col = th.accent; // theme snow/ember/crystal peak
                             } else if sy == 1 && (sx == 0 || sx == 2) {
-                                col = [146, 138, 130];
+                                col = blend_rgb(th.mountain, th.accent, 0.22);
                             }
                         }
                         TileKind::Farmland => {

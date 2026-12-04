@@ -4,7 +4,38 @@ mod render;
 mod ui;
 
 use bevy::prelude::*;
-use worldbox_core::{GodPower, World};
+use worldbox_core::{GodPower, World, WorldGenConfig};
+
+#[derive(Debug, Clone)]
+pub struct WorldTheme {
+    pub config: WorldGenConfig,
+    pub deep_water: [u8; 3],
+    pub shallow_water: [u8; 3],
+    pub sand: [u8; 3],
+    pub plains: [u8; 3],
+    pub forest: [u8; 3],
+    pub hills: [u8; 3],
+    pub mountain: [u8; 3],
+    pub accent: [u8; 3],
+    pub bg_clear: [u8; 3],
+}
+
+impl WorldTheme {
+    pub fn classic() -> Self {
+        Self {
+            config: WorldGenConfig::classic(),
+            deep_water: [20, 68, 118],
+            shallow_water: [44, 128, 184],
+            sand: [232, 208, 136],
+            plains: [94, 168, 68],
+            forest: [54, 126, 52],
+            hills: [134, 128, 116],
+            mountain: [108, 102, 98],
+            accent: [240, 246, 252],
+            bg_clear: [14, 28, 46],
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PowerTab {
@@ -16,6 +47,7 @@ pub enum PowerTab {
 #[derive(Resource)]
 pub struct SandboxRes {
     pub world: World,
+    pub theme: WorldTheme,
     pub sim_speed: u32, // 0 = paused, 1, 3, 8
     pub tick_accum: f32,
     pub show_borders: bool,
@@ -36,8 +68,10 @@ pub struct SandboxRes {
 
 impl Default for SandboxRes {
     fn default() -> Self {
+        let theme = WorldTheme::classic();
         Self {
-            world: World::generate(2026),
+            world: World::generate_with_config(2026, &theme.config),
+            theme,
             sim_speed: 1,
             tick_accum: 0.0,
             show_borders: true,
@@ -90,6 +124,7 @@ fn main() {
             Update,
             (
                 ui::handle_ui_buttons,
+                chat::poll_world_theme,
                 input::camera_controls,
                 input::map_pointer_input,
                 step_simulation,

@@ -66,6 +66,129 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
+
+    #world-creator {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(7, 11, 18, 0.72);
+      backdrop-filter: blur(8px);
+      z-index: 30;
+      padding: 16px;
+      transition: opacity 220ms ease;
+    }
+    #world-creator.hidden {
+      display: none;
+    }
+    .wc-card {
+      width: 100%;
+      max-width: 490px;
+      background: rgba(16, 20, 28, 0.96);
+      border: 1.5px solid #f5cc4c;
+      border-radius: 16px;
+      padding: 22px 24px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .wc-title {
+      font-size: 1.2rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #f5cc4c;
+      text-align: center;
+    }
+    .wc-sub {
+      font-size: 0.86rem;
+      color: #b4c0d0;
+      text-align: center;
+      line-height: 1.4;
+      margin-top: -6px;
+    }
+    .wc-input-row {
+      display: flex;
+      gap: 8px;
+    }
+    #world-prompt-input {
+      flex: 1;
+      background: #101620;
+      border: 1px solid #39465a;
+      border-radius: 10px;
+      padding: 10px 13px;
+      color: #f3f5f8;
+      font-size: 0.95rem;
+      outline: none;
+    }
+    #world-prompt-input:focus {
+      border-color: #f5cc4c;
+    }
+    .wc-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: center;
+    }
+    .wc-chip {
+      background: #1d2430;
+      border: 1px solid #354052;
+      color: #dce3ed;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 0.78rem;
+      cursor: pointer;
+      transition: all 140ms ease;
+    }
+    .wc-chip:hover {
+      border-color: #f5cc4c;
+      color: #f5cc4c;
+      background: #273040;
+    }
+    .wc-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 2px;
+    }
+    .wc-btn-primary {
+      flex: 1;
+      background: #dc8f29;
+      color: #0e1116;
+      border: 1px solid #f5cc4c;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-weight: 700;
+      font-size: 0.92rem;
+      cursor: pointer;
+    }
+    .wc-btn-primary:hover:not(:disabled) {
+      background: #ee9f36;
+    }
+    .wc-btn-primary:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+    .wc-btn-secondary {
+      background: #1d2430;
+      color: #cfd7e3;
+      border: 1px solid #354052;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.86rem;
+      cursor: pointer;
+    }
+    .wc-btn-secondary:hover {
+      border-color: #f5cc4c;
+      color: #fff;
+    }
+    #world-creator-status {
+      min-height: 18px;
+      font-size: 0.78rem;
+      color: #8fd3f8;
+      text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
   </style>
 </head>
 <body>
@@ -75,6 +198,32 @@
       <div class="loader-title">WORLDBOX &bull; RUST BEVY</div>
       <div id="loader-status" class="loader-sub">Loading WebAssembly God Simulator…</div>
     </div>
+
+    <div id="world-creator" class="hidden" role="dialog" aria-modal="true" aria-label="Create Your World">
+      <div class="wc-card">
+        <div class="wc-title">DESIGN YOUR WORLD</div>
+        <div class="wc-sub">Prompt any world theme — our local AI will decipher its color palette and terrain structure.</div>
+        <div class="wc-input-row">
+          <input id="world-prompt-input" type="text" placeholder="e.g. Hell, Heaven, Nature, Cyberpunk, Frozen Tundra..." autocomplete="off" />
+        </div>
+        <div class="wc-chips" id="wc-chips">
+          <button type="button" class="wc-chip" data-prompt="Hell">Hell</button>
+          <button type="button" class="wc-chip" data-prompt="Heaven">Heaven</button>
+          <button type="button" class="wc-chip" data-prompt="Nature">Nature</button>
+          <button type="button" class="wc-chip" data-prompt="Frozen Ice">Frozen Ice</button>
+          <button type="button" class="wc-chip" data-prompt="Cyberpunk Neon">Cyberpunk</button>
+          <button type="button" class="wc-chip" data-prompt="Desert Oasis">Desert Oasis</button>
+          <button type="button" class="wc-chip" data-prompt="Candy Land">Candy Land</button>
+          <button type="button" class="wc-chip" data-prompt="Classic">Classic</button>
+        </div>
+        <div class="wc-actions">
+          <button type="button" id="wc-generate-btn" class="wc-btn-primary">Generate World with AI</button>
+          <button type="button" id="wc-classic-btn" class="wc-btn-secondary">Play Classic</button>
+        </div>
+        <div id="world-creator-status"></div>
+      </div>
+    </div>
+
     <canvas id="bevy-canvas" tabindex="0"></canvas>
   </div>
 
@@ -354,6 +503,374 @@
       return origFetch(input, init);
     };
 
+    // ---- AI World Theme & Structure Decipherer ----
+    window.__wbThemeQueue = [];
+
+    function hslToHex(h, s, l) {
+      h = ((h % 360) + 360) % 360;
+      s = Math.max(0, Math.min(100, s)) / 100;
+      l = Math.max(0, Math.min(100, l)) / 100;
+      const c = (1 - Math.abs(2 * l - 1)) * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = l - c / 2;
+      let r = 0, g = 0, b = 0;
+      if (h < 60) { r = c; g = x; }
+      else if (h < 120) { r = x; g = c; }
+      else if (h < 180) { g = c; b = x; }
+      else if (h < 240) { g = x; b = c; }
+      else if (h < 300) { r = x; b = c; }
+      else { r = c; b = x; }
+      const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, "0");
+      return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+    }
+
+    function semanticBaseTheme(promptText) {
+      const p = String(promptText || "Classic").trim();
+      const lower = p.toLowerCase();
+      const cleanTitle = p.replace(/[^\x20-\x7E]/g, "").trim().slice(0, 24) || "Classic";
+
+      if (/(hell|inferno|nether|underworld|demon|volcan|lava|fire|magma|hades)/.test(lower)) {
+        return {
+          name: cleanTitle,
+          layout: "ring",
+          water_level: 0.34,
+          forest_density: 0.25,
+          mountain_scale: 1.15,
+          lava_chance: 0.26,
+          ice_chance: 0.0,
+          glowstone_chance: 0.03,
+          netherrack_chance: 0.26,
+          deep_water: "#6e110c",
+          shallow_water: "#d84612",
+          sand: "#593b34",
+          plains: "#8d2d24",
+          forest: "#4f1c20",
+          hills: "#442c2e",
+          mountain: "#2c191d",
+          accent: "#ff9b2e",
+          bg_clear: "#1a090a",
+        };
+      }
+      if (/(heaven|paradise|sky|cloud|angel|celestial|ethereal|eden|olympus|aether)/.test(lower)) {
+        return {
+          name: cleanTitle,
+          layout: "floating",
+          water_level: 0.42,
+          forest_density: 0.42,
+          mountain_scale: 0.85,
+          lava_chance: 0.0,
+          ice_chance: 0.14,
+          glowstone_chance: 0.06,
+          netherrack_chance: 0.0,
+          deep_water: "#7eb8ec",
+          shallow_water: "#d4ebff",
+          sand: "#f8ebb8",
+          plains: "#e8f2de",
+          forest: "#b8dfa2",
+          hills: "#d3dce8",
+          mountain: "#f2f6ff",
+          accent: "#ffe680",
+          bg_clear: "#2a4e7c",
+        };
+      }
+      if (/(nature|jungle|forest|emerald|wild|amazon|green|garden|druid|meadow)/.test(lower)) {
+        return {
+          name: cleanTitle,
+          layout: "pangaea",
+          water_level: 0.33,
+          forest_density: 0.78,
+          mountain_scale: 0.85,
+          lava_chance: 0.0,
+          ice_chance: 0.0,
+          glowstone_chance: 0.01,
+          netherrack_chance: 0.0,
+          deep_water: "#115478",
+          shallow_water: "#2ca3a8",
+          sand: "#e2cf8c",
+          plains: "#54b44a",
+          forest: "#237a32",
+          hills: "#788e68",
+          mountain: "#697a6e",
+          accent: "#d8f8b8",
+          bg_clear: "#0c2228",
+        };
+      }
+      if (/(ice|frozen|winter|tundra|snow|arctic|glacier|frost)/.test(lower)) {
+        return {
+          name: cleanTitle,
+          layout: "archipelago",
+          water_level: 0.40,
+          forest_density: 0.30,
+          mountain_scale: 1.10,
+          lava_chance: 0.0,
+          ice_chance: 0.58,
+          glowstone_chance: 0.01,
+          netherrack_chance: 0.0,
+          deep_water: "#163458",
+          shallow_water: "#5298c8",
+          sand: "#cde3f0",
+          plains: "#d8eaf4",
+          forest: "#5a8c92",
+          hills: "#9db4c6",
+          mountain: "#7e96ae",
+          accent: "#ffffff",
+          bg_clear: "#0c1b2e",
+        };
+      }
+      if (/(cyber|neon|sci-?fi|future|matrix|synth|tron|tech|space|alien)/.test(lower)) {
+        return {
+          name: cleanTitle,
+          layout: "archipelago",
+          water_level: 0.40,
+          forest_density: 0.45,
+          mountain_scale: 1.0,
+          lava_chance: 0.0,
+          ice_chance: 0.0,
+          glowstone_chance: 0.07,
+          netherrack_chance: 0.0,
+          deep_water: "#0e102a",
+          shallow_water: "#1a84b8",
+          sand: "#363c5a",
+          plains: "#242c4a",
+          forest: "#22968c",
+          hills: "#4c386e",
+          mountain: "#643a84",
+          accent: "#ff48c4",
+          bg_clear: "#070816",
+        };
+      }
+      if (/(desert|dune|sahara|egypt|sand|arid|canyon|mars|red planet)/.test(lower)) {
+        return {
+          name: cleanTitle,
+          layout: "pangaea",
+          water_level: 0.28,
+          forest_density: 0.14,
+          mountain_scale: 1.05,
+          lava_chance: 0.0,
+          ice_chance: 0.0,
+          glowstone_chance: 0.01,
+          netherrack_chance: 0.0,
+          deep_water: "#1c5b7c",
+          shallow_water: "#3fa4b8",
+          sand: "#e8c474",
+          plains: "#d6a458",
+          forest: "#5c8c42",
+          hills: "#b87642",
+          mountain: "#945232",
+          accent: "#f8deb0",
+          bg_clear: "#241710",
+        };
+      }
+      if (/(candy|sugar|sweet|pastel|pink|dream|fairy|cotton)/.test(lower)) {
+        return {
+          name: cleanTitle,
+          layout: "floating",
+          water_level: 0.40,
+          forest_density: 0.50,
+          mountain_scale: 0.90,
+          lava_chance: 0.0,
+          ice_chance: 0.0,
+          glowstone_chance: 0.04,
+          netherrack_chance: 0.0,
+          deep_water: "#6698e8",
+          shallow_water: "#a4dcff",
+          sand: "#ffe4b8",
+          plains: "#ffb8d4",
+          forest: "#b882e8",
+          hills: "#e6a8d4",
+          mountain: "#c888c8",
+          accent: "#fff8c4",
+          bg_clear: "#241630",
+        };
+      }
+      if (/^classic$/i.test(lower)) {
+        return {
+          name: "Classic",
+          layout: "continents",
+          water_level: 0.39,
+          forest_density: 0.47,
+          mountain_scale: 1.0,
+          lava_chance: 0.0,
+          ice_chance: 0.0,
+          glowstone_chance: 0.0,
+          netherrack_chance: 0.0,
+          deep_water: "#144476",
+          shallow_water: "#2c80b8",
+          sand: "#e8d088",
+          plains: "#5ea844",
+          forest: "#367e34",
+          hills: "#868074",
+          mountain: "#6c6662",
+          accent: "#f0f6fc",
+          bg_clear: "#0e1c2e",
+        };
+      }
+
+      // Deterministic harmonic palette + layout for any novel custom prompt
+      let hash = 2166136261;
+      for (let i = 0; i < lower.length; i++) {
+        hash = Math.imul(hash ^ lower.charCodeAt(i), 16777619);
+      }
+      const baseHue = Math.abs(hash) % 360;
+      const layouts = ["continents", "archipelago", "pangaea", "ring", "floating"];
+      return {
+        name: cleanTitle,
+        layout: layouts[Math.abs(hash >> 4) % layouts.length],
+        water_level: 0.36,
+        forest_density: 0.48,
+        mountain_scale: 1.0,
+        lava_chance: 0.0,
+        ice_chance: 0.0,
+        glowstone_chance: 0.02,
+        netherrack_chance: 0.0,
+        deep_water: hslToHex(baseHue + 185, 58, 22),
+        shallow_water: hslToHex(baseHue + 175, 62, 42),
+        sand: hslToHex(baseHue + 35, 52, 68),
+        plains: hslToHex(baseHue, 48, 46),
+        forest: hslToHex(baseHue - 18, 52, 30),
+        hills: hslToHex(baseHue + 15, 22, 46),
+        mountain: hslToHex(baseHue + 20, 18, 34),
+        accent: hslToHex(baseHue + 45, 75, 82),
+        bg_clear: hslToHex(baseHue + 190, 48, 11),
+      };
+    }
+
+    async function decipherWorldTheme(promptText) {
+      const base = semanticBaseTheme(promptText);
+      if (/^classic$/i.test(String(promptText || "").trim())) {
+        return base;
+      }
+      // Ask local LLM to refine layout & color palette (with safe timeout so start screen stays snappy)
+      try {
+        const gen = await Promise.race([
+          ensureBrowserLLM(),
+          new Promise((res) => setTimeout(() => res(null), 5000)),
+        ]);
+        if (gen && !llmBusy) {
+          llmBusy = true;
+          try {
+            const messages = [
+              {
+                role: "system",
+                content:
+                  "You design a 2D pixel world theme. Reply in 2 short lines:\nLAYOUT: continents|archipelago|pangaea|ring|floating\nCOLORS: #deep #shallow #sand #plains #forest #hills #mountain #accent",
+              },
+              {
+                role: "user",
+                content: "World theme: Hell",
+              },
+              {
+                role: "assistant",
+                content: "LAYOUT: ring\nCOLORS: #6e110c #d84612 #593b34 #8d2d24 #4f1c20 #442c2e #2c191d #ff9b2e",
+              },
+              {
+                role: "user",
+                content: `World theme: ${base.name}`,
+              },
+            ];
+            const out = await Promise.race([
+              gen(messages, { max_new_tokens: 46, do_sample: true, temperature: 0.65 }),
+              new Promise((res) => setTimeout(() => res(null), 6000)),
+            ]);
+            const generated = out?.[0]?.generated_text;
+            const last = Array.isArray(generated)
+              ? generated[generated.length - 1]?.content
+              : String(generated || "");
+            const layoutMatch = String(last).match(/LAYOUT:\s*(continents|archipelago|pangaea|ring|floating)/i);
+            if (layoutMatch && !/(hell|heaven|nature|ice|frozen|desert|candy|cyber)/i.test(base.name)) {
+              base.layout = layoutMatch[1].toLowerCase();
+            }
+            const hexes = String(last).match(/#[0-9a-fA-F]{6}/g) || [];
+            // For novel prompts, adopt valid LLM hex colors directly!
+            if (hexes.length >= 6 && !/(hell|heaven|nature|ice|frozen|desert|candy|cyber)/i.test(base.name)) {
+              base.deep_water = hexes[0];
+              base.shallow_water = hexes[1];
+              base.sand = hexes[2];
+              base.plains = hexes[3];
+              base.forest = hexes[4];
+              base.hills = hexes[5];
+              if (hexes[6]) base.mountain = hexes[6];
+              if (hexes[7]) base.accent = hexes[7];
+            }
+          } finally {
+            llmBusy = false;
+          }
+        }
+      } catch {}
+      return base;
+    }
+
+    function pushWorldThemeToWasm(t) {
+      const line = [
+        t.name,
+        t.layout,
+        t.water_level,
+        t.forest_density,
+        t.mountain_scale,
+        t.lava_chance,
+        t.ice_chance,
+        t.glowstone_chance,
+        t.netherrack_chance,
+        t.deep_water,
+        t.shallow_water,
+        t.sand,
+        t.plains,
+        t.forest,
+        t.hills,
+        t.mountain,
+        t.accent,
+        t.bg_clear,
+      ].join("\t");
+      window.__wbThemeQueue.push(line);
+    }
+
+    const creatorEl = document.getElementById("world-creator");
+    const promptInput = document.getElementById("world-prompt-input");
+    const generateBtn = document.getElementById("wc-generate-btn");
+    const classicBtn = document.getElementById("wc-classic-btn");
+    const creatorStatus = document.getElementById("world-creator-status");
+
+    window.__wbOpenWorldCreator = () => {
+      creatorEl.classList.remove("hidden");
+      creatorStatus.textContent = "";
+      promptInput.focus();
+    };
+
+    async function handleGenerateWorld(promptOverride) {
+      const promptText = (promptOverride !== undefined ? promptOverride : promptInput.value).trim() || "Classic";
+      promptInput.value = promptText;
+      generateBtn.disabled = true;
+      creatorStatus.textContent = `Local LLM deciphering "${promptText}" colors & terrain...`;
+      try {
+        const theme = await decipherWorldTheme(promptText);
+        pushWorldThemeToWasm(theme);
+        creatorStatus.textContent = `Generated ${theme.name} (${theme.layout})!`;
+        setTimeout(() => {
+          creatorEl.classList.add("hidden");
+          generateBtn.disabled = false;
+          canvas.focus();
+        }, 220);
+      } catch {
+        generateBtn.disabled = false;
+        creatorEl.classList.add("hidden");
+        canvas.focus();
+      }
+    }
+
+    generateBtn.addEventListener("click", () => handleGenerateWorld());
+    classicBtn.addEventListener("click", () => handleGenerateWorld("Classic"));
+    promptInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        handleGenerateWorld();
+      }
+    });
+    document.getElementById("wc-chips").addEventListener("click", (e) => {
+      const chip = e.target.closest(".wc-chip");
+      if (!chip) return;
+      handleGenerateWorld(chip.dataset.prompt || "Classic");
+    });
+
     const loader = document.getElementById("loader");
     const statusEl = document.getElementById("loader-status");
     const canvas = document.getElementById("bevy-canvas");
@@ -368,12 +885,12 @@
         await init({ module_or_path: `./pkg/worldbox_game_bg.wasm${q}` });
         loader.classList.add("fade-out");
         setTimeout(() => loader.remove(), 320);
-        canvas.focus();
+        window.__wbOpenWorldCreator();
       } catch (err) {
         if (err && String(err).includes("Using exceptions for control flow")) {
           loader.classList.add("fade-out");
           setTimeout(() => loader.remove(), 320);
-          canvas.focus();
+          window.__wbOpenWorldCreator();
           return;
         }
         console.error("WorldBox Bevy WASM error:", err);

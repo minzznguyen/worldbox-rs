@@ -976,6 +976,66 @@ const UNIT_NAMES: &[&str] = &[
     "Wei", "Mei", "Jun", "Lin", "Hao", "Yue", "Chen", "Jing", "Ming", "Xin", "Bo", "Lan",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldLayout {
+    Continents,
+    Archipelago,
+    Pangaea,
+    Ring,
+    FloatingIslands,
+}
+
+impl WorldLayout {
+    pub fn from_key(key: &str) -> Self {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "archipelago" | "islands_many" => Self::Archipelago,
+            "pangaea" | "supercontinent" | "single" => Self::Pangaea,
+            "ring" | "atoll" | "caldera" | "crater" => Self::Ring,
+            "floating" | "floating_islands" | "sky_islands" | "islands" => Self::FloatingIslands,
+            _ => Self::Continents,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Continents => "Continents",
+            Self::Archipelago => "Archipelago",
+            Self::Pangaea => "Pangaea",
+            Self::Ring => "Ring Atoll",
+            Self::FloatingIslands => "Floating Islands",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WorldGenConfig {
+    pub theme_name: String,
+    pub layout: WorldLayout,
+    pub water_level: f32,
+    pub forest_density: f32,
+    pub mountain_scale: f32,
+    pub lava_chance: f32,
+    pub ice_chance: f32,
+    pub glowstone_chance: f32,
+    pub netherrack_chance: f32,
+}
+
+impl WorldGenConfig {
+    pub fn classic() -> Self {
+        Self {
+            theme_name: "Classic".to_string(),
+            layout: WorldLayout::Continents,
+            water_level: 0.39,
+            forest_density: 0.47,
+            mountain_scale: 1.0,
+            lava_chance: 0.0,
+            ice_chance: 0.0,
+            glowstone_chance: 0.0,
+            netherrack_chance: 0.0,
+        }
+    }
+}
+
 pub struct World {
     pub width: usize,
     pub height: usize,
@@ -1000,6 +1060,10 @@ pub struct World {
 
 impl World {
     pub fn generate(seed: u64) -> Self {
+        Self::generate_with_config(seed, &WorldGenConfig::classic())
+    }
+
+    pub fn generate_with_config(seed: u64, cfg: &WorldGenConfig) -> Self {
         let mut rng = Rng::new(seed);
         let len = WORLD_W * WORLD_H;
         let mut tiles = vec![TileKind::DeepOcean; len];
@@ -1012,42 +1076,94 @@ impl World {
         let mx = rng.next_f32() * 100.0;
         let my = rng.next_f32() * 100.0;
 
+        let water_lvl = cfg.water_level.clamp(0.22, 0.50);
+        let deep_lvl = (water_lvl - 0.08).max(0.14);
+        let sand_lvl = (water_lvl + 0.04).min(0.60);
+        let mtn_scale = cfg.mountain_scale.clamp(0.65, 1.35);
+        let hills_lvl = (0.71 / mtn_scale).clamp(0.58, 0.78);
+        let mtn_lvl = (0.80 / mtn_scale).clamp(hills_lvl + 0.06, 0.88);
+        let forest_thresh = (1.0 - cfg.forest_density.clamp(0.05, 0.92)).clamp(0.12, 0.90);
+
         for y in 0..WORLD_H {
             for x in 0..WORLD_W {
                 let nx = (x as f32 / WORLD_W as f32) * 2.0 - 1.0;
                 let ny = (y as f32 / WORLD_H as f32) * 2.0 - 1.0;
 
-                // Dual-lobe archipelago falloff so we get rich continents + bays + islands
-                let d1 = ((nx + 0.36).powi(2) * 1.15 + (ny * 1.15).powi(2)).sqrt();
-                let d2 = ((nx - 0.36).powi(2) * 1.15 + (ny * 1.15).powi(2)).sqrt();
-                let island_mask = (1.0 - d1.min(d2) * 1.05).clamp(-0.3, 1.0);
+                let (noise_freq, island_mask) = match cfg.layout {
+                    WorldLayout::Continents => {
+                        let d1 = ((nx + 0.36).powi(2) * 1.15 + (ny * 1.15).powi(2)).sqrt();
+                        let d2 = ((nx - 0.36).powi(2) * 1.15 + (ny * 1.15).powi(2)).sqrt();
+                        (0.045, (1.0 - d1.min(d2) * 1.05).clamp(-0.3, 1.0))
+                    }
+                    WorldLayout::Archipelago => {
+                        let edge = (1.0 - (nx.powi(2) + ny.powi(2)).sqrt() * 0.78).clamp(-0.25, 0.75);
+                        (0.082, edge)
+                    }
+                    WorldLayout::Pangaea => {
+                        let d = (nx.powi(2) * 0.78 + ny.powi(2) * 0.95).sqrt();
+                        (0.040, (1.12 - d * 1.08).clamp(-0.3, 1.0))
+                    }
+                    WorldLayout::Ring => {
+                        let r = (nx.powi(2) * 0.92 + ny.powi(2) * 1.05).sqrt();
+                        let ring_band = 1.0 - (r - 0.56).abs() * 2.35;
+                        (0.052, ring_band.clamp(-0.35, 0.95))
+                    }
+                    WorldLayout::FloatingIslands => {
+                        let centers = [
+                            (-0.56f32, -0.34f32),
+                            (0.0, -0.40),
+                            (0.56, -0.30),
+                            (-0.48, 0.36),
+                            (0.04, 0.34),
+                            (0.54, 0.32),
+                        ];
+                        let mut min_d = 9.0f32;
+                        for (cx, cy) in centers {
+                            let d = ((nx - cx).powi(2) * 2.4 + (ny - cy).powi(2) * 2.6).sqrt();
+                            if d < min_d {
+                                min_d = d;
+                            }
+                        }
+                        (0.060, (0.98 - min_d * 1.45).clamp(-0.35, 0.95))
+                    }
+                };
 
-                let elev = fbm(x as f32 * 0.045 + ox, y as f32 * 0.045 + oy, seed) * 0.62
+                let elev = fbm(x as f32 * noise_freq + ox, y as f32 * noise_freq + oy, seed) * 0.62
                     + island_mask * 0.38;
                 let moist = fbm(x as f32 * 0.07 + mx, y as f32 * 0.07 + my, seed ^ 0x55AA);
 
                 let idx = y * WORLD_W + x;
                 let polar = ny.abs() > 0.78;
-                let tile = if elev < 0.31 {
+                let tile = if elev < deep_lvl {
                     TileKind::DeepOcean
-                } else if elev < 0.39 {
-                    if polar && rng.chance(0.45) {
+                } else if elev < water_lvl {
+                    if cfg.lava_chance > 0.12 && rng.chance(cfg.lava_chance * 0.55) {
+                        TileKind::Lava
+                    } else if (polar && rng.chance(0.45)) || (cfg.ice_chance > 0.1 && rng.chance(cfg.ice_chance * 0.5)) {
                         TileKind::Ice
                     } else {
                         TileKind::ShallowWater
                     }
-                } else if elev < 0.43 {
-                    if polar {
+                } else if elev < sand_lvl {
+                    if (polar && cfg.lava_chance < 0.05) || (cfg.ice_chance > 0.25 && rng.chance(cfg.ice_chance * 0.65)) {
                         TileKind::Ice
                     } else if moist > 0.62 && rng.chance(0.42) {
                         TileKind::Clay
                     } else {
                         TileKind::Sand
                     }
-                } else if elev < 0.71 {
-                    if polar && rng.chance(0.28) {
+                } else if elev < hills_lvl {
+                    if cfg.lava_chance > 0.0 && moist < 0.28 && rng.chance(cfg.lava_chance * 0.35) {
+                        TileKind::Lava
+                    } else if cfg.netherrack_chance > 0.0 && rng.chance(cfg.netherrack_chance) {
+                        TileKind::Netherrack
+                    } else if cfg.glowstone_chance > 0.0 && rng.chance(cfg.glowstone_chance) {
+                        TileKind::Glowstone
+                    } else if (polar && cfg.lava_chance < 0.05 && rng.chance(0.28))
+                        || (cfg.ice_chance > 0.0 && rng.chance(cfg.ice_chance * 0.55))
+                    {
                         TileKind::Ice
-                    } else if moist > 0.53 {
+                    } else if moist > forest_thresh {
                         TileKind::Forest
                     } else if rng.chance(0.012) {
                         if rng.chance(0.55) {
@@ -1058,8 +1174,10 @@ impl World {
                     } else {
                         TileKind::Plains
                     }
-                } else if elev < 0.80 {
-                    if rng.chance(0.14) {
+                } else if elev < mtn_lvl {
+                    if cfg.netherrack_chance > 0.15 && rng.chance(0.22) {
+                        TileKind::Obsidian
+                    } else if rng.chance(0.14) {
                         TileKind::CoalOre
                     } else if rng.chance(0.12) {
                         TileKind::IronOre
@@ -1067,7 +1185,7 @@ impl World {
                         TileKind::RedstoneOre
                     } else if rng.chance(0.03) {
                         TileKind::DiamondOre
-                    } else if rng.chance(0.02) {
+                    } else if rng.chance(0.02 + cfg.glowstone_chance * 0.5) {
                         TileKind::Glowstone
                     } else if rng.chance(0.015) {
                         TileKind::Obsidian
@@ -1109,7 +1227,16 @@ impl World {
             rng,
         };
 
-        world.push_event("A new world awakens. Shape land, spawn kingdoms, or unleash chaos!");
+        let intro = if cfg.theme_name.eq_ignore_ascii_case("Classic") {
+            "A new world awakens. Shape land, spawn kingdoms, or unleash chaos!".to_string()
+        } else {
+            format!(
+                "A new {} world ({}) awakens!",
+                cfg.theme_name,
+                cfg.layout.name()
+            )
+        };
+        world.push_event(intro);
         world.seed_starter_civilizations();
         world
     }
@@ -1151,15 +1278,14 @@ impl World {
         for y in y_range.step_by(3) {
             for x in x_range.clone().step_by(3) {
                 let t = self.tile(x, y);
-                if matches!(t, TileKind::Plains | TileKind::Forest) {
+                if t.is_walkable() && !t.is_water() {
                     let mut land_score = 0usize;
                     for dy in -3isize..=3 {
                         for dx in -3isize..=3 {
                             let nx = (x as isize + dx).clamp(0, WORLD_W as isize - 1) as usize;
                             let ny = (y as isize + dy).clamp(0, WORLD_H as isize - 1) as usize;
-                            if self.tile(nx, ny).is_buildable()
-                                || self.tile(nx, ny) == TileKind::Forest
-                            {
+                            let nt = self.tile(nx, ny);
+                            if nt.is_walkable() && !nt.is_water() {
                                 land_score += 1;
                             }
                         }
@@ -5832,6 +5958,72 @@ mod tests {
             world.buildings[outer_idx],
             BuildingKind::Wall,
             "civilian must place a new Stone Wall on the expanded border tile"
+        );
+    }
+
+    #[test]
+    fn custom_world_themes_generate_distinct_structures_and_biomes() {
+        let hell_cfg = WorldGenConfig {
+            theme_name: "Hell".to_string(),
+            layout: WorldLayout::Ring,
+            water_level: 0.34,
+            forest_density: 0.25,
+            mountain_scale: 1.15,
+            lava_chance: 0.26,
+            ice_chance: 0.0,
+            glowstone_chance: 0.03,
+            netherrack_chance: 0.26,
+        };
+        let hell = World::generate_with_config(3001, &hell_cfg);
+        assert!(
+            hell.tiles.iter().any(|&t| t == TileKind::Lava)
+                && hell.tiles.iter().any(|&t| t == TileKind::Netherrack),
+            "Hell theme must generate Lava and Netherrack terrain"
+        );
+        assert!(!hell.units.is_empty(), "Hell world must spawn starter civilians");
+
+        let heaven_cfg = WorldGenConfig {
+            theme_name: "Heaven".to_string(),
+            layout: WorldLayout::FloatingIslands,
+            water_level: 0.42,
+            forest_density: 0.42,
+            mountain_scale: 0.85,
+            lava_chance: 0.0,
+            ice_chance: 0.14,
+            glowstone_chance: 0.06,
+            netherrack_chance: 0.0,
+        };
+        let heaven = World::generate_with_config(3002, &heaven_cfg);
+        assert!(
+            heaven.tiles.iter().any(|&t| t == TileKind::Glowstone),
+            "Heaven theme must generate Glowstone accents"
+        );
+        assert!(
+            !heaven.units.is_empty(),
+            "Heaven floating islands must spawn starter civilians"
+        );
+
+        let nature_cfg = WorldGenConfig {
+            theme_name: "Nature".to_string(),
+            layout: WorldLayout::Pangaea,
+            water_level: 0.33,
+            forest_density: 0.78,
+            mountain_scale: 0.85,
+            lava_chance: 0.0,
+            ice_chance: 0.0,
+            glowstone_chance: 0.01,
+            netherrack_chance: 0.0,
+        };
+        let nature = World::generate_with_config(3003, &nature_cfg);
+        let forest_count = nature
+            .tiles
+            .iter()
+            .filter(|&&t| t == TileKind::Forest)
+            .count();
+        assert!(
+            forest_count > 2500,
+            "Nature Pangaea world must have lush dense forests (got {})",
+            forest_count
         );
     }
 }

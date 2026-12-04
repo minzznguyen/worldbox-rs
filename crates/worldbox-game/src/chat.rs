@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use worldbox_core::{BuildingKind, WORLD_H, WORLD_W};
+use worldbox_core::{BuildingKind, World, WorldGenConfig, WorldLayout, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
-use crate::SandboxRes;
+use crate::{SandboxRes, WorldTheme};
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
@@ -75,6 +75,19 @@ export function wb_request_build_decision(kingdomId, builderId, builderName, kin
 export function wb_pop_build_decision() {
   return _wbBuildResults.length > 0 ? _wbBuildResults.shift() : '';
 }
+
+export function wb_pop_world_theme() {
+  if (typeof window !== 'undefined' && Array.isArray(window.__wbThemeQueue) && window.__wbThemeQueue.length > 0) {
+    return String(window.__wbThemeQueue.shift() || '');
+  }
+  return '';
+}
+
+export function wb_open_world_creator() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenWorldCreator === 'function') {
+    window.__wbOpenWorldCreator();
+  }
+}
 "#)]
 extern "C" {
     fn wb_chat_in_flight() -> bool;
@@ -89,6 +102,8 @@ extern "C" {
         payload_json: &str,
     );
     fn wb_pop_build_decision() -> String;
+    fn wb_pop_world_theme() -> String;
+    pub fn wb_open_world_creator();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -122,6 +137,92 @@ fn wb_request_build_decision(
 #[cfg(not(target_arch = "wasm32"))]
 fn wb_pop_build_decision() -> String {
     String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_world_theme() -> String {
+    String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_world_creator() {}
+
+fn parse_hex_rgb(s: &str, fallback: [u8; 3]) -> [u8; 3] {
+    let hex = s.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return fallback;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok();
+    let g = u8::from_str_radix(&hex[2..4], 16).ok();
+    let b = u8::from_str_radix(&hex[4..6], 16).ok();
+    match (r, g, b) {
+        (Some(r), Some(g), Some(b)) => [r, g, b],
+        _ => fallback,
+    }
+}
+
+/// Polls JS `window.__wbThemeQueue` when the user submits a custom world prompt in the World Creator modal.
+pub fn poll_world_theme(
+    mut sandbox: ResMut<SandboxRes>,
+    mut chat: ResMut<ChatRes>,
+    mut clear_color: ResMut<ClearColor>,
+) {
+    let raw = wb_pop_world_theme();
+    if raw.is_empty() {
+        return;
+    }
+    let parts: Vec<&str> = raw.split('\t').collect();
+    if parts.len() < 18 {
+        return;
+    }
+    let def = WorldTheme::classic();
+    let theme_name = parts[0].trim();
+    let clean_name = if theme_name.is_empty() {
+        "Custom".to_string()
+    } else {
+        theme_name.to_string()
+    };
+    let config = WorldGenConfig {
+        theme_name: clean_name,
+        layout: WorldLayout::from_key(parts[1]),
+        water_level: parts[2].parse().unwrap_or(def.config.water_level),
+        forest_density: parts[3].parse().unwrap_or(def.config.forest_density),
+        mountain_scale: parts[4].parse().unwrap_or(def.config.mountain_scale),
+        lava_chance: parts[5].parse().unwrap_or(0.0),
+        ice_chance: parts[6].parse().unwrap_or(0.0),
+        glowstone_chance: parts[7].parse().unwrap_or(0.0),
+        netherrack_chance: parts[8].parse().unwrap_or(0.0),
+    };
+    let theme = WorldTheme {
+        config: config.clone(),
+        deep_water: parse_hex_rgb(parts[9], def.deep_water),
+        shallow_water: parse_hex_rgb(parts[10], def.shallow_water),
+        sand: parse_hex_rgb(parts[11], def.sand),
+        plains: parse_hex_rgb(parts[12], def.plains),
+        forest: parse_hex_rgb(parts[13], def.forest),
+        hills: parse_hex_rgb(parts[14], def.hills),
+        mountain: parse_hex_rgb(parts[15], def.mountain),
+        accent: parse_hex_rgb(parts[16], def.accent),
+        bg_clear: parse_hex_rgb(parts[17], def.bg_clear),
+    };
+
+    clear_color.0 = Color::srgb(
+        theme.bg_clear[0] as f32 / 255.0,
+        theme.bg_clear[1] as f32 / 255.0,
+        theme.bg_clear[2] as f32 / 255.0,
+    );
+    sandbox.seed_counter = sandbox.seed_counter.wrapping_add(211);
+    sandbox.world = World::generate_with_config(sandbox.seed_counter, &config);
+    sandbox.theme = theme;
+    sandbox.sim_speed = 1;
+    sandbox.selected_unit = None;
+    sandbox.selected_kingdom = None;
+    sandbox.selected_tile = None;
+    chat.log.clear();
+    chat.active_bubble = None;
+    chat.last_quote_by_unit.clear();
+    chat.timer = 1.0;
+    chat.build_timer = 2.2;
 }
 
 #[derive(Debug, Clone)]

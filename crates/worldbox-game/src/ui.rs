@@ -59,6 +59,7 @@ pub enum UiAction {
     SetBrush(i32),
     ToggleSection(UiSection),
     ToggleAllUi,
+    OpenWorldCreator,
 }
 
 pub fn setup_ui(mut commands: Commands) {
@@ -114,6 +115,7 @@ pub fn setup_ui(mut commands: Commands) {
                         );
                         spawn_compact_btn(pills, "Tools", UiAction::ToggleSection(UiSection::Dock));
                         spawn_compact_btn(pills, "All", UiAction::ToggleAllUi);
+                        spawn_compact_btn(pills, "Theme", UiAction::OpenWorldCreator);
                     });
             });
 
@@ -568,7 +570,8 @@ pub fn handle_ui_buttons(
             UiAction::ToggleBorders => sandbox.show_borders = !sandbox.show_borders,
             UiAction::NewWorld => {
                 sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
-                sandbox.world = World::generate(sandbox.seed_counter);
+                sandbox.world =
+                    World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
                 sandbox.sim_speed = 1;
                 sandbox.selected_unit = None;
                 sandbox.selected_kingdom = None;
@@ -609,6 +612,9 @@ pub fn handle_ui_buttons(
                 sandbox.show_chat = next;
                 sandbox.show_inspector = next;
                 sandbox.show_dock = next;
+            }
+            UiAction::OpenWorldCreator => {
+                crate::chat::wb_open_world_creator();
             }
         }
     }
@@ -924,6 +930,7 @@ pub fn sync_hud(
                     || sandbox.show_inspector
                     || sandbox.show_dock
             }
+            UiAction::OpenWorldCreator => false,
         };
 
         if active {
