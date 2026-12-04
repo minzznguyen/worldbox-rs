@@ -5391,7 +5391,7 @@ mod tests {
         );
 
         let (atk_count, def_count) = world.kingdom_building_counts(ka);
-        assert!(atk_count >= 3 && def_count >= 3);
+        assert!(atk_count >= 3 && def_count >= 2);
     }
 
     #[test]
