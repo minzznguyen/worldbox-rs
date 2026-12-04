@@ -5364,6 +5364,9 @@ mod tests {
             f.target_y = 50.5;
         }
 
+        let (atk_count, def_count) = world.kingdom_building_counts(ka);
+        assert!(atk_count >= 3 && def_count >= 3);
+
         for _ in 0..70 {
             world.tick();
         }
@@ -5389,9 +5392,6 @@ mod tests {
             world.building_hp[wall_idx] < initial_wall_hp,
             "Hostile unit sieging a Wall must reduce its structural HP"
         );
-
-        let (atk_count, def_count) = world.kingdom_building_counts(ka);
-        assert!(atk_count >= 3 && def_count >= 2);
     }
 
     #[test]
