@@ -537,9 +537,10 @@ pub fn update_world_texture(
     }
 
     // 2. Render living units (crisp pixel sprites + trait halos + combat flashes)
+    let elapsed = time.elapsed_secs();
     for u in &world.units {
-        let cx = (u.x * PX_PER_TILE as f32) as i32;
-        let cy = (u.y * PX_PER_TILE as f32) as i32;
+        let base_cx = (u.x * PX_PER_TILE as f32) as i32;
+        let base_cy = (u.y * PX_PER_TILE as f32) as i32;
         let head_col = if u.attack_flash > 0 {
             [255, 255, 255]
         } else {
@@ -555,14 +556,57 @@ pub fn update_world_texture(
             [180, 174, 164]
         };
 
-        // Dark 1px outline/shadow beneath feet
-        put_px_i32(data, cx, cy + 2, [20, 20, 20]);
+        // Ground shadow stays anchored beneath feet
+        put_px_i32(data, base_cx, base_cy + 2, [20, 20, 20]);
+
+        let (cx, cy) = if world.dance_party_mode {
+            let phase = elapsed * 9.0 + (u.id as f32) * 1.13;
+            let hop = if (phase * 2.0).sin() > 0.2 { -1 } else { 0 };
+            let sway = (phase.sin() * 0.85).round() as i32;
+            (base_cx + sway, base_cy + hop)
+        } else {
+            (base_cx, base_cy)
+        };
+
         // Tunic body
         put_px_i32(data, cx, cy + 1, tunic_col);
         put_px_i32(data, cx - 1, cy + 1, tunic_col);
         put_px_i32(data, cx + 1, cy + 1, tunic_col);
         // Head
         put_px_i32(data, cx, cy, head_col);
+
+        if world.dance_party_mode {
+            // 4-beat party dance arms & occasional colorful music beat sparkle
+            let beat = ((elapsed * 6.0 + (u.id as f32) * 0.7) as usize) % 4;
+            match beat {
+                0 => {
+                    // Left arm up, right arm out
+                    put_px_i32(data, cx - 2, cy, head_col);
+                    put_px_i32(data, cx + 2, cy + 1, head_col);
+                }
+                1 => {
+                    // Both arms raised high!
+                    put_px_i32(data, cx - 2, cy - 1, head_col);
+                    put_px_i32(data, cx + 2, cy - 1, head_col);
+                }
+                2 => {
+                    // Right arm up, left arm out
+                    put_px_i32(data, cx + 2, cy, head_col);
+                    put_px_i32(data, cx - 2, cy + 1, head_col);
+                }
+                _ => {
+                    // Disco groove wide arms + tiny beat sparkle above head
+                    put_px_i32(data, cx - 2, cy, head_col);
+                    put_px_i32(data, cx + 2, cy, head_col);
+                    let note_col = match u.id % 3 {
+                        0 => [255, 224, 76],
+                        1 => [102, 236, 255],
+                        _ => [255, 118, 214],
+                    };
+                    put_px_i32(data, cx + 1, cy - 2, note_col);
+                }
+            }
+        }
 
         // Minecraft item pixel indicators (Diamond/Iron weapon, Shield, Torch)
         if u.inventory.has_diamond_gear() {

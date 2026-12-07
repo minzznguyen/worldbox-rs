@@ -69,8 +69,10 @@ pub struct SandboxRes {
 impl Default for SandboxRes {
     fn default() -> Self {
         let theme = WorldTheme::classic();
+        let mut world = World::generate_with_config(2026, &theme.config);
+        world.dance_party_mode = true;
         Self {
-            world: World::generate_with_config(2026, &theme.config),
+            world,
             theme,
             sim_speed: 1,
             tick_accum: 0.0,

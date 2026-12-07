@@ -570,8 +570,10 @@ pub fn handle_ui_buttons(
             UiAction::ToggleBorders => sandbox.show_borders = !sandbox.show_borders,
             UiAction::NewWorld => {
                 sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
-                sandbox.world =
+                let mut new_world =
                     World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
+                new_world.dance_party_mode = true;
+                sandbox.world = new_world;
                 sandbox.sim_speed = 1;
                 sandbox.selected_unit = None;
                 sandbox.selected_kingdom = None;

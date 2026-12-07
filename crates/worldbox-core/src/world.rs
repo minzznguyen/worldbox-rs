@@ -1069,6 +1069,7 @@ pub struct World {
     pub attack_anims: Vec<AttackAnim>,
     pub events: Vec<WorldEvent>,
     pub victory: Option<VictoryInfo>,
+    pub dance_party_mode: bool,
     pub tick_count: u64,
     next_unit_id: u32,
     next_kingdom_id: u32,
@@ -1239,6 +1240,7 @@ impl World {
             attack_anims: Vec::new(),
             events: Vec::new(),
             victory: None,
+            dance_party_mode: false,
             tick_count: 0,
             next_unit_id: 1,
             next_kingdom_id: 1,
@@ -3189,6 +3191,10 @@ impl World {
     }
 
     fn step_units(&mut self) {
+        if self.dance_party_mode {
+            // Every character stays in place, dances, and does nothing else
+            return;
+        }
         let mut found_requests: Vec<(usize, Race, usize, usize)> = Vec::new();
         let mut births: Vec<(Race, f32, f32, Traits)> = Vec::new();
 
@@ -6193,6 +6199,18 @@ mod tests {
             moved_dist > 2.0,
             "dragon must soar across the map after hovering in place (moved={:.2})",
             moved_dist
+        );
+
+        // Dance party mode: every character stays in place and does nothing
+        fly_world.dance_party_mode = true;
+        let snap: Vec<(u32, f32, f32)> = fly_world.units.iter().map(|u| (u.id, u.x, u.y)).collect();
+        for _ in 0..40 {
+            fly_world.tick();
+        }
+        let after: Vec<(u32, f32, f32)> = fly_world.units.iter().map(|u| (u.id, u.x, u.y)).collect();
+        assert_eq!(
+            snap, after,
+            "in dance_party_mode every character must stay in place and do nothing"
         );
     }
 }

@@ -212,7 +212,9 @@ pub fn poll_world_theme(
         theme.bg_clear[2] as f32 / 255.0,
     );
     sandbox.seed_counter = sandbox.seed_counter.wrapping_add(211);
-    sandbox.world = World::generate_with_config(sandbox.seed_counter, &config);
+    let mut new_world = World::generate_with_config(sandbox.seed_counter, &config);
+    new_world.dance_party_mode = true;
+    sandbox.world = new_world;
     sandbox.theme = theme;
     sandbox.sim_speed = 1;
     sandbox.selected_unit = None;
