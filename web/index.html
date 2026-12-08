@@ -875,10 +875,74 @@
     const statusEl = document.getElementById("loader-status");
     const canvas = document.getElementById("bevy-canvas");
 
+    // ── MacBook Trackpad Two-Finger Pinch-to-Zoom Bridge ───────────────────
+    // Chrome/Firefox/Edge report MacBook two-finger pinch as `wheel` with
+    // `e.ctrlKey === true` (without firing a Control keydown event). Safari
+    // reports WebKit `gesturestart`/`gesturechange`/`gestureend` with `e.scale`.
+    window.__wbPinchQueue = [];
+    let lastMouseClient = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
+    let lastGestureScale = 1.0;
+
+    const canvasCoords = (clientX, clientY) => {
+      const rect = canvas.getBoundingClientRect();
+      return [
+        Math.max(0, Math.min(rect.width || window.innerWidth, clientX - rect.left)),
+        Math.max(0, Math.min(rect.height || window.innerHeight, clientY - rect.top)),
+      ];
+    };
+
+    window.addEventListener("mousemove", (e) => {
+      lastMouseClient.x = e.clientX;
+      lastMouseClient.y = e.clientY;
+    }, { passive: true });
+
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-    canvas.addEventListener("wheel", (e) => {
-      if (e.ctrlKey || e.metaKey) e.preventDefault();
-    }, { passive: false });
+
+    // Capture phase intercepts pinch-wheel before winit drops e.ctrlKey.
+    window.addEventListener("wheel", (e) => {
+      if (e.target !== canvas && !canvas.contains(e.target)) return;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const normDelta = e.deltaMode === 1 ? e.deltaY * 16.0 : e.deltaY;
+        const mul = Math.exp(Math.max(-60, Math.min(60, normDelta)) * 0.01);
+        const [cx, cy] = canvasCoords(e.clientX, e.clientY);
+        if (window.__wbPinchQueue.length < 64) {
+          window.__wbPinchQueue.push(`${mul.toFixed(5)}\t${cx.toFixed(1)}\t${cy.toFixed(1)}`);
+        }
+      }
+    }, { capture: true, passive: false });
+
+    // Safari / WebKit native trackpad gesture events.
+    window.addEventListener("gesturestart", (e) => {
+      if (e.target !== canvas && !canvas.contains(e.target)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      lastGestureScale = e.scale || 1.0;
+    }, { capture: true, passive: false });
+
+    window.addEventListener("gesturechange", (e) => {
+      if (e.target !== canvas && !canvas.contains(e.target)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const s = e.scale || 1.0;
+      if (s > 0.01 && lastGestureScale > 0.01) {
+        const ratio = Math.max(0.5, Math.min(2.0, lastGestureScale / s));
+        const cxRaw = typeof e.clientX === "number" && e.clientX > 0 ? e.clientX : lastMouseClient.x;
+        const cyRaw = typeof e.clientY === "number" && e.clientY > 0 ? e.clientY : lastMouseClient.y;
+        const [cx, cy] = canvasCoords(cxRaw, cyRaw);
+        if (window.__wbPinchQueue.length < 64) {
+          window.__wbPinchQueue.push(`${ratio.toFixed(5)}\t${cx.toFixed(1)}\t${cy.toFixed(1)}`);
+        }
+      }
+      lastGestureScale = s;
+    }, { capture: true, passive: false });
+
+    window.addEventListener("gestureend", (e) => {
+      if (e.target !== canvas && !canvas.contains(e.target)) return;
+      e.preventDefault();
+      lastGestureScale = 1.0;
+    }, { capture: true, passive: false });
 
     async function boot() {
       try {

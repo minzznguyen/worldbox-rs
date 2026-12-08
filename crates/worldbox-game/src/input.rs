@@ -192,10 +192,43 @@ pub fn camera_controls(
         key_zoom_mul *= (1.0 + time.delta_secs() * 1.5).clamp(1.0, 1.35);
     }
 
-    let total_zoom_mul = wheel_zoom_mul * key_zoom_mul;
+    // Native MacBook two-finger pinch-to-zoom events bridged from DOM wheel/gesture events
+    let mut pinch_mul = 1.0f32;
+    let mut pinch_cursor: Option<Vec2> = None;
+    loop {
+        let raw = crate::chat::wb_pop_pinch_zoom();
+        if raw.is_empty() {
+            break;
+        }
+        let mut parts = raw.split('\t');
+        if let (Some(m_str), Some(x_str), Some(y_str)) =
+            (parts.next(), parts.next(), parts.next())
+        {
+            if let Ok(m) = m_str.parse::<f32>() {
+                if m.is_finite() {
+                    pinch_mul *= m.clamp(0.25, 4.0);
+                }
+            }
+            if let (Ok(cx), Ok(cy)) = (x_str.parse::<f32>(), y_str.parse::<f32>()) {
+                if cx.is_finite() && cy.is_finite() {
+                    pinch_cursor = Some(Vec2::new(cx, cy));
+                }
+            }
+        }
+    }
+
+    let total_zoom_mul = wheel_zoom_mul * key_zoom_mul * pinch_mul;
     if (total_zoom_mul - 1.0).abs() > 0.0005 {
-        let target = proj.scale * total_zoom_mul;
-        apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, cursor_opt, target);
+        let cur_scale = proj.scale;
+        let target = cur_scale * total_zoom_mul;
+        apply_zoom_at_cursor(
+            &mut cam_tf,
+            &mut proj,
+            camera,
+            cam_g,
+            pinch_cursor.or(cursor_opt),
+            target,
+        );
     }
 
     // Pan with WASD / Arrows

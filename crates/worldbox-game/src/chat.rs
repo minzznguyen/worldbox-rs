@@ -88,6 +88,12 @@ export function wb_open_world_creator() {
     window.__wbOpenWorldCreator();
   }
 }
+export function wb_pop_pinch_zoom() {
+  if (typeof window === 'undefined' || !Array.isArray(window.__wbPinchQueue) || window.__wbPinchQueue.length === 0) {
+    return "";
+  }
+  return String(window.__wbPinchQueue.shift() || "");
+}
 "#)]
 extern "C" {
     fn wb_chat_in_flight() -> bool;
@@ -104,6 +110,7 @@ extern "C" {
     fn wb_pop_build_decision() -> String;
     fn wb_pop_world_theme() -> String;
     pub fn wb_open_world_creator();
+    pub fn wb_pop_pinch_zoom() -> String;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -146,6 +153,11 @@ fn wb_pop_world_theme() -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_world_creator() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_pop_pinch_zoom() -> String {
+    String::new()
+}
 
 fn parse_hex_rgb(s: &str, fallback: [u8; 3]) -> [u8; 3] {
     let hex = s.trim().trim_start_matches('#');
