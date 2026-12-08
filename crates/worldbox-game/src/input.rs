@@ -90,12 +90,13 @@ pub fn camera_controls(
 
     // UI toolbar camera commands (- / % / + / Fit)
     if let Some(cmd) = sandbox.pending_camera_cmd.take() {
+        let cur_scale = proj.scale;
         match cmd {
             CameraCommand::ZoomIn => {
-                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, proj.scale * 0.80);
+                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, cur_scale * 0.80);
             }
             CameraCommand::ZoomOut => {
-                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, proj.scale * 1.25);
+                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, cur_scale * 1.25);
             }
             CameraCommand::ResetZoom => {
                 apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, 1.0);
