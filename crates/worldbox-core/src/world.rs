@@ -4,6 +4,7 @@ pub const WORLD_W: usize = 160;
 pub const WORLD_H: usize = 100;
 pub const MAX_UNITS: usize = 550;
 pub const TICKS_PER_YEAR: u64 = 60;
+pub const TICKS_PER_REAL_SEC: u64 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -694,7 +695,7 @@ const HOME_SPOTS: [(f32, f32, &str); 5] = [
 
 impl Unit {
     pub fn age_years(&self) -> u32 {
-        16 + self.age_ticks / (TICKS_PER_YEAR as u32)
+        16 + ((self.age_ticks as u64) / (TICKS_PER_REAL_SEC * 86_400 * 365)) as u32
     }
 
     pub fn move_speed(&self) -> f32 {
@@ -849,6 +850,7 @@ pub struct BlastEffect {
 #[derive(Debug, Clone)]
 pub struct WorldEvent {
     pub year: u64,
+    pub clock_secs: u32,
     pub text: String,
 }
 
@@ -1068,6 +1070,7 @@ pub struct World {
     pub events: Vec<WorldEvent>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
+    pub clock_start_secs: u32,
     next_unit_id: u32,
     next_kingdom_id: u32,
     rng: Rng,
@@ -1237,6 +1240,7 @@ impl World {
             events: Vec::new(),
             victory: None,
             tick_count: 0,
+            clock_start_secs: 8 * 3600,
             next_unit_id: 1,
             next_kingdom_id: 1,
             rng,
@@ -1340,9 +1344,47 @@ impl World {
         1 + self.tick_count / TICKS_PER_YEAR
     }
 
+    pub fn set_clock_start_secs(&mut self, secs: u32) {
+        self.clock_start_secs = secs % 86_400;
+        if self.tick_count == 0 {
+            let now = self.time_of_day_secs();
+            for ev in &mut self.events {
+                ev.clock_secs = now;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn total_sim_secs(&self) -> u64 {
+        self.tick_count / TICKS_PER_REAL_SEC
+    }
+
+    #[inline]
+    pub fn day(&self) -> u64 {
+        1 + (self.clock_start_secs as u64 + self.total_sim_secs()) / 86_400
+    }
+
+    #[inline]
+    pub fn time_of_day_secs(&self) -> u32 {
+        ((self.clock_start_secs as u64 + self.total_sim_secs()) % 86_400) as u32
+    }
+
+    #[inline]
+    pub fn clock_hhmm(&self) -> (u32, u32) {
+        let s = self.time_of_day_secs();
+        (s / 3600, (s % 3600) / 60)
+    }
+
+    #[inline]
+    pub fn format_hhmm(secs: u32) -> String {
+        let s = secs % 86_400;
+        format!("{:02}:{:02}", s / 3600, (s % 3600) / 60)
+    }
+
     pub fn push_event(&mut self, text: impl Into<String>) {
         let ev = WorldEvent {
             year: self.year(),
+            clock_secs: self.time_of_day_secs(),
             text: text.into(),
         };
         self.events.push(ev);
@@ -6312,5 +6354,18 @@ mod tests {
         assert!(world.exit_home(uid));
         assert!(world.units_in_home(home_pos.0, home_pos.1).is_empty());
         assert!(world.units[0].inside_home.is_none());
+    }
+
+    #[test]
+    fn realtime_clock_advances_in_hhmm() {
+        let mut world = World::generate(42);
+        world.set_clock_start_secs(23 * 3600 + 59 * 60);
+        assert_eq!(world.day(), 1);
+        assert_eq!(world.clock_hhmm(), (23, 59));
+        for _ in 0..(60 * TICKS_PER_REAL_SEC) {
+            world.tick();
+        }
+        assert_eq!(world.clock_hhmm(), (0, 0));
+        assert_eq!(world.day(), 2);
     }
 }

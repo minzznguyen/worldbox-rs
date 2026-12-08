@@ -176,7 +176,7 @@ pub fn setup_ui(mut commands: Commands) {
                     ));
                     left.spawn((
                         HudStatsText,
-                        Text::new("Year 1  |  Pop 1  |  Kingdoms 0  |  Wars 0"),
+                        Text::new("Day 1  08:00  |  Pop 1  |  Kingdoms 0  |  Wars 0"),
                         TextFont {
                             font_size: 13.0,
                             ..default()
@@ -238,7 +238,7 @@ pub fn setup_ui(mut commands: Commands) {
                         .with_children(|log| {
                             log.spawn((
                                 WorldLogText,
-                                Text::new("* Year 1: World created."),
+                                Text::new("* [08:00] World created."),
                                 TextFont {
                                     font_size: 11.5,
                                     ..default()
@@ -688,8 +688,10 @@ pub fn handle_ui_buttons(
             UiAction::ToggleBorders => sandbox.show_borders = !sandbox.show_borders,
             UiAction::NewWorld => {
                 sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
-                sandbox.world =
+                let mut new_world =
                     World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
+                new_world.set_clock_start_secs(crate::chat::wb_local_time_secs());
+                sandbox.world = new_world;
                 sandbox.sim_speed = 1;
                 sandbox.selected_unit = None;
                 sandbox.selected_kingdom = None;
@@ -945,9 +947,12 @@ pub fn sync_hud(
         } else {
             String::new()
         };
+        let (hh, mm) = world.clock_hhmm();
         **text = format!(
-            "Year {}  |  Pop {}  |  Kingdoms {}  |  Wars {}{}  |  Power: {}",
-            world.year(),
+            "Day {}  {:02}:{:02}  |  Pop {}  |  Kingdoms {}  |  Wars {}{}  |  Power: {}",
+            world.day(),
+            hh,
+            mm,
             world.units.len(),
             alive_kingdoms,
             active_wars,
@@ -956,7 +961,7 @@ pub fn sync_hud(
         );
     }
 
-    // Update World Event Log (last 4 events in Undertale style)
+    // Update World Event Log (last 4 events in Undertale style with HH:MM timestamps)
     if let Ok(mut text) = log_q.get_single_mut() {
         let lines: Vec<String> = world
             .events
@@ -966,7 +971,7 @@ pub fn sync_hud(
             .rev()
             .map(|e| {
                 let txt = e.text.trim_start_matches("* ");
-                format!("* Y{}: {}", e.year, txt)
+                format!("* [{}] {}", World::format_hhmm(e.clock_secs), txt)
             })
             .collect();
         **text = lines.join("\n");
@@ -1227,11 +1232,12 @@ pub fn sync_hud(
             v_node.display = Display::Flex;
             if let Ok(mut vtext) = victory_text_q.get_single_mut() {
                 **vtext = format!(
-                    "Kingdom of {} ({}s) conquered {:.1}% of the world!\nCompleted in Year {}  |  Final Pop: {}\n\nThe realm stands united under one banner.",
+                    "Kingdom of {} ({}s) conquered {:.1}% of the world!\nCompleted on Day {} at {}  |  Final Pop: {}\n\nThe realm stands united under one banner.",
                     v.kingdom_name,
                     v.race.name(),
                     v.map_percent,
-                    v.year,
+                    world.day(),
+                    World::format_hhmm(world.time_of_day_secs()),
                     v.population
                 );
             }
