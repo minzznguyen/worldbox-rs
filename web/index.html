@@ -876,6 +876,9 @@
     const canvas = document.getElementById("bevy-canvas");
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("wheel", (e) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    }, { passive: false });
 
     async function boot() {
       try {

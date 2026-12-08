@@ -60,7 +60,7 @@ pub fn setup_world_canvas(mut commands: Commands, mut images: ResMut<Assets<Imag
     commands.spawn((
         Camera2d,
         OrthographicProjection {
-            scale: 1.48,
+            scale: 0.58,
             ..OrthographicProjection::default_2d()
         },
     ));

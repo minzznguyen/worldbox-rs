@@ -218,6 +218,7 @@ pub fn poll_world_theme(
     sandbox.selected_unit = None;
     sandbox.selected_kingdom = None;
     sandbox.selected_tile = None;
+    sandbox.pending_camera_focus = true;
     chat.log.clear();
     chat.active_bubble = None;
     chat.last_quote_by_unit.clear();

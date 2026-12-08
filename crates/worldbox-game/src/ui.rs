@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use worldbox_core::{BuildingKind, GodPower, World};
 
 use crate::chat::ChatRes;
-use crate::{PowerTab, SandboxRes};
+use crate::{CameraCommand, PowerTab, SandboxRes};
 
 const BG_PANEL: Color = Color::srgba(0.08, 0.095, 0.12, 0.92);
 const BG_BTN: Color = Color::srgb(0.15, 0.18, 0.22);
@@ -35,6 +35,9 @@ pub struct VictoryPanel;
 #[derive(Component)]
 pub struct VictoryText;
 
+#[derive(Component)]
+pub struct ZoomPercentText;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiSection {
     TopBar,
@@ -60,6 +63,11 @@ pub enum UiAction {
     ToggleSection(UiSection),
     ToggleAllUi,
     OpenWorldCreator,
+    TogglePanMode,
+    ZoomOut,
+    ResetZoom,
+    ZoomIn,
+    FitWorld,
 }
 
 pub fn setup_ui(mut commands: Commands) {
@@ -300,6 +308,61 @@ pub fn setup_ui(mut commands: Commands) {
                 });
             });
 
+            // ---- EXCALIDRAW-STYLE BOTTOM-LEFT HAND & ZOOM CONTROLS ----
+            root.spawn(Node {
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::FlexStart,
+                align_items: AlignItems::Center,
+                margin: UiRect::bottom(Val::Px(6.0)),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn((
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(4.0),
+                        padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        ..default()
+                    },
+                    BackgroundColor(BG_PANEL),
+                    BorderColor(BORDER_SUBTLE),
+                    BorderRadius::all(Val::Px(9.0)),
+                ))
+                .with_children(|bar| {
+                    spawn_compact_btn(bar, "Hand", UiAction::TogglePanMode);
+                    spawn_compact_btn(bar, "-", UiAction::ZoomOut);
+                    bar.spawn((
+                        Button,
+                        UiAction::ResetZoom,
+                        Node {
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(2.5)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            border: UiRect::all(Val::Px(1.0)),
+                            ..default()
+                        },
+                        BackgroundColor(BG_BTN),
+                        BorderColor(BORDER_SUBTLE),
+                        BorderRadius::all(Val::Px(6.0)),
+                    ))
+                    .with_children(|btn| {
+                        btn.spawn((
+                            ZoomPercentText,
+                            Text::new("172%"),
+                            TextFont {
+                                font_size: 11.0,
+                                ..default()
+                            },
+                            TextColor(TEXT_MAIN),
+                        ));
+                    });
+                    spawn_compact_btn(bar, "+", UiAction::ZoomIn);
+                    spawn_compact_btn(bar, "Fit", UiAction::FitWorld);
+                });
+            });
+
             // ---- BOTTOM GOD POWERS DOCK ----
             root.spawn((
                 CollapsiblePanel(UiSection::Dock),
@@ -407,7 +470,7 @@ pub fn setup_ui(mut commands: Commands) {
                 // Controls hint
                 dock.spawn((
                     Text::new(
-                        "Left-click/drag: Apply power  |  Right-drag or WASD: Pan  |  Scroll or +/-: Zoom  |  Space: Pause",
+                        "Drag (or Space+Drag / 2-finger): Pan  |  Scroll / Pinch / +/-: Zoom  |  H: Hand  |  0: Fit  |  Space: Pause",
                     ),
                     TextFont {
                         font_size: 11.0,
@@ -576,6 +639,7 @@ pub fn handle_ui_buttons(
                 sandbox.selected_unit = None;
                 sandbox.selected_kingdom = None;
                 sandbox.selected_tile = None;
+                sandbox.pending_camera_focus = true;
                 chat.log.clear();
                 chat.active_bubble = None;
                 chat.last_quote_by_unit.clear();
@@ -584,6 +648,7 @@ pub fn handle_ui_buttons(
             }
             UiAction::SelectTab(tab) => {
                 sandbox.active_tab = tab;
+                sandbox.pan_mode = false;
                 sandbox.active_power = match tab {
                     PowerTab::World => GodPower::RaiseLand,
                     PowerTab::Life => GodPower::SpawnHuman,
@@ -592,6 +657,7 @@ pub fn handle_ui_buttons(
             }
             UiAction::SelectPower(power) => {
                 sandbox.active_power = power;
+                sandbox.pan_mode = false;
             }
             UiAction::SetBrush(r) => {
                 sandbox.brush_radius = r;
@@ -615,6 +681,21 @@ pub fn handle_ui_buttons(
             }
             UiAction::OpenWorldCreator => {
                 crate::chat::wb_open_world_creator();
+            }
+            UiAction::TogglePanMode => {
+                sandbox.pan_mode = !sandbox.pan_mode;
+            }
+            UiAction::ZoomOut => {
+                sandbox.pending_camera_cmd = Some(CameraCommand::ZoomOut);
+            }
+            UiAction::ResetZoom => {
+                sandbox.pending_camera_cmd = Some(CameraCommand::ResetZoom);
+            }
+            UiAction::ZoomIn => {
+                sandbox.pending_camera_cmd = Some(CameraCommand::ZoomIn);
+            }
+            UiAction::FitWorld => {
+                sandbox.pending_camera_cmd = Some(CameraCommand::FitWorld);
             }
         }
     }
@@ -931,6 +1012,10 @@ pub fn sync_hud(
                     || sandbox.show_dock
             }
             UiAction::OpenWorldCreator => false,
+            UiAction::TogglePanMode => sandbox.pan_mode,
+            UiAction::ZoomOut | UiAction::ResetZoom | UiAction::ZoomIn | UiAction::FitWorld => {
+                false
+            }
         };
 
         if active {
@@ -949,5 +1034,15 @@ pub fn sync_hud(
                 tc.0 = if active { TEXT_DARK } else { TEXT_MAIN };
             }
         }
+    }
+}
+
+pub fn sync_zoom_label(
+    sandbox: Res<SandboxRes>,
+    mut q: Query<&mut Text, With<ZoomPercentText>>,
+) {
+    if let Ok(mut t) = q.get_single_mut() {
+        let pct = (100.0 / sandbox.zoom_scale.max(0.05)).round() as u32;
+        **t = format!("{}%", pct);
     }
 }

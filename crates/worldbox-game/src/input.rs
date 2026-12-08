@@ -1,28 +1,133 @@
-use bevy::input::mouse::{MouseMotion, MouseWheel};
+use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use worldbox_core::{GodPower, World, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
-use crate::SandboxRes;
+use crate::{CameraCommand, SandboxRes};
 
-/// Camera pan (WASD / Arrows / Right-drag / Middle-drag), zoom (Mouse wheel / +/-),
-/// and quick hotkeys (Space = pause, 1/2/3 = speed, B = borders, G = new world).
+#[inline]
+fn tile_to_world_vec(tx: f32, ty: f32) -> Vec2 {
+    Vec2::new(
+        (tx / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W,
+        (0.5 - ty / WORLD_H as f32) * WORLD_SPRITE_H,
+    )
+}
+
+fn first_community_world_pos(world: &World) -> Vec2 {
+    if let Some(k) = world.kingdoms.iter().find(|k| k.alive) {
+        return tile_to_world_vec(k.capital.0 as f32 + 0.5, k.capital.1 as f32 + 0.5);
+    }
+    if !world.units.is_empty() {
+        let count = world.units.len().min(7);
+        let mut sx = 0.0f32;
+        let mut sy = 0.0f32;
+        for u in world.units.iter().take(count) {
+            sx += u.x;
+            sy += u.y;
+        }
+        return tile_to_world_vec(sx / count as f32, sy / count as f32);
+    }
+    Vec2::ZERO
+}
+
+fn apply_zoom_at_cursor(
+    cam_tf: &mut Transform,
+    proj: &mut OrthographicProjection,
+    camera: &Camera,
+    cam_g: &GlobalTransform,
+    cursor_opt: Option<Vec2>,
+    target_scale: f32,
+) {
+    let old_scale = proj.scale;
+    let new_scale = target_scale.clamp(0.18, 2.20);
+    if (new_scale - old_scale).abs() < f32::EPSILON {
+        return;
+    }
+    if let Some(cursor) = cursor_opt {
+        if let Ok(before) = camera.viewport_to_world_2d(cam_g, cursor) {
+            let ratio = new_scale / old_scale;
+            let offset = before - cam_tf.translation.truncate();
+            let new_pos = before - offset * ratio;
+            cam_tf.translation.x = new_pos.x;
+            cam_tf.translation.y = new_pos.y;
+        }
+    }
+    proj.scale = new_scale;
+}
+
+/// Camera controls: initial focus on first community + Excalidraw-style panning & zoom
+/// (Left-drag in Hand/Inspect/Space+Drag, Right/Middle-drag anytime, 2-finger trackpad scroll,
+/// pinch/Ctrl+scroll/mouse-wheel cursor-anchored zoom, +/-/0/H/P/WASD/Arrows).
 pub fn camera_controls(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    ui_buttons: Query<&Interaction, With<Button>>,
     mut wheel: EventReader<MouseWheel>,
     mut motion: EventReader<MouseMotion>,
     mut sandbox: ResMut<SandboxRes>,
-    mut cam_q: Query<(&mut Transform, &mut OrthographicProjection), With<Camera2d>>,
+    mut cam_q: Query<(&mut Transform, &mut OrthographicProjection, &Camera, &GlobalTransform), With<Camera2d>>,
 ) {
-    let Ok((mut cam_tf, mut proj)) = cam_q.get_single_mut() else {
+    let Ok((mut cam_tf, mut proj, camera, cam_g)) = cam_q.get_single_mut() else {
         return;
     };
 
+    let window_opt = windows.get_single().ok();
+    let cursor_opt = window_opt.and_then(|w| w.cursor_position());
+    let over_button = ui_buttons
+        .iter()
+        .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
+
+    // Focus slightly zoomed in on the first community whenever a new world is generated
+    if sandbox.pending_camera_focus {
+        let focus = first_community_world_pos(&sandbox.world);
+        cam_tf.translation.x = focus.x;
+        cam_tf.translation.y = focus.y;
+        proj.scale = 0.58;
+        sandbox.pending_camera_focus = false;
+    }
+
+    // UI toolbar camera commands (- / % / + / Fit)
+    if let Some(cmd) = sandbox.pending_camera_cmd.take() {
+        match cmd {
+            CameraCommand::ZoomIn => {
+                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, proj.scale * 0.80);
+            }
+            CameraCommand::ZoomOut => {
+                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, proj.scale * 1.25);
+            }
+            CameraCommand::ResetZoom => {
+                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, 1.0);
+            }
+            CameraCommand::FitWorld => {
+                cam_tf.translation.x = 0.0;
+                cam_tf.translation.y = 0.0;
+                proj.scale = 1.48;
+            }
+        }
+    }
+
     // Keyboard shortcuts
-    if keys.just_pressed(KeyCode::Space) {
+    if keys.just_pressed(KeyCode::KeyH) {
+        sandbox.pan_mode = !sandbox.pan_mode;
+    }
+    if keys.just_pressed(KeyCode::KeyP) {
         sandbox.sim_speed = if sandbox.sim_speed == 0 { 1 } else { 0 };
+    }
+    if keys.just_pressed(KeyCode::Space) {
+        sandbox.space_used_for_pan = false;
+    }
+    if keys.just_released(KeyCode::Space) {
+        if !sandbox.space_used_for_pan {
+            sandbox.sim_speed = if sandbox.sim_speed == 0 { 1 } else { 0 };
+        }
+        sandbox.space_used_for_pan = false;
+    }
+    if keys.just_pressed(KeyCode::Digit0) {
+        cam_tf.translation.x = 0.0;
+        cam_tf.translation.y = 0.0;
+        proj.scale = 1.48;
     }
     if keys.just_pressed(KeyCode::Digit1) {
         sandbox.sim_speed = 1;
@@ -38,27 +143,58 @@ pub fn camera_controls(
     }
     if keys.just_pressed(KeyCode::KeyG) {
         sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
-        sandbox.world =
-            World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
+        sandbox.world = World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
         sandbox.sim_speed = 1;
         sandbox.selected_unit = None;
         sandbox.selected_kingdom = None;
         sandbox.selected_tile = None;
+        sandbox.pending_camera_focus = true;
     }
 
-    // Zoom with wheel or +/-
-    let mut zoom_delta = 0.0f32;
+    // Wheel & Trackpad gestures (2-finger scroll pans; pinch/Ctrl+scroll or mouse wheel zooms at cursor)
+    let ctrl_or_cmd = keys.pressed(KeyCode::ControlLeft)
+        || keys.pressed(KeyCode::ControlRight)
+        || keys.pressed(KeyCode::SuperLeft)
+        || keys.pressed(KeyCode::SuperRight);
+
+    let mut wheel_zoom_mul = 1.0f32;
+    let mut wheel_pan = Vec2::ZERO;
     for ev in wheel.read() {
-        zoom_delta -= ev.y.signum() * 0.12;
+        match ev.unit {
+            MouseScrollUnit::Line => {
+                wheel_zoom_mul *= (1.0 - ev.y * 0.14).clamp(0.75, 1.35);
+            }
+            MouseScrollUnit::Pixel => {
+                if ctrl_or_cmd {
+                    wheel_zoom_mul *= (1.0 - ev.y * 0.012).clamp(0.75, 1.35);
+                } else {
+                    wheel_pan += Vec2::new(-ev.x, ev.y);
+                }
+            }
+        }
     }
-    if keys.pressed(KeyCode::Equal) || keys.pressed(KeyCode::NumpadAdd) {
-        zoom_delta -= time.delta_secs() * 1.4;
+    if wheel_pan != Vec2::ZERO {
+        cam_tf.translation.x += wheel_pan.x * proj.scale * 1.1;
+        cam_tf.translation.y += wheel_pan.y * proj.scale * 1.1;
     }
-    if keys.pressed(KeyCode::Minus) || keys.pressed(KeyCode::NumpadSubtract) {
-        zoom_delta += time.delta_secs() * 1.4;
+
+    // + / - keyboard zoom (both snappy tap and smooth hold)
+    let mut key_zoom_mul = 1.0f32;
+    if keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd) {
+        key_zoom_mul *= 0.84;
+    } else if keys.pressed(KeyCode::Equal) || keys.pressed(KeyCode::NumpadAdd) {
+        key_zoom_mul *= (1.0 - time.delta_secs() * 1.5).clamp(0.75, 1.0);
     }
-    if zoom_delta != 0.0 {
-        proj.scale = (proj.scale * (1.0 + zoom_delta)).clamp(0.18, 2.20);
+    if keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::NumpadSubtract) {
+        key_zoom_mul *= 1.19;
+    } else if keys.pressed(KeyCode::Minus) || keys.pressed(KeyCode::NumpadSubtract) {
+        key_zoom_mul *= (1.0 + time.delta_secs() * 1.5).clamp(1.0, 1.35);
+    }
+
+    let total_zoom_mul = wheel_zoom_mul * key_zoom_mul;
+    if (total_zoom_mul - 1.0).abs() > 0.0005 {
+        let target = proj.scale * total_zoom_mul;
+        apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, cursor_opt, target);
     }
 
     // Pan with WASD / Arrows
@@ -81,13 +217,34 @@ pub fn camera_controls(
         cam_tf.translation.y += pan.normalize().y * speed;
     }
 
-    // Pan with Right or Middle mouse drag
+    // Mouse drag panning (Right/Middle anywhere, or Left-drag in Hand / Space+Drag / Inspect drag)
     let mut drag = Vec2::ZERO;
     for ev in motion.read() {
         drag += ev.delta;
     }
-    if (mouse.pressed(MouseButton::Right) || mouse.pressed(MouseButton::Middle)) && drag != Vec2::ZERO
-    {
+
+    if mouse.just_pressed(MouseButton::Left) && !over_button {
+        sandbox.left_drag_origin = cursor_opt;
+        sandbox.left_drag_panning = sandbox.pan_mode || keys.pressed(KeyCode::Space);
+    }
+    if mouse.pressed(MouseButton::Left) && sandbox.left_drag_origin.is_some() {
+        if sandbox.pan_mode || keys.pressed(KeyCode::Space) {
+            sandbox.left_drag_panning = true;
+            if keys.pressed(KeyCode::Space) {
+                sandbox.space_used_for_pan = true;
+            }
+        } else if sandbox.active_power == GodPower::Inspect && !sandbox.left_drag_panning {
+            if let (Some(orig), Some(cur)) = (sandbox.left_drag_origin, cursor_opt) {
+                if orig.distance(cur) >= 6.0 {
+                    sandbox.left_drag_panning = true;
+                }
+            }
+        }
+    }
+
+    let left_panning = mouse.pressed(MouseButton::Left) && sandbox.left_drag_panning;
+    let right_mid_panning = mouse.pressed(MouseButton::Right) || mouse.pressed(MouseButton::Middle);
+    if (left_panning || right_mid_panning) && drag != Vec2::ZERO {
         cam_tf.translation.x -= drag.x * proj.scale;
         cam_tf.translation.y += drag.y * proj.scale;
     }
@@ -95,39 +252,58 @@ pub fn camera_controls(
     // Keep camera reasonably anchored near the world
     cam_tf.translation.x = cam_tf.translation.x.clamp(-WORLD_SPRITE_W * 0.55, WORLD_SPRITE_W * 0.55);
     cam_tf.translation.y = cam_tf.translation.y.clamp(-WORLD_SPRITE_H * 0.55, WORLD_SPRITE_H * 0.55);
+    sandbox.zoom_scale = proj.scale;
 }
 
 /// Maps mouse clicks/drags on the open world to GodPower painting or Unit/Kingdom inspection.
 pub fn map_pointer_input(
     mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window>,
     camera_q: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
-    ui_interactions: Query<&Interaction, With<Node>>,
+    ui_buttons: Query<&Interaction, With<Button>>,
     mut sandbox: ResMut<SandboxRes>,
 ) {
-    // Ignore pointer over any interactive UI button/panel
-    let over_ui = ui_interactions
+    let over_ui = ui_buttons
         .iter()
         .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
 
+    let clear_drag_if_released = |sandbox: &mut SandboxRes| {
+        if !mouse.pressed(MouseButton::Left) {
+            sandbox.left_drag_origin = None;
+            sandbox.left_drag_panning = false;
+        }
+    };
+
+    if sandbox.pan_mode || keys.pressed(KeyCode::Space) || sandbox.left_drag_panning {
+        sandbox.hover_tile = None;
+        clear_drag_if_released(&mut sandbox);
+        return;
+    }
+
     let (Ok(window), Ok((camera, cam_tf))) = (windows.get_single(), camera_q.get_single()) else {
         sandbox.hover_tile = None;
+        clear_drag_if_released(&mut sandbox);
         return;
     };
 
     let Some(cursor) = window.cursor_position() else {
         sandbox.hover_tile = None;
+        clear_drag_if_released(&mut sandbox);
         return;
     };
 
-    // Guard top HUD & bottom dock safe zones so clicking dock never paints terrain underneath
-    if over_ui || cursor.y < 60.0 || cursor.y > window.height() - 130.0 {
+    let top_guard = if sandbox.show_top_bar { 76.0 } else { 36.0 };
+    let bot_guard = if sandbox.show_dock { 126.0 } else { 42.0 };
+    if over_ui || cursor.y < top_guard || cursor.y > window.height() - bot_guard {
         sandbox.hover_tile = None;
+        clear_drag_if_released(&mut sandbox);
         return;
     }
 
     let Ok(world_pos) = camera.viewport_to_world_2d(cam_tf, cursor) else {
         sandbox.hover_tile = None;
+        clear_drag_if_released(&mut sandbox);
         return;
     };
 
@@ -135,6 +311,7 @@ pub fn map_pointer_input(
     let norm_y = (WORLD_SPRITE_H * 0.5 - world_pos.y) / WORLD_SPRITE_H;
     if !(0.0..1.0).contains(&norm_x) || !(0.0..1.0).contains(&norm_y) {
         sandbox.hover_tile = None;
+        clear_drag_if_released(&mut sandbox);
         return;
     }
 
@@ -143,13 +320,36 @@ pub fn map_pointer_input(
     sandbox.hover_tile = Some((gx, gy));
 
     let power = sandbox.active_power;
+    if power == GodPower::Inspect {
+        // Trigger inspect on clean short click release (so left-drags pan smoothly without inspecting)
+        let clean_click = mouse.just_released(MouseButton::Left)
+            && sandbox.left_drag_origin.is_some()
+            && !sandbox.left_drag_panning;
+        if clean_click {
+            let uid = sandbox.world.find_unit_near(gx as f32 + 0.5, gy as f32 + 0.5, 4.0);
+            sandbox.selected_unit = uid;
+            sandbox.selected_tile = Some((gx, gy));
+            let owner = sandbox.world.owner[sandbox.world.idx(gx, gy)];
+            sandbox.selected_kingdom = if owner != 0 {
+                Some(owner)
+            } else {
+                uid.and_then(|id| {
+                    sandbox
+                        .world
+                        .units
+                        .iter()
+                        .find(|u| u.id == id)
+                        .and_then(|u| u.kingdom_id)
+                })
+            };
+        }
+        clear_drag_if_released(&mut sandbox);
+        return;
+    }
+
     let is_single_click_power = matches!(
         power,
-        GodPower::Inspect
-            | GodPower::Meteor
-            | GodPower::Lightning
-            | GodPower::SpiteWar
-            | GodPower::SupplyCrate
+        GodPower::Meteor | GodPower::Lightning | GodPower::SpiteWar | GodPower::SupplyCrate
     );
 
     let trigger = if is_single_click_power {
@@ -159,37 +359,17 @@ pub fn map_pointer_input(
             || (mouse.pressed(MouseButton::Left) && sandbox.paint_cooldown <= 0.0)
     };
 
-    if !trigger {
-        return;
-    }
-
-    if power == GodPower::Inspect {
-        let uid = sandbox.world.find_unit_near(gx as f32 + 0.5, gy as f32 + 0.5, 4.0);
-        sandbox.selected_unit = uid;
-        sandbox.selected_tile = Some((gx, gy));
-        let owner = sandbox.world.owner[sandbox.world.idx(gx, gy)];
-        sandbox.selected_kingdom = if owner != 0 {
-            Some(owner)
-        } else {
-            uid.and_then(|id| {
-                sandbox
-                    .world
-                    .units
-                    .iter()
-                    .find(|u| u.id == id)
-                    .and_then(|u| u.kingdom_id)
-            })
+    if trigger {
+        let radius = sandbox.brush_radius;
+        sandbox.world.apply_power(power, gx, gy, radius);
+        sandbox.paint_cooldown = match power {
+            GodPower::SpawnHuman
+            | GodPower::SpawnElf
+            | GodPower::SpawnOrc
+            | GodPower::SpawnDwarf => 0.16,
+            _ => 0.04,
         };
-        return;
     }
 
-    let radius = sandbox.brush_radius;
-    sandbox.world.apply_power(power, gx, gy, radius);
-    sandbox.paint_cooldown = match power {
-        GodPower::SpawnHuman
-        | GodPower::SpawnElf
-        | GodPower::SpawnOrc
-        | GodPower::SpawnDwarf => 0.16,
-        _ => 0.04,
-    };
+    clear_drag_if_released(&mut sandbox);
 }

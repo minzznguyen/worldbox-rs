@@ -46,6 +46,14 @@ pub enum PowerTab {
     Disasters,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraCommand {
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    FitWorld,
+}
+
 #[derive(Resource)]
 pub struct SandboxRes {
     pub world: World,
@@ -66,6 +74,13 @@ pub struct SandboxRes {
     pub show_chat: bool,
     pub show_inspector: bool,
     pub show_dock: bool,
+    pub pan_mode: bool,
+    pub zoom_scale: f32,
+    pub pending_camera_focus: bool,
+    pub pending_camera_cmd: Option<CameraCommand>,
+    pub left_drag_origin: Option<Vec2>,
+    pub left_drag_panning: bool,
+    pub space_used_for_pan: bool,
 }
 
 impl Default for SandboxRes {
@@ -90,6 +105,13 @@ impl Default for SandboxRes {
             show_chat: true,
             show_inspector: true,
             show_dock: true,
+            pan_mode: false,
+            zoom_scale: 0.58,
+            pending_camera_focus: true,
+            pending_camera_cmd: None,
+            left_drag_origin: None,
+            left_drag_panning: false,
+            space_used_for_pan: false,
         }
     }
 }
@@ -137,6 +159,7 @@ fn main() {
                 render::draw_effects_and_gizmos,
                 chat::position_floating_bubble,
                 ui::sync_hud,
+                ui::sync_zoom_label,
             )
                 .chain(),
         )
