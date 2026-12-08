@@ -5009,8 +5009,18 @@ mod tests {
     fn meteor_blasts_lava_crater_and_spite_starts_war() {
         let mut world = World::generate(99);
         world.apply_power(GodPower::RaiseLand, 80, 50, 20);
-        world.found_kingdom(Race::Human, 68, 50);
-        world.found_kingdom(Race::Orc, 92, 50);
+        let ka = world.found_kingdom(Race::Human, 68, 50);
+        let kb = world.found_kingdom(Race::Orc, 92, 50);
+        if let Some(uid) = world.spawn_unit(Race::Human, 68.0, 50.0, Traits(Traits::IMMORTAL)) {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+                u.kingdom_id = Some(ka);
+            }
+        }
+        if let Some(uid) = world.spawn_unit(Race::Orc, 92.0, 50.0, Traits(Traits::IMMORTAL)) {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+                u.kingdom_id = Some(kb);
+            }
+        }
         for _ in 0..180 {
             world.tick();
         }
@@ -5186,6 +5196,7 @@ mod tests {
             .unwrap();
         if let Some(u) = world3.units.iter_mut().find(|u| u.id == wb_id) {
             u.inventory.equip(ItemKind::WaterBucket);
+            u.action_cooldown = 0;
             u.target_x = 85.0;
             u.target_y = 50.0;
         }
