@@ -239,9 +239,9 @@ fn draw_terrain_16x16(
         TileKind::Sand => {
             fill_textured(px, th.sand, 3);
             // Warm pebble & shell speckles
-            for i in 0..4 {
-                let sx = (h.wrapping_shr(i * 4) + i * 3) % 14 + 1;
-                let sy = (h.wrapping_shr(i * 4 + 2) + i * 5) % 14 + 1;
+            for i in 0..4usize {
+                let sx = (h.wrapping_shr((i * 4) as u32) + i * 3) % 14 + 1;
+                let sy = (h.wrapping_shr((i * 4 + 2) as u32) + i * 5) % 14 + 1;
                 set(px, sx, sy, shade(th.sand, -18));
                 if i == 0 && (h & 31) == 0 {
                     set(px, sx + 1, sy, [248, 240, 224]); // seashell
@@ -251,9 +251,9 @@ fn draw_terrain_16x16(
         TileKind::Plains => {
             fill_textured(px, th.plains, 2);
             // Crisp grass tufts
-            for i in 0..4 {
-                let sx = (h.wrapping_shr(i * 3) + i * 4) % 13 + 1;
-                let sy = (h.wrapping_shr(i * 5 + 1) + i * 3) % 13 + 2;
+            for i in 0..4usize {
+                let sx = (h.wrapping_shr((i * 3) as u32) + i * 4) % 13 + 1;
+                let sy = (h.wrapping_shr((i * 5 + 1) as u32) + i * 3) % 13 + 2;
                 set(px, sx, sy, shade(th.plains, 18));
                 set(px, sx, sy - 1, shade(th.plains, 10));
                 set(px, sx + 1, sy, shade(th.plains, -14));
@@ -362,9 +362,9 @@ fn draw_terrain_16x16(
         }
         TileKind::Scorched => {
             fill_textured(px, [54, 48, 44], 3);
-            for i in 0..4 {
-                let sx = (h.wrapping_shr(i * 3) + i * 4) % 13 + 1;
-                let sy = (h.wrapping_shr(i * 4 + 1) + i * 3) % 13 + 1;
+            for i in 0..4usize {
+                let sx = (h.wrapping_shr((i * 3) as u32) + i * 4) % 13 + 1;
+                let sy = (h.wrapping_shr((i * 4 + 1) as u32) + i * 3) % 13 + 1;
                 set(px, sx, sy, [30, 26, 24]);
                 set(px, sx + 1, sy + 1, [74, 58, 48]);
             }
