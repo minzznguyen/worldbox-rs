@@ -2,803 +2,419 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use worldbox_core::{AttackAnim, AttackAnimKind, BuildingKind, TileKind, Traits, WORLD_H, WORLD_W};
+use worldbox_core::{AttackAnimKind, BuildingKind, TileKind, WORLD_H, WORLD_W};
 
-use crate::chat::ChatRes;
+use crate::pixel_art::{self, is_animated_tile};
 use crate::SandboxRes;
 
-pub const PX_PER_TILE: usize = 3;
-pub const TEX_W: usize = WORLD_W * PX_PER_TILE; // 480
-pub const TEX_H: usize = WORLD_H * PX_PER_TILE; // 300
-pub const WORLD_SPRITE_W: f32 = 960.0;
-pub const WORLD_SPRITE_H: f32 = 600.0;
+pub const PX_PER_TILE: usize = pixel_art::PX_PER_TILE; // 16x16 per tile (2560x1600 total)
+pub const WORLD_SPRITE_W: f32 = 1600.0;
+pub const WORLD_SPRITE_H: f32 = 1000.0;
+
+const CHUNK_COLS: usize = 8;
+const CHUNK_ROWS: usize = 4;
+const CHUNK_TILES_W: usize = WORLD_W / CHUNK_COLS; // 20 tiles
+const CHUNK_TILES_H: usize = WORLD_H / CHUNK_ROWS; // 25 tiles
+const CHUNK_PX_W: usize = CHUNK_TILES_W * PX_PER_TILE; // 320 px
+const CHUNK_PX_H: usize = CHUNK_TILES_H * PX_PER_TILE; // 400 px
+const CHUNK_WORLD_W: f32 = WORLD_SPRITE_W / CHUNK_COLS as f32; // 200.0
+const CHUNK_WORLD_H: f32 = WORLD_SPRITE_H / CHUNK_ROWS as f32; // 250.0
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TileSig {
+    pub tile: TileKind,
+    pub building: BuildingKind,
+    pub damaged: bool,
+    pub owner: u32,
+    pub on_fire: bool,
+    pub border_mask: u8,
+    pub wall_mask: u8,
+}
+
+impl TileSig {
+    fn empty() -> Self {
+        Self {
+            tile: TileKind::DeepOcean,
+            building: BuildingKind::None,
+            damaged: false,
+            owner: 0,
+            on_fire: false,
+            border_mask: 0,
+            wall_mask: 0,
+        }
+    }
+}
 
 #[derive(Resource)]
 pub struct WorldCanvasRes {
-    pub image_handle: Handle<Image>,
+    pub chunks: Vec<Handle<Image>>,
+    pub tile_cache: Vec<TileSig>,
+    pub last_anim_tick: usize,
+    pub last_seed: u64,
+    pub last_show_borders: bool,
+    pub last_theme_plains: [u8; 3],
+    pub force_full_redraw: bool,
 }
 
 pub fn setup_world_canvas(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.spawn((
         Camera2d,
         OrthographicProjection {
-            scale: 0.92,
+            scale: 1.48,
             ..OrthographicProjection::default_2d()
         },
     ));
 
-    let mut image = Image::new_fill(
-        Extent3d {
-            width: TEX_W as u32,
-            height: TEX_H as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        &[22, 75, 128, 255],
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::nearest();
-    let handle = images.add(image);
+    let mut chunks = Vec::with_capacity(CHUNK_COLS * CHUNK_ROWS);
+    for cy in 0..CHUNK_ROWS {
+        for cx in 0..CHUNK_COLS {
+            let mut image = Image::new_fill(
+                Extent3d {
+                    width: CHUNK_PX_W as u32,
+                    height: CHUNK_PX_H as u32,
+                    depth_or_array_layers: 1,
+                },
+                TextureDimension::D2,
+                &[20, 68, 118, 255],
+                TextureFormat::Rgba8UnormSrgb,
+                RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+            );
+            image.sampler = ImageSampler::nearest();
+            let handle = images.add(image);
 
-    commands.spawn((
-        Sprite {
-            image: handle.clone(),
-            custom_size: Some(Vec2::new(WORLD_SPRITE_W, WORLD_SPRITE_H)),
-            ..default()
-        },
-        Transform::from_xyz(0.0, 0.0, 0.0),
-    ));
+            let wx = -WORLD_SPRITE_W * 0.5 + (cx as f32 + 0.5) * CHUNK_WORLD_W;
+            let wy = WORLD_SPRITE_H * 0.5 - (cy as f32 + 0.5) * CHUNK_WORLD_H;
+            commands.spawn((
+                Sprite {
+                    image: handle.clone(),
+                    custom_size: Some(Vec2::new(CHUNK_WORLD_W, CHUNK_WORLD_H)),
+                    ..default()
+                },
+                Transform::from_xyz(wx, wy, 0.0),
+            ));
+            chunks.push(handle);
+        }
+    }
 
     commands.insert_resource(WorldCanvasRes {
-        image_handle: handle,
+        chunks,
+        tile_cache: vec![TileSig::empty(); WORLD_W * WORLD_H],
+        last_anim_tick: usize::MAX,
+        last_seed: u64::MAX,
+        last_show_borders: true,
+        last_theme_plains: [0, 0, 0],
+        force_full_redraw: true,
     });
 }
 
-/// Renders terrain, animated water shimmer, forests, kingdom borders, buildings, fire,
-/// units with trait indicators, blast shockwaves, and cursor brush ring directly into GPU pixels.
+#[inline]
+fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
+    Vec2::new(
+        (tx / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W,
+        (0.5 - ty / WORLD_H as f32) * WORLD_SPRITE_H,
+    )
+}
+
+#[inline]
+fn rgb_color(c: [u8; 3]) -> Color {
+    Color::srgb(c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0)
+}
+
+fn draw_gizmo_ring(gizmos: &mut Gizmos, center: Vec2, radius: f32, segments: usize, color: Color) {
+    let segs = segments.max(12);
+    let mut pts = Vec::with_capacity(segs + 1);
+    for s in 0..=segs {
+        let a = (s as f32 / segs as f32) * std::f32::consts::TAU;
+        pts.push(center + Vec2::new(a.cos() * radius, a.sin() * radius));
+    }
+    gizmos.linestrip_2d(pts, color);
+}
+
+#[inline]
+fn compute_tile_sig(
+    world: &worldbox_core::World,
+    show_borders: bool,
+    x: usize,
+    y: usize,
+    idx: usize,
+) -> TileSig {
+    let tile = world.tiles[idx];
+    let building = world.buildings[idx];
+    let owner = world.owner[idx];
+    let fire = world.fire[idx];
+    let damaged = building != BuildingKind::None
+        && building.max_hp() > 0
+        && world.building_hp[idx] < building.max_hp() / 2;
+    let border_mask = if show_borders && owner != 0 {
+        let mut m = 0u8;
+        if x == 0 || world.owner[idx - 1] != owner {
+            m |= 1;
+        }
+        if x + 1 >= WORLD_W || world.owner[idx + 1] != owner {
+            m |= 2;
+        }
+        if y == 0 || world.owner[idx - WORLD_W] != owner {
+            m |= 4;
+        }
+        if y + 1 >= WORLD_H || world.owner[idx + WORLD_W] != owner {
+            m |= 8;
+        }
+        m
+    } else {
+        0
+    };
+    let wall_mask = if building == BuildingKind::Wall {
+        let mut m = 0u8;
+        if x > 0 && world.buildings[idx - 1] == BuildingKind::Wall {
+            m |= 1;
+        }
+        if x + 1 < WORLD_W && world.buildings[idx + 1] == BuildingKind::Wall {
+            m |= 2;
+        }
+        if y > 0 && world.buildings[idx - WORLD_W] == BuildingKind::Wall {
+            m |= 4;
+        }
+        if y + 1 < WORLD_H && world.buildings[idx + WORLD_W] == BuildingKind::Wall {
+            m |= 8;
+        }
+        m
+    } else {
+        0
+    };
+    TileSig {
+        tile,
+        building,
+        damaged,
+        owner,
+        on_fire: fire > 0,
+        border_mask,
+        wall_mask,
+    }
+}
+
+/// Incrementally updates only dirty or animated 16x16 tiles across the 32 terrain chunks.
 pub fn update_world_texture(
     time: Res<Time>,
     sandbox: Res<SandboxRes>,
-    chat: Res<ChatRes>,
-    canvas: Res<WorldCanvasRes>,
+    mut canvas: ResMut<WorldCanvasRes>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let Some(img) = images.get_mut(&canvas.image_handle) else {
-        return;
-    };
-    let data = &mut img.data;
     let world = &sandbox.world;
     let anim_tick = (time.elapsed_secs() * 5.0) as usize;
+    let anim_changed = anim_tick != canvas.last_anim_tick;
 
-    // Lookup table for kingdom colors (fast O(1) per tile)
-    let mut k_colors: Vec<[u8; 3]> = vec![[0, 0, 0]; 32];
+    let full_redraw = canvas.force_full_redraw
+        || canvas.last_seed != world.seed
+        || canvas.last_show_borders != sandbox.show_borders
+        || canvas.last_theme_plains != sandbox.theme.plains;
+
+    let mut k_colors: Vec<[u8; 3]> = vec![[220, 220, 220]; 32];
     for k in &world.kingdoms {
         if k.alive && (k.id as usize) < k_colors.len() {
             k_colors[k.id as usize] = k.color;
         }
     }
 
-    // 1. Render base terrain, foliage details, territory borders, buildings, and fire
-    for y in 0..WORLD_H {
-        for x in 0..WORLD_W {
-            let idx = y * WORLD_W + x;
-            let tile = world.tiles[idx];
-            let building = world.buildings[idx];
-            let owner = world.owner[idx];
-            let fire = world.fire[idx];
+    for cy in 0..CHUNK_ROWS {
+        for cx in 0..CHUNK_COLS {
+            let chunk_idx = cy * CHUNK_COLS + cx;
+            let tx0 = cx * CHUNK_TILES_W;
+            let ty0 = cy * CHUNK_TILES_H;
 
-            // Deterministic subtle grain per tile
-            let grain = ((x.wrapping_mul(37) ^ y.wrapping_mul(73)) & 7) as i16 - 3;
+            let mut any_dirty = full_redraw;
+            if !any_dirty {
+                'scan: for ly in 0..CHUNK_TILES_H {
+                    let y = ty0 + ly;
+                    for lx in 0..CHUNK_TILES_W {
+                        let x = tx0 + lx;
+                        let idx = y * WORLD_W + x;
+                        let tile = world.tiles[idx];
+                        let building = world.buildings[idx];
+                        let fire = world.fire[idx];
+                        if anim_changed && is_animated_tile(tile, building, fire) {
+                            any_dirty = true;
+                            break 'scan;
+                        }
+                        let sig = compute_tile_sig(world, sandbox.show_borders, x, y, idx);
+                        if sig != canvas.tile_cache[idx] {
+                            any_dirty = true;
+                            break 'scan;
+                        }
+                    }
+                }
+            }
 
-            let th = &sandbox.theme;
-            let mut base = match tile {
-                TileKind::DeepOcean => {
-                    let shimmer = if ((x + y + anim_tick) % 19) == 0 { 10 } else { 0 };
-                    [
-                        th.deep_water[0].saturating_add(shimmer),
-                        th.deep_water[1].saturating_add(shimmer),
-                        th.deep_water[2].saturating_add(shimmer),
-                    ]
-                }
-                TileKind::ShallowWater => {
-                    let shimmer = if ((x * 2 + y + anim_tick) % 13) == 0 { 14 } else { 0 };
-                    [
-                        th.shallow_water[0].saturating_add(shimmer),
-                        th.shallow_water[1].saturating_add(shimmer),
-                        th.shallow_water[2].saturating_add(shimmer),
-                    ]
-                }
-                TileKind::Sand => [
-                    clamp_u8(th.sand[0] as i16 + grain * 2),
-                    clamp_u8(th.sand[1] as i16 + grain * 2),
-                    clamp_u8(th.sand[2] as i16 + grain),
-                ],
-                TileKind::Plains => [
-                    clamp_u8(th.plains[0] as i16 + grain * 2),
-                    clamp_u8(th.plains[1] as i16 + grain * 2),
-                    clamp_u8(th.plains[2] as i16 + grain),
-                ],
-                TileKind::Forest => [
-                    clamp_u8(th.forest[0] as i16 + grain),
-                    clamp_u8(th.forest[1] as i16 + grain * 2),
-                    clamp_u8(th.forest[2] as i16 + grain),
-                ],
-                TileKind::Hills => [
-                    clamp_u8(th.hills[0] as i16 + grain * 2),
-                    clamp_u8(th.hills[1] as i16 + grain * 2),
-                    clamp_u8(th.hills[2] as i16 + grain * 2),
-                ],
-                TileKind::Mountain => [
-                    clamp_u8(th.mountain[0] as i16 + grain * 2),
-                    clamp_u8(th.mountain[1] as i16 + grain * 2),
-                    clamp_u8(th.mountain[2] as i16 + grain * 2),
-                ],
-                TileKind::Lava => {
-                    let pulse = ((x + y + anim_tick * 2) % 4) as u8 * 18;
-                    [255, 86 + pulse, 18]
-                }
-                TileKind::Scorched => [
-                    clamp_u8(56 + grain),
-                    clamp_u8(50 + grain),
-                    clamp_u8(46 + grain),
-                ],
-                TileKind::Farmland => [
-                    clamp_u8(196 + grain),
-                    clamp_u8(164 + grain),
-                    clamp_u8(72 + grain),
-                ],
-                // 10 Minecraft-inspired elements
-                TileKind::CoalOre => [
-                    clamp_u8(116 + grain * 2),
-                    clamp_u8(116 + grain * 2),
-                    clamp_u8(120 + grain * 2),
-                ],
-                TileKind::IronOre => [
-                    clamp_u8(124 + grain * 2),
-                    clamp_u8(120 + grain * 2),
-                    clamp_u8(118 + grain * 2),
-                ],
-                TileKind::DiamondOre => [
-                    clamp_u8(98 + grain * 2),
-                    clamp_u8(108 + grain * 2),
-                    clamp_u8(122 + grain * 2),
-                ],
-                TileKind::RedstoneOre => [
-                    clamp_u8(112 + grain * 2),
-                    clamp_u8(102 + grain * 2),
-                    clamp_u8(106 + grain * 2),
-                ],
-                TileKind::Obsidian => [
-                    clamp_u8(34 + grain),
-                    clamp_u8(22 + grain),
-                    clamp_u8(54 + grain * 2),
-                ],
-                TileKind::TNT => [210, 48, 36],
-                TileKind::Ice => {
-                    let glint = if ((x + y + anim_tick) % 17) == 0 { 16 } else { 0 };
-                    [
-                        clamp_u8(152 + glint + grain),
-                        clamp_u8(214 + glint + grain),
-                        clamp_u8(246 + grain),
-                    ]
-                }
-                TileKind::Clay => [
-                    clamp_u8(154 + grain * 2),
-                    clamp_u8(164 + grain * 2),
-                    clamp_u8(178 + grain * 2),
-                ],
-                TileKind::Netherrack => [
-                    clamp_u8(124 + grain * 3),
-                    clamp_u8(46 + grain * 2),
-                    clamp_u8(46 + grain * 2),
-                ],
-                TileKind::Glowstone => {
-                    let pulse = (((x + y + anim_tick) % 4) as i16) * 8;
-                    [
-                        clamp_u8(242 + pulse / 2),
-                        clamp_u8(194 + pulse),
-                        clamp_u8(88 + pulse),
-                    ]
-                }
+            if !any_dirty {
+                continue;
+            }
+
+            let Some(img) = images.get_mut(&canvas.chunks[chunk_idx]) else {
+                continue;
             };
+            let buf = &mut img.data;
 
-            // Kingdom territory tint & edge border
-            let mut is_border = false;
-            let mut border_col = [255u8; 3];
-            if sandbox.show_borders && owner != 0 && (owner as usize) < k_colors.len() {
-                let kc = k_colors[owner as usize];
-                border_col = kc;
-                base = blend_rgb(base, kc, 0.22);
-                let left_diff = x == 0 || world.owner[idx - 1] != owner;
-                let right_diff = x + 1 >= WORLD_W || world.owner[idx + 1] != owner;
-                let up_diff = y == 0 || world.owner[idx - WORLD_W] != owner;
-                let down_diff = y + 1 >= WORLD_H || world.owner[idx + WORLD_W] != owner;
-                is_border = left_diff || right_diff || up_diff || down_diff;
-            }
+            for ly in 0..CHUNK_TILES_H {
+                let y = ty0 + ly;
+                for lx in 0..CHUNK_TILES_W {
+                    let x = tx0 + lx;
+                    let idx = y * WORLD_W + x;
+                    let sig = compute_tile_sig(world, sandbox.show_borders, x, y, idx);
+                    let fire = world.fire[idx];
 
-            // Fill 3x3 pixel block
-            let px0 = x * PX_PER_TILE;
-            let py0 = y * PX_PER_TILE;
-            for sy in 0..PX_PER_TILE {
-                for sx in 0..PX_PER_TILE {
-                    let mut col = base;
-
-                    // Crisp micro-tile details
-                    match tile {
-                        TileKind::Forest => {
-                            if sx == 1 && sy == 0 {
-                                col = blend_rgb(th.forest, th.accent, 0.25); // sunlit canopy crown
-                            } else if sx == 1 && sy == 2 {
-                                col = [
-                                    (th.hills[0] as u16 * 2 / 3) as u8,
-                                    (th.hills[1] as u16 / 2) as u8,
-                                    (th.hills[2] as u16 / 3) as u8,
-                                ]; // tree trunk
-                            } else if (sx == 0 || sx == 2) && sy == 1 {
-                                col = [
-                                    th.forest[0].saturating_sub(18),
-                                    th.forest[1].saturating_sub(24),
-                                    th.forest[2].saturating_sub(14),
-                                ]; // deep foliage
-                            }
-                        }
-                        TileKind::Mountain => {
-                            if sy == 0 && sx == 1 {
-                                col = th.accent; // theme snow/ember/crystal peak
-                            } else if sy == 1 && (sx == 0 || sx == 2) {
-                                col = blend_rgb(th.mountain, th.accent, 0.22);
-                            }
-                        }
-                        TileKind::Farmland => {
-                            if sy == 1 {
-                                col = [156, 124, 52]; // crop furrow
-                            }
-                        }
-                        TileKind::CoalOre => {
-                            if (sx == 1 && sy == 1) || (sx == 0 && sy == 2) || (sx == 2 && sy == 0) {
-                                col = [28, 28, 32]; // black coal flecks
-                            }
-                        }
-                        TileKind::IronOre => {
-                            if (sx == 1 && sy == 1) || (sx == 2 && sy == 0) || (sx == 0 && sy == 2) {
-                                col = [236, 192, 146]; // bright raw iron ore specks
-                            }
-                        }
-                        TileKind::DiamondOre => {
-                            if (sx == 1 && sy == 1) || (sx == 2 && sy == 0) {
-                                let sparkle = if (x + y + anim_tick) % 5 == 0 { 255 } else { 236 };
-                                col = [66, sparkle, 248]; // bright cyan diamond crystals
-                            }
-                        }
-                        TileKind::RedstoneOre => {
-                            if (sx == 1 && sy == 1) || (sx == 0 && sy == 0) || (sx == 2 && sy == 2) {
-                                let glow = if (x + y + anim_tick) % 3 == 0 { 255 } else { 215 };
-                                col = [glow, 32, 42]; // pulsing redstone dust
-                            }
-                        }
-                        TileKind::Obsidian => {
-                            if sx == 1 && sy == 0 {
-                                col = [74, 42, 114]; // volcanic purple sheen
-                            } else if sx == 2 && sy == 2 {
-                                col = [18, 12, 28];
-                            }
-                        }
-                        TileKind::TNT => {
-                            if sy == 1 {
-                                col = if sx == 1 { [56, 22, 22] } else { [242, 238, 230] };
-                            } else if sx == 1 {
-                                col = [176, 36, 28];
-                            }
-                        }
-                        TileKind::Ice => {
-                            if (sx == 0 && sy == 0) || (sx == 1 && sy == 1) {
-                                col = [212, 242, 255]; // frosted sheen
-                            }
-                        }
-                        TileKind::Netherrack => {
-                            if (sx == 0 && sy == 1) || (sx == 2 && sy == 0) {
-                                col = [86, 28, 28];
-                            }
-                        }
-                        TileKind::Glowstone => {
-                            if sx == 1 && sy == 1 {
-                                col = [255, 246, 176]; // luminous core
-                            } else if sx == 0 && sy == 2 {
-                                col = [184, 126, 44];
-                            }
-                        }
-                        _ => {}
-                    }
-
-                    // Buildings
-                    match building {
-                        BuildingKind::TownHall => {
-                            if sy == 0 {
-                                col = if owner != 0 && (owner as usize) < k_colors.len() {
-                                    k_colors[owner as usize]
-                                } else {
-                                    [240, 196, 56]
-                                };
-                            } else if sx == 1 && sy == 2 {
-                                col = [78, 52, 32]; // castle gate
-                            } else {
-                                col = [228, 220, 206]; // stone keep
-                            }
-                        }
-                        BuildingKind::House => {
-                            if sy == 0 {
-                                col = [184, 86, 54]; // terracotta roof
-                            } else {
-                                col = [212, 186, 146]; // timber wall
-                            }
-                        }
-                        BuildingKind::Watchtower => {
-                            col = if sy == 0 {
-                                [238, 210, 92]
-                            } else {
-                                [168, 166, 162]
-                            };
-                        }
-                        BuildingKind::OreDeposit => {
-                            if (sx == 1 && sy == 1) || (sx == 2 && sy == 0) {
-                                col = [245, 208, 76]; // gold ore glint
-                            }
-                        }
-                        BuildingKind::Forge => {
-                            if sx == 1 && sy == 1 {
-                                col = [255, 142, 38]; // glowing Minecraft furnace!
-                            } else if sy == 0 {
-                                col = [92, 96, 108]; // slate roof
-                            } else {
-                                col = [132, 134, 140]; // cobblestone forge walls
-                            }
-                        }
-                        BuildingKind::Barracks => {
-                            if sy == 0 {
-                                col = [208, 52, 52]; // crimson roof banner
-                            } else if sx == 1 && sy == 1 {
-                                col = [220, 228, 236]; // crossed steel blades
-                            } else {
-                                col = [138, 118, 98]; // timber/stone walls
-                            }
-                        }
-                        BuildingKind::CannonTower => {
-                            if sx == 1 && sy == 0 {
-                                col = if (x + y + anim_tick) % 3 == 0 {
-                                    [255, 68, 48] // redstone fuse spark
-                                } else {
-                                    [214, 52, 42]
-                                };
-                            } else if sy == 1 && (sx == 0 || sx == 2) {
-                                col = [32, 34, 40]; // heavy cannon barrel
-                            } else {
-                                col = [62, 66, 76]; // blackstone turret
-                            }
-                        }
-                        BuildingKind::WizardTower => {
-                            if sx == 1 && sy == 0 {
-                                col = if (x + y + anim_tick) % 2 == 0 {
-                                    [96, 238, 255] // arcane cyan crystal
-                                } else {
-                                    [218, 92, 255] // arcane magenta crystal
-                                };
-                            } else if sx == 1 && sy == 1 {
-                                col = [132, 82, 214];
-                            } else {
-                                col = [84, 52, 146]; // royal indigo spire
-                            }
-                        }
-                        BuildingKind::Wall => {
-                            let damaged = world.building_hp[idx] < BuildingKind::Wall.max_hp() / 2;
-                            if sy == 0 {
-                                col = if sx == 1 { [78, 82, 92] } else { [226, 228, 236] }; // bright stone battlements
-                            } else if damaged && ((sx == 1 && sy == 1) || (sx == 2 && sy == 2)) {
-                                col = [56, 50, 46]; // siege/dismantle crack
-                            } else if sy == 1 && sx == 1 {
-                                col = [126, 130, 140]; // stone masonry mortar
-                            } else if sy == 2 && owner != 0 && (owner as usize) < k_colors.len() {
-                                col = blend_rgb([168, 172, 180], k_colors[owner as usize], 0.50);
-                            } else {
-                                col = [184, 188, 196]; // crisp light-stone wall body
-                            }
-                        }
-                        BuildingKind::ArcherTower => {
-                            if sy == 0 {
-                                col = [158, 108, 56]; // wooden parapet
-                            } else if sx == 1 && sy == 1 {
-                                col = [42, 38, 34]; // arrow slit
-                            } else {
-                                col = [178, 172, 158]; // sandstone bastion
-                            }
-                        }
-                        BuildingKind::HealingShrine => {
-                            if sx == 1 && sy == 1 {
-                                col = if (x + y + anim_tick) % 2 == 0 {
-                                    [72, 242, 178] // emerald-cyan healing beacon
-                                } else {
-                                    [128, 255, 212]
-                                };
-                            } else if sy == 0 {
-                                col = [246, 212, 82]; // gold trim
-                            } else {
-                                col = [234, 238, 244]; // pale marble
-                            }
-                        }
-                        BuildingKind::RangersHideout => {
-                            if sy == 0 {
-                                col = [46, 148, 66]; // forest canopy roof
-                            } else if sx == 1 && sy == 1 {
-                                col = [94, 242, 124]; // emerald vine crystal
-                            } else {
-                                col = [102, 72, 42]; // dark oak base
-                            }
-                        }
-                        BuildingKind::MusketeerGarrison => {
-                            if sx == 1 && sy == 0 {
-                                col = [242, 206, 86]; // gold trim crest
-                            } else if sy == 0 {
-                                col = [52, 82, 152]; // navy roof
-                            } else if sx == 1 && sy == 1 {
-                                col = [34, 34, 42]; // rifle slit
-                            } else {
-                                col = [198, 186, 158]; // sandstone walls
-                            }
-                        }
-                        BuildingKind::HolyOrder => {
-                            if sx == 1 && (sy == 0 || sy == 1) {
-                                col = [255, 218, 72]; // golden paladin cross
-                            } else {
-                                col = [242, 242, 248]; // radiant white citadel
-                            }
-                        }
-                        BuildingKind::BarbarianHall => {
-                            if sy == 0 {
-                                col = if sx == 0 || sx == 2 {
-                                    [238, 228, 202] // horned roof tips
-                                } else {
-                                    [158, 56, 44] // crimson ridge
-                                };
-                            } else {
-                                col = [132, 92, 54]; // Nordic timber hall
-                            }
-                        }
-                        BuildingKind::ArcaneWizard => {
-                            if sx == 1 && sy == 0 {
-                                col = if (x + y + anim_tick) % 2 == 0 {
-                                    [226, 98, 255] // violet orb
-                                } else {
-                                    [255, 226, 255] // white flash core
-                                };
-                            } else {
-                                col = [58, 34, 108]; // obsidian-indigo spire
-                            }
-                        }
-                        BuildingKind::SorcererMage => {
-                            if sx == 1 && sy == 0 {
-                                col = if (x + y + anim_tick) % 2 == 0 {
-                                    [255, 168, 46] // amber hex flame
-                                } else {
-                                    [255, 226, 112]
-                                };
-                            } else if sy == 0 {
-                                col = [132, 46, 108]; // fiery purple roof
-                            } else {
-                                col = [76, 62, 82]; // dark stone
-                            }
-                        }
-                        BuildingKind::BigBertha => {
-                            if sx == 1 && sy == 0 {
-                                col = [238, 78, 42]; // giant mortar mouth
-                            } else if sy == 2 && (sx == 0 || sx == 2) {
-                                col = [224, 182, 72]; // brass rivets
-                            } else {
-                                col = [48, 50, 58]; // iron-blackened bunker
-                            }
-                        }
-                        BuildingKind::TeslaTower => {
-                            if sx == 1 && (sy == 0 || sy == 1) {
-                                col = if (x + y + anim_tick) % 2 == 0 {
-                                    [138, 246, 255] // crackling cyan coil
-                                } else {
-                                    [255, 255, 255] // electric white arc
-                                };
-                            } else {
-                                col = [124, 138, 158]; // steel pylon
-                            }
-                        }
-                        BuildingKind::None => {}
-                    }
-
-                    // Crisp 1px faction territory outline
-                    if is_border
-                        && ((sx == 0 && (x == 0 || world.owner[idx - 1] != owner))
-                            || (sx == 2 && (x + 1 >= WORLD_W || world.owner[idx + 1] != owner))
-                            || (sy == 0 && (y == 0 || world.owner[idx - WORLD_W] != owner))
-                            || (sy == 2 && (y + 1 >= WORLD_H || world.owner[idx + WORLD_W] != owner)))
+                    if full_redraw
+                        || sig != canvas.tile_cache[idx]
+                        || (anim_changed && is_animated_tile(sig.tile, sig.building, fire))
                     {
-                        col = blend_rgb(col, border_col, 0.78);
+                        canvas.tile_cache[idx] = sig;
+                        let border_col =
+                            k_colors.get(sig.owner as usize).copied().unwrap_or([220, 220, 220]);
+                        pixel_art::draw_tile_16x16(
+                            buf,
+                            CHUNK_PX_W,
+                            lx * PX_PER_TILE,
+                            ly * PX_PER_TILE,
+                            sig.tile,
+                            sig.building,
+                            sig.damaged,
+                            sig.owner,
+                            border_col,
+                            sig.border_mask,
+                            sig.wall_mask,
+                            fire,
+                            x,
+                            y,
+                            anim_tick,
+                            &sandbox.theme,
+                        );
                     }
-
-                    // Animated fire overlay
-                    if fire > 0 {
-                        let flicker = (x * 5 + y * 3 + anim_tick + sx + sy) % 3;
-                        col = match flicker {
-                            0 => [255, 236, 98],
-                            1 => [255, 128, 28],
-                            _ => [228, 56, 22],
-                        };
-                    }
-
-                    put_px(data, px0 + sx, py0 + sy, col);
                 }
             }
         }
     }
 
-    // 2. Render living units (crisp pixel sprites + trait halos + combat flashes)
-    for u in &world.units {
-        let cx = (u.x * PX_PER_TILE as f32) as i32;
-        let cy = (u.y * PX_PER_TILE as f32) as i32;
-        let head_col = if u.attack_flash > 0 {
-            [255, 255, 255]
-        } else {
-            u.race.color()
-        };
-        let tunic_col = if let Some(kid) = u.kingdom_id {
-            if (kid as usize) < k_colors.len() {
-                k_colors[kid as usize]
-            } else {
-                [210, 210, 210]
-            }
-        } else {
-            [180, 174, 164]
-        };
-
-        // Dark 1px outline/shadow beneath feet
-        put_px_i32(data, cx, cy + 2, [20, 20, 20]);
-        // Tunic body
-        put_px_i32(data, cx, cy + 1, tunic_col);
-        put_px_i32(data, cx - 1, cy + 1, tunic_col);
-        put_px_i32(data, cx + 1, cy + 1, tunic_col);
-        // Head
-        put_px_i32(data, cx, cy, head_col);
-
-        // Minecraft item pixel indicators (Diamond/Iron weapon, Shield, Torch)
-        if u.inventory.has_diamond_gear() {
-            put_px_i32(data, cx + 1, cy, [74, 244, 248]); // cyan diamond glint
-        } else if u.inventory.has_iron_gear() {
-            put_px_i32(data, cx + 1, cy, [218, 226, 236]); // steel iron glint
-        }
-        if u.inventory.has_shield() {
-            put_px_i32(data, cx - 1, cy, [186, 134, 72]); // oak & iron shield
-        }
-        if u.inventory.has_torch() {
-            put_px_i32(data, cx + 1, cy - 1, [255, 214, 74]); // warm torch flame
-        }
-
-        // Trait crown indicator (Gold = Genius/Blessed, Violet = Cursed/Stupid)
-        if u.traits.has(Traits::GENIUS) || u.traits.has(Traits::BLESSED) {
-            put_px_i32(data, cx, cy - 1, [255, 234, 96]);
-        } else if u.traits.has(Traits::CURSED) || u.traits.has(Traits::STUPID) {
-            put_px_i32(data, cx, cy - 1, [196, 102, 245]);
-        }
-
-        // Tiny pixel speech indicator above actively chatting civilian
-        if chat
-            .active_bubble
-            .as_ref()
-            .map(|b| b.speaker_id == u.id)
-            .unwrap_or(false)
-        {
-            for dx in -1..=1 {
-                put_px_i32(data, cx + dx, cy - 3, [255, 255, 245]);
-                put_px_i32(data, cx + dx, cy - 2, [255, 255, 245]);
-            }
-            put_px_i32(data, cx, cy - 1, [255, 255, 245]);
-        }
-
-        // Selected unit highlight ring
-        if sandbox.selected_unit == Some(u.id) {
-            for d in -2..=2 {
-                put_px_i32(data, cx + d, cy - 2, [255, 255, 255]);
-                put_px_i32(data, cx + d, cy + 3, [255, 255, 255]);
-                put_px_i32(data, cx - 2, cy + d, [255, 255, 255]);
-                put_px_i32(data, cx + 2, cy + d, [255, 255, 255]);
-            }
-        }
-    }
-
-    // 2b. Render live war attack animations (slashes, arrows, tracers, cannonballs, rays, lightning, axes)
-    draw_attack_anims(data, &world.attack_anims, anim_tick);
-
-    // 3. Render transient blast / spell shockwave rings
-    for b in &world.blasts {
-        let p = (b.age / b.duration).clamp(0.0, 1.0);
-        let r_px = (b.max_radius * p * PX_PER_TILE as f32).max(2.0);
-        let cx = b.x * PX_PER_TILE as f32;
-        let cy = b.y * PX_PER_TILE as f32;
-        let steps = (r_px * 6.5) as usize;
-        for s in 0..steps.max(16) {
-            let a = (s as f32 / steps.max(16) as f32) * std::f32::consts::TAU;
-            let px = (cx + a.cos() * r_px) as i32;
-            let py = (cy + a.sin() * r_px) as i32;
-            put_px_i32(data, px, py, b.color);
-            put_px_i32(data, px + 1, py, b.color);
-        }
-    }
-
-    // 4. Render hover brush preview ring
-    if let Some((hx, hy)) = sandbox.hover_tile {
-        let r_px = (sandbox.brush_radius.max(1) * PX_PER_TILE as i32) as f32;
-        let cx = (hx as f32 + 0.5) * PX_PER_TILE as f32;
-        let cy = (hy as f32 + 0.5) * PX_PER_TILE as f32;
-        let steps = (r_px * 5.0).max(20.0) as usize;
-        for s in 0..steps {
-            let a = (s as f32 / steps as f32) * std::f32::consts::TAU;
-            let px = (cx + a.cos() * r_px) as i32;
-            let py = (cy + a.sin() * r_px) as i32;
-            put_px_i32(data, px, py, [255, 255, 255]);
-        }
-    }
+    canvas.last_anim_tick = anim_tick;
+    canvas.last_seed = world.seed;
+    canvas.last_show_borders = sandbox.show_borders;
+    canvas.last_theme_plains = sandbox.theme.plains;
+    canvas.force_full_redraw = false;
 }
 
-fn draw_attack_anims(data: &mut [u8], anims: &[AttackAnim], anim_tick: usize) {
-    let scale = PX_PER_TILE as f32;
-    for a in anims {
+/// Renders war attack animations, blast rings, selected unit ring, and hover brush ring via GPU Gizmos.
+pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gizmos: Gizmos) {
+    let world = &sandbox.world;
+    let anim_tick = (time.elapsed_secs() * 5.0) as usize;
+    let tile_world = WORLD_SPRITE_W / WORLD_W as f32; // 10.0 world units per tile
+
+    // 1. Live war attack animations
+    for a in &world.attack_anims {
         let p = (a.age / a.duration.max(0.01)).clamp(0.0, 1.0);
-        let fx = a.from_x * scale;
-        let fy = a.from_y * scale;
-        let tx = a.to_x * scale;
-        let ty = a.to_y * scale;
-        let dx = tx - fx;
-        let dy = ty - fy;
-        let dist = (dx * dx + dy * dy).sqrt().max(0.1);
-        let nx = dx / dist;
-        let ny = dy / dist;
+        let from = tile_to_world(a.from_x, a.from_y);
+        let to = tile_to_world(a.to_x, a.to_y);
+        let d = to - from;
+        let dist = d.length().max(0.1);
+        let dir = d / dist;
+        let perp = Vec2::new(-dir.y, dir.x);
+        let col = rgb_color(a.color);
 
         match a.kind {
             AttackAnimKind::SwordSlash => {
-                // Dynamic sweeping arc across the clash midpoint
-                let mx = fx + dx * 0.65;
-                let my = fy + dy * 0.65;
-                let base_ang = dy.atan2(dx);
+                let mid = from + d * 0.65;
+                let base_ang = d.y.atan2(d.x);
                 let sweep = -1.15 + p * 2.3;
-                for off in [-0.45f32, 0.0, 0.45] {
-                    let ang = base_ang + sweep + off;
-                    for r in [2.0f32, 3.6, 5.0] {
-                        let px = (mx + ang.cos() * r) as i32;
-                        let py = (my + ang.sin() * r) as i32;
-                        put_px_i32(data, px, py, a.color);
-                    }
+                let mut pts = Vec::with_capacity(7);
+                for k in -3..=3 {
+                    let ang = base_ang + sweep + (k as f32) * 0.24;
+                    pts.push(mid + Vec2::new(ang.cos(), ang.sin()) * 9.5);
                 }
-                put_px_i32(data, mx as i32, my as i32, [255, 255, 255]);
+                gizmos.linestrip_2d(pts, col);
+                gizmos.line_2d(mid, mid + Vec2::new(base_ang.cos(), base_ang.sin()) * 11.0, Color::WHITE);
             }
             AttackAnimKind::Arrow => {
-                let arc_y = -(p * std::f32::consts::PI).sin() * 5.0;
-                let hx = fx + dx * p;
-                let hy = fy + dy * p + arc_y;
-                put_px_i32(data, hx as i32, hy as i32, [255, 255, 255]);
-                put_px_i32(data, (hx - nx * 1.4) as i32, (hy - ny * 1.4) as i32, a.color);
-                put_px_i32(data, (hx - nx * 2.8) as i32, (hy - ny * 2.8) as i32, [156, 108, 62]);
+                let arc_y = (p * std::f32::consts::PI).sin() * 14.0;
+                let head = from + d * p + Vec2::new(0.0, arc_y);
+                let tail = head - dir * 7.5;
+                gizmos.line_2d(tail, head, col);
+                gizmos.line_2d(head - dir * 2.0, head, Color::WHITE);
             }
             AttackAnimKind::SniperTracer => {
-                let start_t = (p * 0.65).clamp(0.0, 0.9);
-                let sx = fx + dx * start_t;
-                let sy = fy + dy * start_t;
-                draw_line_px(data, sx, sy, tx, ty, a.color);
-                put_px_i32(data, fx as i32, fy as i32, [255, 255, 255]);
-                put_px_i32(data, fx as i32 + 1, fy as i32, [255, 224, 112]);
-                put_px_i32(data, tx as i32, ty as i32, [255, 255, 255]);
+                let start = from + d * (p * 0.65).clamp(0.0, 0.9);
+                gizmos.line_2d(start, to, col);
+                draw_gizmo_ring(&mut gizmos, from, 2.5, 10, Color::srgb(1.0, 0.9, 0.45));
+                draw_gizmo_ring(&mut gizmos, to, 3.0, 10, Color::WHITE);
             }
             AttackAnimKind::Cannonball => {
-                let arc_y = -(p * std::f32::consts::PI).sin() * 14.0;
-                let bx = fx + dx * p;
-                let by = fy + dy * p + arc_y;
-                // Smoke trail pixel behind projectile
-                let prev_p = (p - 0.12).max(0.0);
-                let trail_arc = -(prev_p * std::f32::consts::PI).sin() * 14.0;
-                put_px_i32(
-                    data,
-                    (fx + dx * prev_p) as i32,
-                    (fy + dy * prev_p + trail_arc) as i32,
-                    a.color,
-                );
-                // 2x2 dark iron cannonball
-                let ix = bx as i32;
-                let iy = by as i32;
-                put_px_i32(data, ix, iy, [34, 34, 40]);
-                put_px_i32(data, ix + 1, iy, [58, 58, 66]);
-                put_px_i32(data, ix, iy + 1, [34, 34, 40]);
-                put_px_i32(data, ix + 1, iy + 1, a.color);
+                let arc_y = (p * std::f32::consts::PI).sin() * 34.0;
+                let cur = from + d * p + Vec2::new(0.0, arc_y);
+                let prev_p = (p - 0.14).max(0.0);
+                let prev = from + d * prev_p + Vec2::new(0.0, (prev_p * std::f32::consts::PI).sin() * 34.0);
+                gizmos.line_2d(prev, cur, col);
+                draw_gizmo_ring(&mut gizmos, cur, 3.8, 12, Color::srgb(0.2, 0.2, 0.24));
+                draw_gizmo_ring(&mut gizmos, cur, 2.0, 10, col);
             }
             AttackAnimKind::ArcaneBeam => {
-                draw_line_px(data, fx, fy, tx, ty, a.color);
+                gizmos.line_2d(from, to, col);
                 let pulse_t = ((anim_tick as f32 * 0.35 + p) % 1.0).clamp(0.0, 1.0);
-                let px = (fx + dx * pulse_t) as i32;
-                let py = (fy + dy * pulse_t) as i32;
-                put_px_i32(data, px, py, [255, 255, 255]);
-                put_px_i32(data, tx as i32, ty as i32, [255, 255, 255]);
+                let pulse = from + d * pulse_t;
+                draw_gizmo_ring(&mut gizmos, pulse, 3.2, 10, Color::WHITE);
             }
             AttackAnimKind::ChainLightning => {
-                // 4-segment jagged electric zigzag alternating every frame
-                let perp_x = -ny;
-                let perp_y = nx;
-                let mut prev_x = fx;
-                let mut prev_y = fy;
-                for seg in 1..=4 {
+                let mut pts = Vec::with_capacity(5);
+                pts.push(from);
+                for seg in 1..=3 {
                     let t = seg as f32 / 4.0;
-                    let jitter = if seg == 4 {
-                        0.0
-                    } else {
-                        let sign = if (seg + anim_tick) % 2 == 0 { 1.0 } else { -1.0 };
-                        sign * 3.5
-                    };
-                    let cx = fx + dx * t + perp_x * jitter;
-                    let cy = fy + dy * t + perp_y * jitter;
-                    draw_line_px(data, prev_x, prev_y, cx, cy, a.color);
-                    put_px_i32(data, cx as i32, cy as i32, [255, 255, 255]);
-                    prev_x = cx;
-                    prev_y = cy;
+                    let sign = if (seg + anim_tick) % 2 == 0 { 1.0 } else { -1.0 };
+                    pts.push(from + d * t + perp * (sign * 8.5));
                 }
+                pts.push(to);
+                gizmos.linestrip_2d(pts, col);
             }
             AttackAnimKind::ThrowingAxe => {
-                let arc_y = -(p * std::f32::consts::PI).sin() * 7.0;
-                let ax = (fx + dx * p) as i32;
-                let ay = (fy + dy * p + arc_y) as i32;
-                if (anim_tick + (p * 10.0) as usize) % 2 == 0 {
-                    put_px_i32(data, ax, ay, [232, 238, 246]);
-                    put_px_i32(data, ax + 1, ay + 1, a.color);
-                } else {
-                    put_px_i32(data, ax + 1, ay, [232, 238, 246]);
-                    put_px_i32(data, ax, ay + 1, a.color);
-                }
+                let arc_y = (p * std::f32::consts::PI).sin() * 18.0;
+                let cur = from + d * p + Vec2::new(0.0, arc_y);
+                let ang = p * 12.0;
+                let a = Vec2::new(ang.cos(), ang.sin()) * 4.5;
+                let b = Vec2::new(-ang.sin(), ang.cos()) * 4.5;
+                gizmos.line_2d(cur - a, cur + a, Color::WHITE);
+                gizmos.line_2d(cur - b, cur + b, col);
             }
         }
     }
-}
 
-fn draw_line_px(data: &mut [u8], x0: f32, y0: f32, x1: f32, y1: f32, col: [u8; 3]) {
-    let dx = x1 - x0;
-    let dy = y1 - y0;
-    let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as usize;
-    for s in 0..=steps.min(240) {
-        let t = s as f32 / steps as f32;
-        let px = (x0 + dx * t) as i32;
-        let py = (y0 + dy * t) as i32;
-        put_px_i32(data, px, py, col);
+    // 2. Blast & spell shockwave rings
+    for b in &world.blasts {
+        let p = (b.age / b.duration.max(0.01)).clamp(0.0, 1.0);
+        let r_world = (b.max_radius * p * tile_world).max(4.0);
+        draw_gizmo_ring(
+            &mut gizmos,
+            tile_to_world(b.x, b.y),
+            r_world,
+            24,
+            rgb_color(b.color),
+        );
     }
-}
 
-#[inline]
-fn put_px(data: &mut [u8], x: usize, y: usize, col: [u8; 3]) {
-    let i = (y * TEX_W + x) * 4;
-    if i + 3 < data.len() {
-        data[i] = col[0];
-        data[i + 1] = col[1];
-        data[i + 2] = col[2];
-        data[i + 3] = 255;
+    // 3. Selected unit highlight ring
+    if let Some(uid) = sandbox.selected_unit {
+        if let Some(u) = world.units.iter().find(|u| u.id == uid) {
+            draw_gizmo_ring(
+                &mut gizmos,
+                tile_to_world(u.x, u.y) + Vec2::new(0.0, 2.0),
+                7.5,
+                20,
+                Color::srgb(1.0, 0.92, 0.45),
+            );
+        }
     }
-}
 
-#[inline]
-fn put_px_i32(data: &mut [u8], x: i32, y: i32, col: [u8; 3]) {
-    if x >= 0 && y >= 0 && (x as usize) < TEX_W && (y as usize) < TEX_H {
-        put_px(data, x as usize, y as usize, col);
+    // 4. Hover brush preview ring
+    if let Some((hx, hy)) = sandbox.hover_tile {
+        let r_world = (sandbox.brush_radius.max(1) as f32) * tile_world;
+        draw_gizmo_ring(
+            &mut gizmos,
+            tile_to_world(hx as f32 + 0.5, hy as f32 + 0.5),
+            r_world,
+            36,
+            Color::srgba(1.0, 1.0, 1.0, 0.85),
+        );
     }
-}
-
-#[inline]
-fn clamp_u8(v: i16) -> u8 {
-    v.clamp(0, 255) as u8
-}
-
-#[inline]
-fn blend_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
-    let inv = 1.0 - t;
-    [
-        (a[0] as f32 * inv + b[0] as f32 * t) as u8,
-        (a[1] as f32 * inv + b[1] as f32 * t) as u8,
-        (a[2] as f32 * inv + b[2] as f32 * t) as u8,
-    ]
 }

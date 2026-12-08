@@ -38,7 +38,8 @@ pub fn camera_controls(
     }
     if keys.just_pressed(KeyCode::KeyG) {
         sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
-        sandbox.world = World::generate(sandbox.seed_counter);
+        sandbox.world =
+            World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
         sandbox.sim_speed = 1;
         sandbox.selected_unit = None;
         sandbox.selected_kingdom = None;
@@ -57,7 +58,7 @@ pub fn camera_controls(
         zoom_delta += time.delta_secs() * 1.4;
     }
     if zoom_delta != 0.0 {
-        proj.scale = (proj.scale * (1.0 + zoom_delta)).clamp(0.24, 1.45);
+        proj.scale = (proj.scale * (1.0 + zoom_delta)).clamp(0.18, 2.20);
     }
 
     // Pan with WASD / Arrows
@@ -75,7 +76,7 @@ pub fn camera_controls(
         pan.x += 1.0;
     }
     if pan != Vec2::ZERO {
-        let speed = 420.0 * proj.scale * time.delta_secs();
+        let speed = 560.0 * proj.scale * time.delta_secs();
         cam_tf.translation.x += pan.normalize().x * speed;
         cam_tf.translation.y += pan.normalize().y * speed;
     }

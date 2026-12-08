@@ -1,6 +1,8 @@
 mod chat;
 mod input;
+mod pixel_art;
 mod render;
+mod sprites;
 mod ui;
 
 use bevy::prelude::*;
@@ -115,6 +117,7 @@ fn main() {
             Startup,
             (
                 render::setup_world_canvas,
+                sprites::setup_unit_sprites,
                 ui::setup_ui,
                 chat::spawn_floating_bubble,
             )
@@ -130,6 +133,8 @@ fn main() {
                 step_simulation,
                 chat::drive_civilian_chat,
                 render::update_world_texture,
+                sprites::sync_unit_sprites,
+                render::draw_effects_and_gizmos,
                 chat::position_floating_bubble,
                 ui::sync_hud,
             )

@@ -1,0 +1,663 @@
+use std::collections::{HashMap, HashSet};
+
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use worldbox_core::{ItemKind, Race, Traits, WORLD_H, WORLD_W};
+
+use crate::chat::ChatRes;
+use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
+use crate::SandboxRes;
+
+pub const UNIT_W: usize = 12;
+pub const UNIT_H: usize = 16;
+
+#[derive(Resource)]
+pub struct UnitSpriteBank {
+    /// 4 races (Human, Elf, Orc, Dwarf) x 3 frames (idle, walk_a, walk_b)
+    pub bodies: [[Handle<Image>; 3]; 4],
+    /// Grayscale-shaded tunic overlay (tinted per kingdom via Sprite.color) x 3 frames
+    pub tunics: [Handle<Image>; 3],
+    pub weapon_diamond: Handle<Image>,
+    pub weapon_iron: Handle<Image>,
+    pub weapon_wood: Handle<Image>,
+    pub weapon_bow: Handle<Image>,
+    pub shield: Handle<Image>,
+    pub torch: Handle<Image>,
+    pub crown_genius: Handle<Image>,
+    pub halo_cursed: Handle<Image>,
+    pub chat_dot: Handle<Image>,
+    pub shadow: Handle<Image>,
+}
+
+pub struct UnitVisual {
+    pub root: Entity,
+    pub body: Entity,
+    pub tunic: Entity,
+    pub weapon: Entity,
+    pub shield: Entity,
+    pub utility: Entity,
+    pub badge: Entity,
+    pub chat_dot: Entity,
+    pub last_x: f32,
+    pub last_y: f32,
+    pub facing_left: bool,
+    pub walk_phase: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct UnitVisualPool {
+    pub map: HashMap<u32, UnitVisual>,
+}
+
+fn make_rgba_image(
+    images: &mut Assets<Image>,
+    w: usize,
+    h: usize,
+    pixels: Vec<[u8; 4]>,
+) -> Handle<Image> {
+    let mut raw = Vec::with_capacity(w * h * 4);
+    for p in pixels {
+        raw.extend_from_slice(&p);
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: w as u32,
+            height: h as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        raw,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::nearest();
+    images.add(img)
+}
+
+#[inline]
+fn spx(buf: &mut [[u8; 4]], w: usize, h: usize, x: i32, y: i32, c: [u8; 4]) {
+    if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
+        buf[(y as usize) * w + (x as usize)] = c;
+    }
+}
+
+fn srect(buf: &mut [[u8; 4]], w: usize, h: usize, x0: i32, y0: i32, rw: i32, rh: i32, c: [u8; 4]) {
+    for y in y0..(y0 + rh) {
+        for x in x0..(x0 + rw) {
+            spx(buf, w, h, x, y, c);
+        }
+    }
+}
+
+fn outline_opaque(buf: &mut [[u8; 4]], w: usize, h: usize) {
+    let orig = buf.to_vec();
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let idx = (y as usize) * w + (x as usize);
+            if orig[idx][3] > 0 {
+                continue;
+            }
+            let mut near = false;
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                    if orig[(ny as usize) * w + (nx as usize)][3] > 0 {
+                        near = true;
+                        break;
+                    }
+                }
+            }
+            if near {
+                buf[idx] = [24, 22, 26, 220];
+            }
+        }
+    }
+}
+
+fn build_race_frame(race: Race, frame: usize) -> Vec<[u8; 4]> {
+    let mut px = vec![[0u8; 4]; UNIT_W * UNIT_H];
+    let bob = if frame == 1 { -1 } else { 0 };
+
+    let skin = match race {
+        Race::Human => [244, 208, 174, 255],
+        Race::Elf => [248, 226, 206, 255],
+        Race::Orc => [124, 188, 92, 255],
+        Race::Dwarf => [236, 184, 146, 255],
+    };
+    let skin_shade = match race {
+        Race::Human => [208, 168, 134, 255],
+        Race::Elf => [212, 186, 168, 255],
+        Race::Orc => [88, 146, 66, 255],
+        Race::Dwarf => [198, 146, 108, 255],
+    };
+    let eye = match race {
+        Race::Orc => [246, 72, 48, 255],
+        Race::Elf => [72, 208, 232, 255],
+        _ => [36, 36, 44, 255],
+    };
+    let boot = [76, 52, 34, 255];
+
+    // Boots & legs (with walk stride alternation across frames)
+    let (l_leg_y, r_leg_y) = match frame {
+        1 => (12, 13),
+        2 => (13, 12),
+        _ => (13, 13),
+    };
+    srect(&mut px, UNIT_W, UNIT_H, 4, l_leg_y, 2, 2, boot);
+    srect(&mut px, UNIT_W, UNIT_H, 6, r_leg_y, 2, 2, boot);
+
+    // Arms & hands (swinging with walk frame)
+    let (l_arm_y, r_arm_y) = match frame {
+        1 => (8, 10),
+        2 => (10, 8),
+        _ => (9, 9),
+    };
+    let arm_w = if race == Race::Orc { 2 } else { 1 };
+    srect(&mut px, UNIT_W, UNIT_H, 3 - (arm_w - 1), l_arm_y + bob, arm_w, 3, skin_shade);
+    srect(&mut px, UNIT_W, UNIT_H, 8, r_arm_y + bob, arm_w, 3, skin);
+    spx(&mut px, UNIT_W, UNIT_H, 8, r_arm_y + 2 + bob, skin);
+
+    // Head base (facing right by default)
+    let hy = 3 + bob;
+    let hw = if race == Race::Orc { 5 } else { 4 };
+    let hx = 4;
+    srect(&mut px, UNIT_W, UNIT_H, hx, hy, hw, 4, skin);
+    srect(&mut px, UNIT_W, UNIT_H, hx, hy + 3, hw, 1, skin_shade);
+
+    // Eyes
+    spx(&mut px, UNIT_W, UNIT_H, hx + 1, hy + 2, eye);
+    spx(&mut px, UNIT_W, UNIT_H, hx + 3, hy + 2, eye);
+
+    // Racial silhouette details
+    match race {
+        Race::Human => {
+            let hair = [118, 76, 46, 255];
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy + 1, hair);
+        }
+        Race::Elf => {
+            let hair = [242, 214, 118, 255];
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
+            srect(&mut px, UNIT_W, UNIT_H, 3, hy, 1, 4, hair); // flowing hair
+            spx(&mut px, UNIT_W, UNIT_H, 2, hy + 1, skin); // pointed ear!
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy + 1, skin);
+        }
+        Race::Orc => {
+            let hair = [44, 52, 40, 255];
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 5, 1, hair);
+            // Ivory tusks jutting from jaw
+            spx(&mut px, UNIT_W, UNIT_H, 5, hy + 3, [248, 244, 224, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy + 3, [248, 244, 224, 255]);
+        }
+        Race::Dwarf => {
+            // Iron helmet with gold/horn wings + thick braided auburn beard above tunic
+            let helm = [174, 184, 198, 255];
+            let beard = [182, 86, 42, 255];
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, helm);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy - 2, [242, 236, 214, 255]); // horn L
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy - 2, [242, 236, 214, 255]); // horn R
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy + 3, 4, 2, beard);
+        }
+    }
+
+    outline_opaque(&mut px, UNIT_W, UNIT_H);
+    px
+}
+
+fn build_tunic_frame(frame: usize) -> Vec<[u8; 4]> {
+    let mut px = vec![[0u8; 4]; UNIT_W * UNIT_H];
+    let bob = if frame == 1 { -1 } else { 0 };
+    // Shaded white cloth mask -> GPU-tinted cleanly by Sprite.color per kingdom!
+    srect(&mut px, UNIT_W, UNIT_H, 4, 8 + bob, 4, 5, [238, 238, 242, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 3, 8 + bob, 1, 2, [205, 205, 214, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 8, 8 + bob, 1, 2, [205, 205, 214, 255]);
+    // Waist belt highlight
+    srect(&mut px, UNIT_W, UNIT_H, 4, 11 + bob, 4, 1, [160, 148, 130, 255]);
+    px
+}
+
+fn build_overlay(kind: &str) -> Vec<[u8; 4]> {
+    let mut px = vec![[0u8; 4]; UNIT_W * UNIT_H];
+    match kind {
+        "diamond" => {
+            // Diagonal Diamond Sword/Pick held in right hand
+            spx(&mut px, UNIT_W, UNIT_H, 9, 9, [138, 88, 44, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 9, 8, [236, 208, 92, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 7, [64, 238, 248, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 6, [128, 250, 255, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 11, 5, [224, 255, 255, 255]);
+        }
+        "iron" => {
+            spx(&mut px, UNIT_W, UNIT_H, 9, 9, [138, 88, 44, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 9, 8, [164, 168, 178, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 7, [212, 220, 232, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 6, [242, 246, 255, 255]);
+        }
+        "wood" => {
+            spx(&mut px, UNIT_W, UNIT_H, 9, 9, [118, 76, 38, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 8, [176, 126, 72, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 7, [198, 146, 88, 255]);
+        }
+        "bow" => {
+            spx(&mut px, UNIT_W, UNIT_H, 9, 6, [156, 104, 52, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 7, [156, 104, 52, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 8, [156, 104, 52, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 10, 9, [156, 104, 52, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 9, 10, [156, 104, 52, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 9, 7, [232, 232, 224, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 9, 8, [232, 232, 224, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 9, 9, [232, 232, 224, 255]);
+        }
+        "shield" => {
+            srect(&mut px, UNIT_W, UNIT_H, 1, 8, 2, 4, [166, 114, 62, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 1, 9, [212, 220, 232, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 2, 10, [212, 220, 232, 255]);
+        }
+        "torch" => {
+            spx(&mut px, UNIT_W, UNIT_H, 2, 7, [142, 92, 46, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 2, 6, [255, 168, 38, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 2, 5, [255, 242, 112, 255]);
+        }
+        "crown" => {
+            spx(&mut px, UNIT_W, UNIT_H, 4, 1, [255, 214, 64, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 5, 0, [255, 238, 118, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 6, 1, [255, 214, 64, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 7, 0, [255, 238, 118, 255]);
+        }
+        "cursed" => {
+            spx(&mut px, UNIT_W, UNIT_H, 4, 1, [196, 88, 252, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 5, 0, [224, 134, 255, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 6, 0, [224, 134, 255, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 7, 1, [196, 88, 252, 255]);
+        }
+        "chat" => {
+            srect(&mut px, UNIT_W, UNIT_H, 3, 0, 6, 3, [255, 255, 245, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 5, 3, [255, 255, 245, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 4, 1, [54, 64, 82, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 6, 1, [54, 64, 82, 255]);
+            spx(&mut px, UNIT_W, UNIT_H, 8, 1, [54, 64, 82, 255]);
+        }
+        _ => {}
+    }
+    px
+}
+
+fn build_shadow() -> Vec<[u8; 4]> {
+    let w = 12i32;
+    let h = 6i32;
+    let mut px = vec![[0u8; 4]; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let dx = x as f32 - 5.5;
+            let dy = (y as f32 - 2.5) * 1.9;
+            if dx * dx + dy * dy <= 24.0 {
+                px[(y * w + x) as usize] = [12, 16, 20, 125];
+            }
+        }
+    }
+    px
+}
+
+pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let races = [Race::Human, Race::Elf, Race::Orc, Race::Dwarf];
+    let bodies: [[Handle<Image>; 3]; 4] = std::array::from_fn(|ri| {
+        std::array::from_fn(|fi| make_rgba_image(&mut images, UNIT_W, UNIT_H, build_race_frame(races[ri], fi)))
+    });
+    let tunics: [Handle<Image>; 3] = std::array::from_fn(|fi| {
+        make_rgba_image(&mut images, UNIT_W, UNIT_H, build_tunic_frame(fi))
+    });
+
+    let bank = UnitSpriteBank {
+        bodies,
+        tunics,
+        weapon_diamond: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("diamond")),
+        weapon_iron: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("iron")),
+        weapon_wood: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("wood")),
+        weapon_bow: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("bow")),
+        shield: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("shield")),
+        torch: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("torch")),
+        crown_genius: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("crown")),
+        halo_cursed: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("cursed")),
+        chat_dot: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("chat")),
+        shadow: make_rgba_image(&mut images, 12, 6, build_shadow()),
+    };
+
+    commands.insert_resource(bank);
+    commands.insert_resource(UnitVisualPool::default());
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sync_unit_sprites(
+    time: Res<Time>,
+    sandbox: Res<SandboxRes>,
+    chat: Res<ChatRes>,
+    bank: Res<UnitSpriteBank>,
+    mut pool: ResMut<UnitVisualPool>,
+    mut commands: Commands,
+    mut tf_q: Query<&mut Transform>,
+    mut sp_q: Query<&mut Sprite>,
+    mut vis_q: Query<&mut Visibility>,
+) {
+    let world = &sandbox.world;
+    let dt = time.delta_secs();
+    let unit_size = Vec2::new(9.5, 12.6);
+
+    let mut k_colors: Vec<[u8; 3]> = vec![[180, 174, 164]; 32];
+    for k in &world.kingdoms {
+        if k.alive && (k.id as usize) < k_colors.len() {
+            k_colors[k.id as usize] = k.color;
+        }
+    }
+
+    let alive_ids: HashSet<u32> = world.units.iter().map(|u| u.id).collect();
+    let dead_ids: Vec<u32> = pool
+        .map
+        .keys()
+        .copied()
+        .filter(|id| !alive_ids.contains(id))
+        .collect();
+    for id in dead_ids {
+        if let Some(vis) = pool.map.remove(&id) {
+            commands.entity(vis.root).despawn_recursive();
+        }
+    }
+
+    for u in &world.units {
+        let wx = (u.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
+        let wy = (0.5 - u.y / WORLD_H as f32) * WORLD_SPRITE_H;
+        let wz = 2.0 + (u.y / WORLD_H as f32) * 0.5;
+        let r_idx = match u.race {
+            Race::Human => 0,
+            Race::Elf => 1,
+            Race::Orc => 2,
+            Race::Dwarf => 3,
+        };
+        let tunic_rgb = if let Some(kid) = u.kingdom_id {
+            k_colors.get(kid as usize).copied().unwrap_or([210, 210, 210])
+        } else {
+            [180, 174, 164]
+        };
+        let tunic_col = if u.attack_flash > 0 {
+            Color::WHITE
+        } else {
+            Color::srgb(
+                tunic_rgb[0] as f32 / 255.0,
+                tunic_rgb[1] as f32 / 255.0,
+                tunic_rgb[2] as f32 / 255.0,
+            )
+        };
+        let body_tint = if u.attack_flash > 0 {
+            Color::srgb(1.4, 1.4, 1.4)
+        } else {
+            Color::WHITE
+        };
+
+        let weapon_img = if u.inventory.has_bow() {
+            Some(bank.weapon_bow.clone())
+        } else if matches!(u.inventory.weapon, Some(ItemKind::DiamondSword))
+            || matches!(u.inventory.tool, Some(ItemKind::DiamondPickaxe))
+        {
+            Some(bank.weapon_diamond.clone())
+        } else if u.inventory.has_iron_gear() {
+            Some(bank.weapon_iron.clone())
+        } else if u.inventory.weapon.is_some() || u.inventory.tool.is_some() {
+            Some(bank.weapon_wood.clone())
+        } else {
+            None
+        };
+
+        let show_shield = u.inventory.has_shield();
+        let show_torch = u.inventory.has_torch();
+        let badge_img = if u.traits.has(Traits::GENIUS) || u.traits.has(Traits::BLESSED) {
+            Some(bank.crown_genius.clone())
+        } else if u.traits.has(Traits::CURSED) || u.traits.has(Traits::STUPID) {
+            Some(bank.halo_cursed.clone())
+        } else {
+            None
+        };
+        let show_chat = chat
+            .active_bubble
+            .as_ref()
+            .map(|b| b.speaker_id == u.id)
+            .unwrap_or(false);
+
+        if let Some(vis) = pool.map.get_mut(&u.id) {
+            let dx = u.x - vis.last_x;
+            let dy = u.y - vis.last_y;
+            let moved = (dx * dx + dy * dy) > 0.0002;
+            if dx.abs() > 0.015 {
+                vis.facing_left = dx < 0.0;
+            }
+            if moved {
+                vis.walk_phase = (vis.walk_phase + dt * 11.0 * (sandbox.sim_speed.max(1) as f32).sqrt())
+                    % std::f32::consts::TAU;
+            } else {
+                vis.walk_phase = 0.0;
+            }
+            vis.last_x = u.x;
+            vis.last_y = u.y;
+
+            let frame_idx = if moved {
+                if vis.walk_phase.sin() >= 0.0 {
+                    1
+                } else {
+                    2
+                }
+            } else {
+                0
+            };
+            let flip = vis.facing_left;
+
+            if let Ok(mut tf) = tf_q.get_mut(vis.root) {
+                tf.translation = Vec3::new(wx, wy + 2.0, wz);
+            }
+            if let Ok(mut sp) = sp_q.get_mut(vis.body) {
+                sp.image = bank.bodies[r_idx][frame_idx].clone();
+                sp.flip_x = flip;
+                sp.color = body_tint;
+            }
+            if let Ok(mut sp) = sp_q.get_mut(vis.tunic) {
+                sp.image = bank.tunics[frame_idx].clone();
+                sp.flip_x = flip;
+                sp.color = tunic_col;
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.weapon) {
+                *v = if weapon_img.is_some() {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            if let Some(w_img) = weapon_img {
+                if let Ok(mut sp) = sp_q.get_mut(vis.weapon) {
+                    sp.image = w_img;
+                    sp.flip_x = flip;
+                }
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.shield) {
+                *v = if show_shield {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            if let Ok(mut sp) = sp_q.get_mut(vis.shield) {
+                sp.flip_x = flip;
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.utility) {
+                *v = if show_torch {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            if let Ok(mut sp) = sp_q.get_mut(vis.utility) {
+                sp.flip_x = flip;
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.badge) {
+                *v = if badge_img.is_some() {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            if let Some(b_img) = badge_img {
+                if let Ok(mut sp) = sp_q.get_mut(vis.badge) {
+                    sp.image = b_img;
+                    sp.flip_x = flip;
+                }
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.chat_dot) {
+                *v = if show_chat {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+            }
+        } else {
+            let mut body_e = Entity::PLACEHOLDER;
+            let mut tunic_e = Entity::PLACEHOLDER;
+            let mut weapon_e = Entity::PLACEHOLDER;
+            let mut shield_e = Entity::PLACEHOLDER;
+            let mut utility_e = Entity::PLACEHOLDER;
+            let mut badge_e = Entity::PLACEHOLDER;
+            let mut chat_e = Entity::PLACEHOLDER;
+
+            let root = commands
+                .spawn((
+                    Transform::from_xyz(wx, wy + 2.0, wz),
+                    Visibility::Visible,
+                ))
+                .with_children(|parent| {
+                    parent.spawn((
+                        Sprite {
+                            image: bank.shadow.clone(),
+                            custom_size: Some(Vec2::new(8.5, 4.0)),
+                            ..default()
+                        },
+                        Transform::from_xyz(0.0, -5.2, -0.05),
+                    ));
+                    body_e = parent
+                        .spawn((
+                            Sprite {
+                                image: bank.bodies[r_idx][0].clone(),
+                                custom_size: Some(unit_size),
+                                color: body_tint,
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 0.0, 0.0),
+                        ))
+                        .id();
+                    tunic_e = parent
+                        .spawn((
+                            Sprite {
+                                image: bank.tunics[0].clone(),
+                                custom_size: Some(unit_size),
+                                color: tunic_col,
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 0.0, 0.01),
+                        ))
+                        .id();
+                    weapon_e = parent
+                        .spawn((
+                            Sprite {
+                                image: weapon_img.clone().unwrap_or_else(|| bank.weapon_wood.clone()),
+                                custom_size: Some(unit_size),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 0.0, 0.02),
+                            if weapon_img.is_some() {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ))
+                        .id();
+                    shield_e = parent
+                        .spawn((
+                            Sprite {
+                                image: bank.shield.clone(),
+                                custom_size: Some(unit_size),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 0.0, 0.03),
+                            if show_shield {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ))
+                        .id();
+                    utility_e = parent
+                        .spawn((
+                            Sprite {
+                                image: bank.torch.clone(),
+                                custom_size: Some(unit_size),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 0.0, 0.035),
+                            if show_torch {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ))
+                        .id();
+                    badge_e = parent
+                        .spawn((
+                            Sprite {
+                                image: badge_img.clone().unwrap_or_else(|| bank.crown_genius.clone()),
+                                custom_size: Some(unit_size),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 0.0, 0.04),
+                            if badge_img.is_some() {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ))
+                        .id();
+                    chat_e = parent
+                        .spawn((
+                            Sprite {
+                                image: bank.chat_dot.clone(),
+                                custom_size: Some(unit_size),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 2.2, 0.05),
+                            if show_chat {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ))
+                        .id();
+                })
+                .id();
+
+            pool.map.insert(
+                u.id,
+                UnitVisual {
+                    root,
+                    body: body_e,
+                    tunic: tunic_e,
+                    weapon: weapon_e,
+                    shield: shield_e,
+                    utility: utility_e,
+                    badge: badge_e,
+                    chat_dot: chat_e,
+                    last_x: u.x,
+                    last_y: u.y,
+                    facing_left: false,
+                    walk_phase: 0.0,
+                },
+            );
+        }
+    }
+}
