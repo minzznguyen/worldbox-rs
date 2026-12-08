@@ -1036,22 +1036,6 @@ impl WorldGenConfig {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct Dragon {
-    pub id: u32,
-    pub name: String,
-    pub x: f32,
-    pub y: f32,
-    pub vx: f32,
-    pub vy: f32,
-    pub target_x: f32,
-    pub target_y: f32,
-    pub facing_right: bool,
-    pub hover_ticks: u16,
-    pub breath_cooldown: u16,
-    pub wing_phase: f32,
-}
-
 pub struct World {
     pub width: usize,
     pub height: usize,
@@ -1063,13 +1047,11 @@ pub struct World {
     pub owner: Vec<u32>, // 0 = unclaimed, otherwise kingdom id
     pub fire: Vec<u8>,   // 0 = no fire, 1..=255 burning intensity
     pub units: Vec<Unit>,
-    pub dragons: Vec<Dragon>,
     pub kingdoms: Vec<Kingdom>,
     pub blasts: Vec<BlastEffect>,
     pub attack_anims: Vec<AttackAnim>,
     pub events: Vec<WorldEvent>,
     pub victory: Option<VictoryInfo>,
-    pub dance_party_mode: bool,
     pub tick_count: u64,
     next_unit_id: u32,
     next_kingdom_id: u32,
@@ -1234,13 +1216,11 @@ impl World {
             owner: vec![0; len],
             fire: vec![0; len],
             units: Vec::new(),
-            dragons: Vec::new(),
             kingdoms: Vec::new(),
             blasts: Vec::new(),
             attack_anims: Vec::new(),
             events: Vec::new(),
             victory: None,
-            dance_party_mode: false,
             tick_count: 0,
             next_unit_id: 1,
             next_kingdom_id: 1,
@@ -1258,29 +1238,7 @@ impl World {
         };
         world.push_event(intro);
         world.seed_starter_civilizations();
-        world.spawn_world_dragon();
         world
-    }
-
-    fn spawn_world_dragon(&mut self) {
-        let names = ["Ignis", "Draco", "Aurelion", "Pyra", "Zephyr", "Ember"];
-        let name = names[self.rng.range_usize(names.len())].to_string();
-        let start_x = (WORLD_W as f32) * 0.48;
-        let start_y = (WORLD_H as f32) * 0.44;
-        self.dragons.push(Dragon {
-            id: 1,
-            name,
-            x: start_x,
-            y: start_y,
-            vx: 0.0,
-            vy: 0.0,
-            target_x: start_x + 22.0,
-            target_y: start_y - 10.0,
-            facing_right: true,
-            hover_ticks: 30, // start hovering/flapping in place right away
-            breath_cooldown: 55,
-            wing_phase: 0.0,
-        });
     }
 
     fn seed_starter_civilizations(&mut self) {
@@ -2256,102 +2214,7 @@ impl World {
         self.step_environment();
         self.step_buildings();
         self.step_units();
-        self.step_dragons();
         self.step_kingdoms();
-    }
-
-    fn step_dragons(&mut self) {
-        let kingdom_caps: Vec<(f32, f32)> = self
-            .kingdoms
-            .iter()
-            .filter(|k| k.alive)
-            .map(|k| (k.capital.0 as f32 + 0.5, k.capital.1 as f32 + 0.5))
-            .collect();
-
-        let mut new_blasts: Vec<BlastEffect> = Vec::new();
-        let mut new_anims: Vec<AttackAnim> = Vec::new();
-
-        for d in &mut self.dragons {
-            d.wing_phase = (d.wing_phase + 0.42) % std::f32::consts::TAU;
-            if d.breath_cooldown > 0 {
-                d.breath_cooldown -= 1;
-            }
-
-            if d.hover_ticks > 0 {
-                // Flying in place: gently damp horizontal velocity while wings keep flapping
-                d.vx *= 0.72;
-                d.vy *= 0.72;
-                d.x = (d.x + d.vx).clamp(6.0, (WORLD_W - 7) as f32);
-                d.y = (d.y + d.vy).clamp(6.0, (WORLD_H - 7) as f32);
-                d.hover_ticks -= 1;
-
-                // Occasional dramatic flame breath puff while hovering
-                if d.breath_cooldown == 0 {
-                    let dir = if d.facing_right { 1.0f32 } else { -1.0f32 };
-                    let fx = (d.x + dir * 3.2).clamp(2.0, (WORLD_W - 3) as f32);
-                    let fy = (d.y + 1.2).clamp(2.0, (WORLD_H - 3) as f32);
-                    new_anims.push(AttackAnim {
-                        from_x: d.x + dir * 1.2,
-                        from_y: d.y,
-                        to_x: fx,
-                        to_y: fy,
-                        age: 0.0,
-                        duration: 0.34,
-                        color: [255, 138, 34],
-                        kind: AttackAnimKind::Cannonball,
-                    });
-                    new_blasts.push(BlastEffect {
-                        x: fx,
-                        y: fy,
-                        max_radius: 2.2,
-                        age: 0.0,
-                        duration: 0.36,
-                        color: [255, 166, 48],
-                    });
-                    d.breath_cooldown = 95 + self.rng.range_usize(60) as u16;
-                }
-
-                if d.hover_ticks == 0 {
-                    // Pick a new scenic destination across the world (sometimes visiting a kingdom!)
-                    if !kingdom_caps.is_empty() && self.rng.chance(0.45) {
-                        let (kx, ky) = kingdom_caps[self.rng.range_usize(kingdom_caps.len())];
-                        d.target_x = (kx + (self.rng.next_f32() - 0.5) * 18.0)
-                            .clamp(10.0, (WORLD_W - 11) as f32);
-                        d.target_y = (ky + (self.rng.next_f32() - 0.5) * 14.0)
-                            .clamp(10.0, (WORLD_H - 11) as f32);
-                    } else {
-                        d.target_x = 12.0 + self.rng.next_f32() * ((WORLD_W - 24) as f32);
-                        d.target_y = 12.0 + self.rng.next_f32() * ((WORLD_H - 24) as f32);
-                    }
-                }
-            } else {
-                // Soar smoothly over all terrain (oceans, mountains, lava, borders)
-                let dx = d.target_x - d.x;
-                let dy = d.target_y - d.y;
-                let dist = (dx * dx + dy * dy).sqrt();
-                if dist <= 2.4 {
-                    d.hover_ticks = 45 + self.rng.range_usize(45) as u16;
-                } else {
-                    let speed = 0.42;
-                    let tvx = (dx / dist) * speed;
-                    let tvy = (dy / dist) * speed;
-                    d.vx = d.vx * 0.82 + tvx * 0.18;
-                    d.vy = d.vy * 0.82 + tvy * 0.18;
-                    d.x = (d.x + d.vx).clamp(6.0, (WORLD_W - 7) as f32);
-                    d.y = (d.y + d.vy).clamp(6.0, (WORLD_H - 7) as f32);
-                    if d.vx.abs() > 0.03 {
-                        d.facing_right = d.vx >= 0.0;
-                    }
-                }
-            }
-        }
-
-        for b in new_blasts {
-            self.blasts.push(b);
-        }
-        for a in new_anims {
-            self.push_attack_anim(a);
-        }
     }
 
     fn detonate_tnt(&mut self, cx: usize, cy: usize) {
@@ -3191,10 +3054,6 @@ impl World {
     }
 
     fn step_units(&mut self) {
-        if self.dance_party_mode {
-            // Every character stays in place, dances, and does nothing else
-            return;
-        }
         let mut found_requests: Vec<(usize, Race, usize, usize)> = Vec::new();
         let mut births: Vec<(Race, f32, f32, Traits)> = Vec::new();
 
@@ -6165,52 +6024,6 @@ mod tests {
             forest_count > 2500,
             "Nature Pangaea world must have lush dense forests (got {})",
             forest_count
-        );
-
-        // Every world (Classic, Hell, Heaven, Nature) must spawn a flying dragon that hovers in place & soars
-        for w in [&hell, &heaven, &nature] {
-            assert!(
-                !w.dragons.is_empty(),
-                "every generated world must spawn a flying dragon"
-            );
-        }
-
-        let mut fly_world = World::generate(4004);
-        assert_eq!(fly_world.dragons.len(), 1);
-        let init_phase = fly_world.dragons[0].wing_phase;
-        let init_x = fly_world.dragons[0].x;
-        let init_y = fly_world.dragons[0].y;
-        // First 10 ticks: flying in place (wing_phase advances while staying near hover spot)
-        for _ in 0..10 {
-            fly_world.tick();
-        }
-        assert!(
-            (fly_world.dragons[0].wing_phase - init_phase).abs() > 0.1,
-            "dragon wings must continuously animate while flying in place"
-        );
-        // Next 80 ticks: transitions from hover into soaring across the map
-        for _ in 0..80 {
-            fly_world.tick();
-        }
-        let moved_dist = ((fly_world.dragons[0].x - init_x).powi(2)
-            + (fly_world.dragons[0].y - init_y).powi(2))
-        .sqrt();
-        assert!(
-            moved_dist > 2.0,
-            "dragon must soar across the map after hovering in place (moved={:.2})",
-            moved_dist
-        );
-
-        // Dance party mode: every character stays in place and does nothing
-        fly_world.dance_party_mode = true;
-        let snap: Vec<(u32, f32, f32)> = fly_world.units.iter().map(|u| (u.id, u.x, u.y)).collect();
-        for _ in 0..40 {
-            fly_world.tick();
-        }
-        let after: Vec<(u32, f32, f32)> = fly_world.units.iter().map(|u| (u.id, u.x, u.y)).collect();
-        assert_eq!(
-            snap, after,
-            "in dance_party_mode every character must stay in place and do nothing"
         );
     }
 }

@@ -537,10 +537,9 @@ pub fn update_world_texture(
     }
 
     // 2. Render living units (crisp pixel sprites + trait halos + combat flashes)
-    let elapsed = time.elapsed_secs();
     for u in &world.units {
-        let base_cx = (u.x * PX_PER_TILE as f32) as i32;
-        let base_cy = (u.y * PX_PER_TILE as f32) as i32;
+        let cx = (u.x * PX_PER_TILE as f32) as i32;
+        let cy = (u.y * PX_PER_TILE as f32) as i32;
         let head_col = if u.attack_flash > 0 {
             [255, 255, 255]
         } else {
@@ -556,57 +555,14 @@ pub fn update_world_texture(
             [180, 174, 164]
         };
 
-        // Ground shadow stays anchored beneath feet
-        put_px_i32(data, base_cx, base_cy + 2, [20, 20, 20]);
-
-        let (cx, cy) = if world.dance_party_mode {
-            let phase = elapsed * 9.0 + (u.id as f32) * 1.13;
-            let hop = if (phase * 2.0).sin() > 0.2 { -1 } else { 0 };
-            let sway = (phase.sin() * 0.85).round() as i32;
-            (base_cx + sway, base_cy + hop)
-        } else {
-            (base_cx, base_cy)
-        };
-
+        // Dark 1px outline/shadow beneath feet
+        put_px_i32(data, cx, cy + 2, [20, 20, 20]);
         // Tunic body
         put_px_i32(data, cx, cy + 1, tunic_col);
         put_px_i32(data, cx - 1, cy + 1, tunic_col);
         put_px_i32(data, cx + 1, cy + 1, tunic_col);
         // Head
         put_px_i32(data, cx, cy, head_col);
-
-        if world.dance_party_mode {
-            // 4-beat party dance arms & occasional colorful music beat sparkle
-            let beat = ((elapsed * 6.0 + (u.id as f32) * 0.7) as usize) % 4;
-            match beat {
-                0 => {
-                    // Left arm up, right arm out
-                    put_px_i32(data, cx - 2, cy, head_col);
-                    put_px_i32(data, cx + 2, cy + 1, head_col);
-                }
-                1 => {
-                    // Both arms raised high!
-                    put_px_i32(data, cx - 2, cy - 1, head_col);
-                    put_px_i32(data, cx + 2, cy - 1, head_col);
-                }
-                2 => {
-                    // Right arm up, left arm out
-                    put_px_i32(data, cx + 2, cy, head_col);
-                    put_px_i32(data, cx - 2, cy + 1, head_col);
-                }
-                _ => {
-                    // Disco groove wide arms + tiny beat sparkle above head
-                    put_px_i32(data, cx - 2, cy, head_col);
-                    put_px_i32(data, cx + 2, cy, head_col);
-                    let note_col = match u.id % 3 {
-                        0 => [255, 224, 76],
-                        1 => [102, 236, 255],
-                        _ => [255, 118, 214],
-                    };
-                    put_px_i32(data, cx + 1, cy - 2, note_col);
-                }
-            }
-        }
 
         // Minecraft item pixel indicators (Diamond/Iron weapon, Shield, Torch)
         if u.inventory.has_diamond_gear() {
@@ -655,9 +611,6 @@ pub fn update_world_texture(
 
     // 2b. Render live war attack animations (slashes, arrows, tracers, cannonballs, rays, lightning, axes)
     draw_attack_anims(data, &world.attack_anims, anim_tick);
-
-    // 2c. Render majestic flying dragons (animated wing flaps, hover bobbing in place & ground shadow)
-    draw_dragons(data, &world.dragons, time.elapsed_secs());
 
     // 3. Render transient blast / spell shockwave rings
     for b in &world.blasts {
@@ -825,138 +778,6 @@ fn put_px(data: &mut [u8], x: usize, y: usize, col: [u8; 3]) {
         data[i + 1] = col[1];
         data[i + 2] = col[2];
         data[i + 3] = 255;
-    }
-}
-
-fn darken_px_i32(data: &mut [u8], x: i32, y: i32, factor: f32) {
-    if x < 0 || y < 0 || x >= TEX_W as i32 || y >= TEX_H as i32 {
-        return;
-    }
-    let off = ((y as usize) * TEX_W + (x as usize)) * 4;
-    if off + 3 < data.len() {
-        data[off] = ((data[off] as f32) * factor) as u8;
-        data[off + 1] = ((data[off + 1] as f32) * factor) as u8;
-        data[off + 2] = ((data[off + 2] as f32) * factor) as u8;
-    }
-}
-
-fn draw_dragons(data: &mut [u8], dragons: &[worldbox_core::Dragon], elapsed: f32) {
-    for d in dragons {
-        let base_cx = (d.x * PX_PER_TILE as f32) as i32;
-        let base_cy = (d.y * PX_PER_TILE as f32) as i32;
-        let dir: i32 = if d.facing_right { 1 } else { -1 };
-
-        // Continuous 60fps flying-in-place wing flap & gentle vertical hover bobbing
-        let flap_sin = (elapsed * 8.5 + d.id as f32 * 1.7).sin();
-        let bob_y = ((elapsed * 5.2 + d.id as f32).sin() * 1.6).round() as i32;
-        let tail_wag = ((elapsed * 6.5 + d.id as f32).sin() * 1.2).round() as i32;
-
-        // 1. Soft aerial ground shadow below the dragon (widens/narrows as wings flap)
-        let shadow_y = base_cy + 7;
-        let shadow_rx = if flap_sin.abs() < 0.45 { 4 } else { 3 };
-        for sy in -1..=1 {
-            for sx in -shadow_rx..=shadow_rx {
-                if sx * sx + sy * sy * 4 <= shadow_rx * shadow_rx {
-                    darken_px_i32(data, base_cx + sx, shadow_y + sy, 0.52);
-                }
-            }
-        }
-
-        // Elevated dragon center (bobs smoothly while flying in place or soaring)
-        let cx = base_cx;
-        let cy = base_cy - 3 + bob_y;
-
-        // Vibrant crimson-ruby scales + golden horns/belly + glowing amber eye
-        let scale_main = [224, 42, 36];
-        let scale_dark = [148, 20, 26];
-        let wing_mem = [184, 34, 38];
-        let wing_tip = [246, 128, 44];
-        let gold_trim = [252, 208, 76];
-        let eye_glow = [255, 248, 156];
-
-        let put_rel = |buf: &mut [u8], rx: i32, ry: i32, col: [u8; 3]| {
-            put_px_i32(buf, cx + rx * dir, cy + ry, col);
-        };
-
-        // 2. Animated flapping wings (3 distinct vertical positions: high-up, mid-spread, low-down)
-        if flap_sin > 0.35 {
-            // Wings UP high
-            for &(rx, ry, c) in &[
-                (-1, -2, scale_dark),
-                (0, -2, scale_dark),
-                (-2, -3, wing_mem),
-                (-1, -3, wing_mem),
-                (0, -3, wing_mem),
-                (1, -3, scale_dark),
-                (-3, -4, wing_tip),
-                (-2, -4, wing_mem),
-                (-1, -4, wing_mem),
-                (0, -4, wing_tip),
-                (-3, -5, gold_trim),
-                (-1, -5, wing_tip),
-            ] {
-                put_rel(data, rx, ry, c);
-            }
-        } else if flap_sin < -0.35 {
-            // Wings DOWN low
-            for &(rx, ry, c) in &[
-                (-1, 2, scale_dark),
-                (0, 2, scale_dark),
-                (-2, 3, wing_mem),
-                (-1, 3, wing_mem),
-                (0, 3, wing_mem),
-                (1, 2, scale_dark),
-                (-3, 4, wing_tip),
-                (-2, 4, wing_mem),
-                (-1, 4, wing_mem),
-                (0, 4, wing_tip),
-            ] {
-                put_rel(data, rx, ry, c);
-            }
-        } else {
-            // Wings MID-SPREAD wide
-            for &(rx, ry, c) in &[
-                (-2, -2, wing_tip),
-                (-1, -2, wing_mem),
-                (0, -2, wing_mem),
-                (1, -2, wing_tip),
-                (-3, -1, wing_mem),
-                (-2, -1, wing_mem),
-                (1, -1, wing_mem),
-                (-2, 2, wing_tip),
-                (-1, 2, wing_mem),
-                (0, 2, wing_mem),
-            ] {
-                put_rel(data, rx, ry, c);
-            }
-        }
-
-        // 3. Swaying barbed tail
-        put_rel(data, -3, 0, scale_dark);
-        put_rel(data, -4, tail_wag, scale_main);
-        put_rel(data, -5, tail_wag, gold_trim);
-
-        // 4. Muscular torso & golden underbelly
-        put_rel(data, -2, 0, scale_main);
-        put_rel(data, -1, 0, scale_main);
-        put_rel(data, 0, 0, scale_main);
-        put_rel(data, 1, 0, scale_main);
-        put_rel(data, -1, -1, scale_dark);
-        put_rel(data, 0, -1, scale_dark);
-        put_rel(data, -1, 1, gold_trim);
-        put_rel(data, 0, 1, gold_trim);
-        put_rel(data, 1, 1, gold_trim);
-
-        // 5. Neck, horned head, glowing eye & snout
-        put_rel(data, 2, -1, scale_main);
-        put_rel(data, 2, 0, scale_main);
-        put_rel(data, 3, -1, scale_main);
-        put_rel(data, 3, 0, scale_dark);
-        put_rel(data, 4, -1, scale_main);
-        put_rel(data, 4, 0, gold_trim); // fiery jaw/snout
-        put_rel(data, 3, -2, gold_trim); // dragon horn
-        put_rel(data, 2, -2, gold_trim); // back horn
-        put_rel(data, 3, -1, eye_glow); // glowing yellow eye
     }
 }
 
