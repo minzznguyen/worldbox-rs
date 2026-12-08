@@ -2,7 +2,7 @@
 
 Live URL: `https://minzznguyen.github.io/worldbox-rs/`
 
-All 10 test cases below are derived directly from user requirements and must be verified **both** by automated `worldbox-core` unit tests (`cargo test -p worldbox-core --release`) and by live browser screenshot inspection (`worldbox-visual-e2e` skill).
+All 11 test cases below are derived directly from user requirements and must be verified **both** by automated `worldbox-core` unit tests (`cargo test -p worldbox-core --release`) and by live browser screenshot inspection (`worldbox-visual-e2e` skill).
 
 | ID | Requirement | E2E Steps | Expected Visual & Functional Result | Unit Test Coverage |
 | :--- | :--- | :--- | :--- | :--- |
@@ -16,3 +16,5 @@ All 10 test cases below are derived directly from user requirements and must be 
 | **E2E-08** | **Dynamic Border Walls (Build, Dismantle on Expansion, Enemy Siege)** | Run at `8x` to let kingdoms establish borders, expand, and wage war; zoom onto borders. | Civilians actively build stone `Wall` tiles along outer kingdom borders; old interior walls are dismantled by own civilians as borders expand; enemy civilians attack and crack/destroy walls during war. | `civilians_build_border_walls_and_both_sides_can_destroy_them` |
 | **E2E-09** | **Slow Border Expansion (~2%/yr) & 90% Conquest Victory** | Observe kingdom borders at Year 1 vs Year 10+ at `8x`. | Kingdom territory expands gradually (~2% area/year) rather than instantly flooding the map; conquering >= 90% of walkable tiles triggers the `WORLD CONQUERED — VICTORY!` modal and pauses simulation. | `border_expansion_grows_at_two_percent_per_year`, `conquering_ninety_percent_wins_and_ends_game` |
 | **E2E-10** | **Modern Diverse Civilian Names** | Read the `VILLAGER AI` chat panel and click civilians with `Inspect`. | Civilians display modern American, French, Indian, Vietnamese, and Chinese first names (e.g., Liam, Camille, Aarav, Minh, Wei) rendered cleanly in ASCII with no missing-glyph boxes. | `resources_deplete_when_mined_and_respawn_randomly` |
+| **E2E-11** | **5x HD Fire-Breathing Dragon (Flight, Flame Breath, Tower Defense, Inspector)** | Open `Nature & Disasters` -> select `Dragon` -> spawn dragons on the map, run at `3x` speed, then click a dragon with `Inspect`. | Crisp 5x HD pixel-art Crimson/Obsidian/Gold dragons soar with animated wings and ground shadows, swoop to breathe flame cones (`DragonFire`) that scorch tiles & destroy buildings, get targeted by defense towers with HP bars, and display live dragon stats in the Inspector. | `dragon_spawns_flies_breathes_fire_and_burns_targets`, `towers_defend_against_dragon_and_can_slay_it` |
+

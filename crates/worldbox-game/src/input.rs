@@ -147,8 +147,10 @@ pub fn camera_controls(
         sandbox.world = World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
         sandbox.sim_speed = 1;
         sandbox.selected_unit = None;
+        sandbox.selected_dragon = None;
         sandbox.selected_kingdom = None;
         sandbox.selected_tile = None;
+        sandbox.selected_home = None;
         sandbox.pending_camera_focus = true;
     }
 
@@ -362,6 +364,18 @@ pub fn map_pointer_input(
             && sandbox.left_drag_origin.is_some()
             && !sandbox.left_drag_panning;
         if clean_click {
+            // 0. Check flying or sleeping dragons first
+            if let Some(did) = sandbox.world.find_dragon_near(world_x, world_y, 3.8) {
+                sandbox.selected_dragon = Some(did);
+                sandbox.selected_unit = None;
+                sandbox.selected_home = None;
+                sandbox.selected_kingdom = None;
+                sandbox.selected_tile = None;
+                sandbox.show_inspector = true;
+                clear_drag_if_released(&mut sandbox);
+                return;
+            }
+
             // 1. Check if clicking a resident currently visible inside an open cutaway home
             let mut hit_indoor: Option<(u32, (usize, usize), Option<u32>)> = None;
             let mut best_in_d2 = 8.5f32 * 8.5f32;
@@ -386,6 +400,7 @@ pub fn map_pointer_input(
             }
 
             if let Some((uid, (hx, hy), uk)) = hit_indoor {
+                sandbox.selected_dragon = None;
                 sandbox.selected_unit = Some(uid);
                 sandbox.selected_home = Some((hx, hy));
                 sandbox.selected_tile = Some((hx, hy));
@@ -410,6 +425,7 @@ pub fn map_pointer_input(
             }
 
             if let Some((uid, uk)) = hit_outdoor {
+                sandbox.selected_dragon = None;
                 sandbox.selected_unit = Some(uid);
                 sandbox.selected_home = None;
                 sandbox.selected_tile = Some((gx, gy));
@@ -445,6 +461,7 @@ pub fn map_pointer_input(
             }
 
             if let Some((bx, by, bkind)) = hit_building {
+                sandbox.selected_dragon = None;
                 sandbox.selected_tile = Some((bx, by));
                 let owner = sandbox.world.owner[sandbox.world.idx(bx, by)];
                 if bkind.is_enterable() {
@@ -474,6 +491,7 @@ pub fn map_pointer_input(
             }
 
             // 4. Plain terrain tile
+            sandbox.selected_dragon = None;
             sandbox.selected_unit = None;
             sandbox.selected_home = None;
             sandbox.selected_tile = Some((gx, gy));
@@ -486,7 +504,11 @@ pub fn map_pointer_input(
 
     let is_single_click_power = matches!(
         power,
-        GodPower::Meteor | GodPower::Lightning | GodPower::SpiteWar | GodPower::SupplyCrate
+        GodPower::Meteor
+            | GodPower::Lightning
+            | GodPower::SpiteWar
+            | GodPower::SupplyCrate
+            | GodPower::SpawnDragon
     );
 
     let trigger = if is_single_click_power {

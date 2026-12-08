@@ -94,10 +94,6 @@ export function wb_pop_pinch_zoom() {
   }
   return String(window.__wbPinchQueue.shift() || "");
 }
-export function wb_local_time_secs() {
-  const d = new Date();
-  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
-}
 "#)]
 extern "C" {
     fn wb_chat_in_flight() -> bool;
@@ -115,7 +111,6 @@ extern "C" {
     fn wb_pop_world_theme() -> String;
     pub fn wb_open_world_creator();
     pub fn wb_pop_pinch_zoom() -> String;
-    pub fn wb_local_time_secs() -> u32;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -162,11 +157,6 @@ pub fn wb_open_world_creator() {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_pop_pinch_zoom() -> String {
     String::new()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn wb_local_time_secs() -> u32 {
-    8 * 3600
 }
 
 fn parse_hex_rgb(s: &str, fallback: [u8; 3]) -> [u8; 3] {
@@ -234,12 +224,11 @@ pub fn poll_world_theme(
         theme.bg_clear[2] as f32 / 255.0,
     );
     sandbox.seed_counter = sandbox.seed_counter.wrapping_add(211);
-    let mut new_world = World::generate_with_config(sandbox.seed_counter, &config);
-    new_world.set_clock_start_secs(wb_local_time_secs());
-    sandbox.world = new_world;
+    sandbox.world = World::generate_with_config(sandbox.seed_counter, &config);
     sandbox.theme = theme;
     sandbox.sim_speed = 1;
     sandbox.selected_unit = None;
+    sandbox.selected_dragon = None;
     sandbox.selected_kingdom = None;
     sandbox.selected_tile = None;
     sandbox.selected_home = None;

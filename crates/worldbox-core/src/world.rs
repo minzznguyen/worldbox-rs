@@ -3,8 +3,21 @@ use crate::rng::Rng;
 pub const WORLD_W: usize = 160;
 pub const WORLD_H: usize = 100;
 pub const MAX_UNITS: usize = 550;
+pub const MAX_DRAGONS: usize = 8;
 pub const TICKS_PER_YEAR: u64 = 60;
-pub const TICKS_PER_REAL_SEC: u64 = 20;
+
+const DRAGON_NAMES: &[&str] = &[
+    "Ignis",
+    "Pyroth",
+    "Cinderwing",
+    "Aurex",
+    "Drakon",
+    "Blazefang",
+    "Vaelor",
+    "Smaugor",
+    "Emberclaw",
+    "Scorch",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -695,7 +708,7 @@ const HOME_SPOTS: [(f32, f32, &str); 5] = [
 
 impl Unit {
     pub fn age_years(&self) -> u32 {
-        16 + ((self.age_ticks as u64) / (TICKS_PER_REAL_SEC * 86_400 * 365)) as u32
+        16 + self.age_ticks / (TICKS_PER_YEAR as u32)
     }
 
     pub fn move_speed(&self) -> f32 {
@@ -815,6 +828,74 @@ pub struct VictoryInfo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragonScale {
+    Crimson,
+    Obsidian,
+    Gold,
+}
+
+impl DragonScale {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Crimson => "Crimson",
+            Self::Obsidian => "Obsidian",
+            Self::Gold => "Gold",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragonState {
+    Soaring,
+    Swooping,
+    BreathingFire,
+    Sleeping,
+}
+
+impl DragonState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Soaring => "Soaring",
+            Self::Swooping => "Swooping",
+            Self::BreathingFire => "Breathing Fire",
+            Self::Sleeping => "Sleeping",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Dragon {
+    pub id: u32,
+    pub name: String,
+    pub scale: DragonScale,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub altitude: f32, // 0.0 = landed/sleeping, 1.0 = high soaring
+    pub target_x: f32,
+    pub target_y: f32,
+    pub hp: f32,
+    pub max_hp: f32,
+    pub kills: u32,
+    pub age_ticks: u32,
+    pub state: DragonState,
+    pub state_timer: u16,
+    pub breath_cooldown: u16,
+    pub hurt_flash: u8,
+}
+
+impl Dragon {
+    pub fn age_years(&self) -> u32 {
+        1 + self.age_ticks / (TICKS_PER_YEAR as u32)
+    }
+
+    pub fn visual_y(&self) -> f32 {
+        self.y - self.altitude * 1.5
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttackAnimKind {
     SwordSlash,
     Arrow,
@@ -823,6 +904,7 @@ pub enum AttackAnimKind {
     ArcaneBeam,
     ChainLightning,
     ThrowingAxe,
+    DragonFire,
 }
 
 #[derive(Debug, Clone)]
@@ -850,7 +932,6 @@ pub struct BlastEffect {
 #[derive(Debug, Clone)]
 pub struct WorldEvent {
     pub year: u64,
-    pub clock_secs: u32,
     pub text: String,
 }
 
@@ -922,6 +1003,7 @@ pub enum GodPower {
     Fire,
     Lightning,
     Meteor,
+    SpawnDragon,
 }
 
 impl GodPower {
@@ -952,6 +1034,7 @@ impl GodPower {
             Self::Fire => "Fire",
             Self::Lightning => "Lightning",
             Self::Meteor => "Meteor",
+            Self::SpawnDragon => "Dragon",
         }
     }
 }
@@ -1064,14 +1147,15 @@ pub struct World {
     pub owner: Vec<u32>, // 0 = unclaimed, otherwise kingdom id
     pub fire: Vec<u8>,   // 0 = no fire, 1..=255 burning intensity
     pub units: Vec<Unit>,
+    pub dragons: Vec<Dragon>,
     pub kingdoms: Vec<Kingdom>,
     pub blasts: Vec<BlastEffect>,
     pub attack_anims: Vec<AttackAnim>,
     pub events: Vec<WorldEvent>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
-    pub clock_start_secs: u32,
     next_unit_id: u32,
+    next_dragon_id: u32,
     next_kingdom_id: u32,
     rng: Rng,
 }
@@ -1234,14 +1318,15 @@ impl World {
             owner: vec![0; len],
             fire: vec![0; len],
             units: Vec::new(),
+            dragons: Vec::new(),
             kingdoms: Vec::new(),
             blasts: Vec::new(),
             attack_anims: Vec::new(),
             events: Vec::new(),
             victory: None,
             tick_count: 0,
-            clock_start_secs: 8 * 3600,
             next_unit_id: 1,
+            next_dragon_id: 1,
             next_kingdom_id: 1,
             rng,
         };
@@ -1344,47 +1429,9 @@ impl World {
         1 + self.tick_count / TICKS_PER_YEAR
     }
 
-    pub fn set_clock_start_secs(&mut self, secs: u32) {
-        self.clock_start_secs = secs % 86_400;
-        if self.tick_count == 0 {
-            let now = self.time_of_day_secs();
-            for ev in &mut self.events {
-                ev.clock_secs = now;
-            }
-        }
-    }
-
-    #[inline]
-    pub fn total_sim_secs(&self) -> u64 {
-        self.tick_count / TICKS_PER_REAL_SEC
-    }
-
-    #[inline]
-    pub fn day(&self) -> u64 {
-        1 + (self.clock_start_secs as u64 + self.total_sim_secs()) / 86_400
-    }
-
-    #[inline]
-    pub fn time_of_day_secs(&self) -> u32 {
-        ((self.clock_start_secs as u64 + self.total_sim_secs()) % 86_400) as u32
-    }
-
-    #[inline]
-    pub fn clock_hhmm(&self) -> (u32, u32) {
-        let s = self.time_of_day_secs();
-        (s / 3600, (s % 3600) / 60)
-    }
-
-    #[inline]
-    pub fn format_hhmm(secs: u32) -> String {
-        let s = secs % 86_400;
-        format!("{:02}:{:02}", s / 3600, (s % 3600) / 60)
-    }
-
     pub fn push_event(&mut self, text: impl Into<String>) {
         let ev = WorldEvent {
             year: self.year(),
-            clock_secs: self.time_of_day_secs(),
             text: text.into(),
         };
         self.events.push(ev);
@@ -1859,6 +1906,12 @@ impl World {
                         u.hp = u.max_hp;
                     }
                 }
+                for d in &mut self.dragons {
+                    let d2 = (d.x - cx as f32).powi(2) + (d.y - cy as f32).powi(2);
+                    if d2 <= rf {
+                        d.hp = (d.hp + 150.0).min(d.max_hp);
+                    }
+                }
                 self.blasts.push(BlastEffect {
                     x: cx as f32,
                     y: cy as f32,
@@ -1963,6 +2016,17 @@ impl World {
                         u.attack_flash = 8;
                     }
                 }
+                for d in &mut self.dragons {
+                    let d2 = (d.x - cx as f32).powi(2) + (d.y - cy as f32).powi(2);
+                    if d2 <= dmg_r2 {
+                        d.hp -= 95.0;
+                        d.hurt_flash = 10;
+                        if d.state == DragonState::Sleeping {
+                            d.state = DragonState::Soaring;
+                            d.state_timer = 45;
+                        }
+                    }
+                }
                 self.blasts.push(BlastEffect {
                     x: cx as f32,
                     y: cy as f32,
@@ -2014,6 +2078,17 @@ impl World {
                         u.hp = -1.0;
                     }
                 }
+                for d in &mut self.dragons {
+                    let d2 = (d.x - cx as f32).powi(2) + (d.y - cy as f32).powi(2);
+                    if d2 <= kill_r2 {
+                        d.hp -= 240.0;
+                        d.hurt_flash = 12;
+                        if d.state == DragonState::Sleeping {
+                            d.state = DragonState::Soaring;
+                            d.state_timer = 50;
+                        }
+                    }
+                }
                 self.evict_units_from_unwalkable();
                 self.blasts.push(BlastEffect {
                     x: cx as f32,
@@ -2024,6 +2099,9 @@ impl World {
                     color: [255, 138, 46],
                 });
                 self.push_event(format!("A blazing meteor struck ({}, {})!", cx, cy));
+            }
+            GodPower::SpawnDragon => {
+                self.spawn_dragon(cx as f32 + 0.5, cy as f32 + 0.5);
             }
         }
     }
@@ -2068,6 +2146,83 @@ impl World {
             let d2 = (u.x - x).powi(2) + (u.y - y).powi(2);
             if d2 <= max_d2 && best.map(|b| d2 < b.1).unwrap_or(true) {
                 best = Some((u.id, d2));
+            }
+        }
+        best.map(|(id, _)| id)
+    }
+
+    /// Spawn a fire-breathing Dragon near `(x, y)` (can spawn over land or sea).
+    pub fn spawn_dragon(&mut self, x: f32, y: f32) -> Option<u32> {
+        if self.dragons.len() >= MAX_DRAGONS {
+            return None;
+        }
+        let px = x.clamp(3.0, (WORLD_W - 4) as f32);
+        let py = y.clamp(3.0, (WORLD_H - 4) as f32);
+        let id = self.next_dragon_id;
+        self.next_dragon_id += 1;
+        let scale = match (id - 1) % 3 {
+            0 => DragonScale::Crimson,
+            1 => DragonScale::Obsidian,
+            _ => DragonScale::Gold,
+        };
+        let max_hp = match scale {
+            DragonScale::Crimson => 620.0,
+            DragonScale::Obsidian => 720.0,
+            DragonScale::Gold => 680.0,
+        };
+        let name = DRAGON_NAMES[((id as usize - 1) + self.rng.range_usize(DRAGON_NAMES.len()))
+            % DRAGON_NAMES.len()]
+        .to_string();
+        let dir = if id % 2 == 1 { 1.0f32 } else { -1.0f32 };
+        let tx = (px + dir * 10.0).clamp(4.0, (WORLD_W - 5) as f32);
+        let ty = (py + (self.rng.next_f32() - 0.5) * 6.0).clamp(4.0, (WORLD_H - 5) as f32);
+
+        self.dragons.push(Dragon {
+            id,
+            name: name.clone(),
+            scale,
+            x: px,
+            y: py,
+            vx: dir * 0.48,
+            vy: 0.0,
+            altitude: 0.85,
+            target_x: tx,
+            target_y: ty,
+            hp: max_hp,
+            max_hp,
+            kills: 0,
+            age_ticks: 0,
+            state: DragonState::Soaring,
+            state_timer: 8,
+            breath_cooldown: 4,
+            hurt_flash: 0,
+        });
+        self.blasts.push(BlastEffect {
+            x: px,
+            y: py,
+            max_radius: 4.5,
+            age: 0.0,
+            duration: 0.55,
+            color: [255, 118, 42],
+        });
+        self.push_event(format!(
+            "* {} the {} Dragon descended from the skies!",
+            name,
+            scale.name()
+        ));
+        Some(id)
+    }
+
+    /// Find the closest dragon to tile coordinates `(x, y)` (checking both sky sprite and ground position).
+    pub fn find_dragon_near(&self, x: f32, y: f32, max_dist: f32) -> Option<u32> {
+        let max_d2 = max_dist * max_dist;
+        let mut best: Option<(u32, f32)> = None;
+        for d in &self.dragons {
+            let d2_vis = (d.x - x).powi(2) + (d.visual_y() - y).powi(2);
+            let d2_gnd = (d.x - x).powi(2) + (d.y - y).powi(2);
+            let d2 = d2_vis.min(d2_gnd);
+            if d2 <= max_d2 && best.map(|b| d2 < b.1).unwrap_or(true) {
+                best = Some((d.id, d2));
             }
         }
         best.map(|(id, _)| id)
@@ -2266,7 +2421,14 @@ impl World {
                     }
                 }
 
-                let topic = if nearby_fire {
+                let nearby_dragon = self.dragons.iter().any(|d| {
+                    (d.x - speaker.x).powi(2) + (d.y - speaker.y).powi(2) <= 24.0 * 24.0
+                });
+                let nearby_fire = nearby_fire || nearby_dragon;
+
+                let topic = if nearby_dragon {
+                    "a giant fire-breathing dragon in the sky"
+                } else if nearby_fire {
                     "fire and meteor danger nearby"
                 } else if at_war {
                     "the war against rival kingdoms"
@@ -2411,6 +2573,7 @@ impl World {
         self.step_environment();
         self.step_buildings();
         self.step_units();
+        self.step_dragons();
         self.step_kingdoms();
     }
 
@@ -2856,6 +3019,24 @@ impl World {
                             color: [226, 92, 74],
                             kind: AttackAnimKind::ThrowingAxe,
                         });
+                    } else if let Some((di, dx, dy)) = self.find_dragon_in_range(bx, by, 8.5 + 4.0)
+                    {
+                        self.dragons[di].hp -= 28.0;
+                        self.dragons[di].hurt_flash = 7;
+                        if self.dragons[di].state == DragonState::Sleeping {
+                            self.dragons[di].state = DragonState::Soaring;
+                            self.dragons[di].state_timer = 45;
+                        }
+                        self.push_attack_anim(AttackAnim {
+                            from_x: bx,
+                            from_y: by,
+                            to_x: dx,
+                            to_y: dy,
+                            age: 0.0,
+                            duration: 0.28,
+                            color: [226, 92, 74],
+                            kind: AttackAnimKind::ThrowingAxe,
+                        });
                     }
                 }
                 BuildingKind::CannonTower | BuildingKind::BigBertha => {
@@ -2917,6 +3098,34 @@ impl World {
                                 duration: if is_bertha { 0.42 } else { 0.34 },
                                 color: col,
                             });
+                        } else if let Some((di, dx, dy)) =
+                            self.find_dragon_in_range(bx, by, range + 4.0)
+                        {
+                            let d_dmg = if is_bertha { 52.0 } else { 32.0 };
+                            self.dragons[di].hp -= d_dmg;
+                            self.dragons[di].hurt_flash = 8;
+                            if self.dragons[di].state == DragonState::Sleeping {
+                                self.dragons[di].state = DragonState::Soaring;
+                                self.dragons[di].state_timer = 45;
+                            }
+                            self.push_attack_anim(AttackAnim {
+                                from_x: bx,
+                                from_y: by,
+                                to_x: dx,
+                                to_y: dy,
+                                age: 0.0,
+                                duration: 0.34,
+                                color: col,
+                                kind: AttackAnimKind::Cannonball,
+                            });
+                            self.blasts.push(BlastEffect {
+                                x: dx,
+                                y: dy,
+                                max_radius: if is_bertha { 4.0 } else { 2.8 },
+                                age: 0.0,
+                                duration: if is_bertha { 0.42 } else { 0.34 },
+                                color: col,
+                            });
                         }
                     }
                 }
@@ -2967,6 +3176,32 @@ impl World {
                             x: bx,
                             y: by,
                             max_radius: 2.0,
+                            age: 0.0,
+                            duration: 0.24,
+                            color: [130, 242, 255],
+                        });
+                    } else if let Some((di, dx, dy)) = self.find_dragon_in_range(bx, by, 13.5 + 4.0)
+                    {
+                        self.dragons[di].hp -= 30.0;
+                        self.dragons[di].hurt_flash = 8;
+                        if self.dragons[di].state == DragonState::Sleeping {
+                            self.dragons[di].state = DragonState::Soaring;
+                            self.dragons[di].state_timer = 45;
+                        }
+                        self.push_attack_anim(AttackAnim {
+                            from_x: bx,
+                            from_y: by,
+                            to_x: dx,
+                            to_y: dy,
+                            age: 0.0,
+                            duration: 0.28,
+                            color: [120, 238, 255],
+                            kind: AttackAnimKind::ChainLightning,
+                        });
+                        self.blasts.push(BlastEffect {
+                            x: dx,
+                            y: dy,
+                            max_radius: 2.2,
                             age: 0.0,
                             duration: 0.24,
                             color: [130, 242, 255],
@@ -3042,6 +3277,38 @@ impl World {
                                 x: tx,
                                 y: ty,
                                 max_radius: 2.2,
+                                age: 0.0,
+                                duration: 0.32,
+                                color: beam_col,
+                            });
+                        } else if let Some((di, dx, dy)) =
+                            self.find_dragon_in_range(bx, by, range + 4.0)
+                        {
+                            let (d_dmg, beam_col) = match b {
+                                BuildingKind::ArcaneWizard => (44.0, [218, 72, 255]),
+                                BuildingKind::SorcererMage => (30.0, [255, 168, 52]),
+                                _ => (26.0, [168, 96, 255]),
+                            };
+                            self.dragons[di].hp -= d_dmg;
+                            self.dragons[di].hurt_flash = 8;
+                            if self.dragons[di].state == DragonState::Sleeping {
+                                self.dragons[di].state = DragonState::Soaring;
+                                self.dragons[di].state_timer = 45;
+                            }
+                            self.push_attack_anim(AttackAnim {
+                                from_x: bx,
+                                from_y: by,
+                                to_x: dx,
+                                to_y: dy,
+                                age: 0.0,
+                                duration: 0.30,
+                                color: beam_col,
+                                kind: AttackAnimKind::ArcaneBeam,
+                            });
+                            self.blasts.push(BlastEffect {
+                                x: dx,
+                                y: dy,
+                                max_radius: 2.4,
                                 age: 0.0,
                                 duration: 0.32,
                                 color: beam_col,
@@ -3135,6 +3402,43 @@ impl World {
                                 max_radius: 1.5,
                                 age: 0.0,
                                 duration: 0.20,
+                                color: col,
+                            });
+                        } else if let Some((di, dx, dy)) =
+                            self.find_dragon_in_range(bx, by, range + 4.0)
+                        {
+                            let d_dmg = match b {
+                                BuildingKind::MusketeerGarrison => 42.0,
+                                BuildingKind::RangersHideout => 22.0,
+                                BuildingKind::ArcherTower => 18.0,
+                                _ => 13.0,
+                            };
+                            self.dragons[di].hp -= d_dmg;
+                            self.dragons[di].hurt_flash = 6;
+                            if self.dragons[di].state == DragonState::Sleeping {
+                                self.dragons[di].state = DragonState::Soaring;
+                                self.dragons[di].state_timer = 45;
+                            }
+                            self.push_attack_anim(AttackAnim {
+                                from_x: bx,
+                                from_y: by,
+                                to_x: dx,
+                                to_y: dy,
+                                age: 0.0,
+                                duration: if b == BuildingKind::MusketeerGarrison {
+                                    0.22
+                                } else {
+                                    0.26
+                                },
+                                color: col,
+                                kind: anim_kind,
+                            });
+                            self.blasts.push(BlastEffect {
+                                x: dx,
+                                y: dy,
+                                max_radius: 1.8,
+                                age: 0.0,
+                                duration: 0.22,
                                 color: col,
                             });
                         }
@@ -4538,6 +4842,401 @@ impl World {
         }
 
         // Remove dead units
+        self.units.retain(|u| u.hp > 0.0);
+    }
+
+    fn find_dragon_in_range(&self, bx: f32, by: f32, range: f32) -> Option<(usize, f32, f32)> {
+        let max_d2 = range * range;
+        let mut best: Option<(usize, f32, f32, f32)> = None;
+        for (di, d) in self.dragons.iter().enumerate() {
+            if d.hp <= 0.0 {
+                continue;
+            }
+            let d2 = (d.x - bx).powi(2) + (d.y - by).powi(2);
+            if d2 <= max_d2 && best.map(|b| d2 < b.3).unwrap_or(true) {
+                best = Some((di, d.x, d.visual_y(), d2));
+            }
+        }
+        best.map(|(di, x, vy, _)| (di, x, vy))
+    }
+
+    fn step_dragons(&mut self) {
+        if self.dragons.is_empty() {
+            return;
+        }
+
+        // Process dragon deaths from towers, lightning, or meteors
+        let mut dead_indices: Vec<usize> = Vec::new();
+        for (di, d) in self.dragons.iter().enumerate() {
+            if d.hp <= 0.0 {
+                dead_indices.push(di);
+            }
+        }
+        if !dead_indices.is_empty() {
+            for &di in &dead_indices {
+                let d = &self.dragons[di];
+                let dx = d.x;
+                let dvy = d.visual_y();
+                let gx = (d.x as isize).clamp(0, WORLD_W as isize - 1) as usize;
+                let gy = (d.y as isize).clamp(0, WORLD_H as isize - 1) as usize;
+                let tidx = gy * WORLD_W + gx;
+                if !self.tiles[tidx].is_water() && !self.tiles[tidx].is_blast_resistant() {
+                    self.fire[tidx] = 220;
+                }
+                self.blasts.push(BlastEffect {
+                    x: dx,
+                    y: dvy,
+                    max_radius: 5.5,
+                    age: 0.0,
+                    duration: 0.65,
+                    color: [255, 118, 42],
+                });
+                self.push_event(format!(
+                    "* {} the {} Dragon was slain!",
+                    d.name,
+                    d.scale.name()
+                ));
+            }
+            self.dragons.retain(|d| d.hp > 0.0);
+        }
+        if self.dragons.is_empty() {
+            return;
+        }
+
+        // Snapshot outdoor units for fast dragon targeting
+        let outdoor_units: Vec<(usize, f32, f32)> = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.hp > 0.0 && u.inside_home.is_none())
+            .map(|(i, u)| (i, u.x, u.y))
+            .collect();
+
+        for di in 0..self.dragons.len() {
+            self.dragons[di].age_ticks += 1;
+            self.dragons[di].hurt_flash = self.dragons[di].hurt_flash.saturating_sub(1);
+            self.dragons[di].breath_cooldown = self.dragons[di].breath_cooldown.saturating_sub(1);
+            self.dragons[di].state_timer = self.dragons[di].state_timer.saturating_sub(1);
+
+            if self.dragons[di].hurt_flash > 0 && self.dragons[di].state == DragonState::Sleeping
+            {
+                self.dragons[di].state = DragonState::Soaring;
+                self.dragons[di].state_timer = 40;
+            }
+
+            let dx = self.dragons[di].x;
+            let dy = self.dragons[di].y;
+            let state = self.dragons[di].state;
+
+            match state {
+                DragonState::Sleeping => {
+                    self.dragons[di].altitude = (self.dragons[di].altitude - 0.08).max(0.0);
+                    self.dragons[di].vx *= 0.82;
+                    self.dragons[di].vy *= 0.82;
+                    let max_hp = self.dragons[di].max_hp;
+                    self.dragons[di].hp = (self.dragons[di].hp + 0.65).min(max_hp);
+                    if self.dragons[di].state_timer == 0 {
+                        self.dragons[di].state = DragonState::Soaring;
+                        self.dragons[di].state_timer = 50 + self.rng.range_usize(35) as u16;
+                        let px = (self.rng.next_f32() * (WORLD_W - 16) as f32 + 8.0)
+                            .clamp(6.0, (WORLD_W - 7) as f32);
+                        let py = (self.rng.next_f32() * (WORLD_H - 16) as f32 + 8.0)
+                            .clamp(6.0, (WORLD_H - 7) as f32);
+                        self.dragons[di].target_x = px;
+                        self.dragons[di].target_y = py;
+                    }
+                }
+                DragonState::Soaring => {
+                    self.dragons[di].altitude =
+                        (self.dragons[di].altitude + (1.0 - self.dragons[di].altitude) * 0.14)
+                            .min(1.0);
+
+                    // Steer smoothly toward target_x, target_y
+                    let to_tx = self.dragons[di].target_x - dx;
+                    let to_ty = self.dragons[di].target_y - dy;
+                    let tdist = (to_tx * to_tx + to_ty * to_ty).sqrt();
+                    let speed = 0.56f32;
+                    if tdist > 0.5 {
+                        let dvx = (to_tx / tdist) * speed;
+                        let dvy = (to_ty / tdist) * speed;
+                        self.dragons[di].vx = self.dragons[di].vx * 0.82 + dvx * 0.18;
+                        self.dragons[di].vy = self.dragons[di].vy * 0.82 + dvy * 0.18;
+                    } else {
+                        let px = (self.rng.next_f32() * (WORLD_W - 16) as f32 + 8.0)
+                            .clamp(6.0, (WORLD_W - 7) as f32);
+                        let py = (self.rng.next_f32() * (WORLD_H - 16) as f32 + 8.0)
+                            .clamp(6.0, (WORLD_H - 7) as f32);
+                        self.dragons[di].target_x = px;
+                        self.dragons[di].target_y = py;
+                    }
+
+                    self.dragons[di].x =
+                        (self.dragons[di].x + self.dragons[di].vx).clamp(3.0, (WORLD_W - 4) as f32);
+                    self.dragons[di].y =
+                        (self.dragons[di].y + self.dragons[di].vy).clamp(3.0, (WORLD_H - 4) as f32);
+
+                    if self.dragons[di].breath_cooldown == 0 {
+                        // Look for nearby units or kingdom buildings to swoop on
+                        let mut best_target: Option<(f32, f32, f32)> = None;
+                        for &(_, ux, uy) in &outdoor_units {
+                            let d2 = (ux - dx).powi(2) + (uy - dy).powi(2);
+                            if d2 <= 26.0 * 26.0 && best_target.map(|b| d2 < b.2).unwrap_or(true) {
+                                best_target = Some((ux, uy, d2));
+                            }
+                        }
+                        if best_target.is_none() {
+                            let r = 20isize;
+                            let cx = dx as isize;
+                            let cy = dy as isize;
+                            for ny in (cy - r).max(2)..=(cy + r).min(WORLD_H as isize - 3) {
+                                for nx in (cx - r).max(2)..=(cx + r).min(WORLD_W as isize - 3) {
+                                    let tidx = (ny as usize) * WORLD_W + (nx as usize);
+                                    let b = self.buildings[tidx];
+                                    if !matches!(
+                                        b,
+                                        BuildingKind::None
+                                            | BuildingKind::OreDeposit
+                                            | BuildingKind::Wall
+                                    ) {
+                                        let fx = nx as f32 + 0.5;
+                                        let fy = ny as f32 + 0.5;
+                                        let d2 = (fx - dx).powi(2) + (fy - dy).powi(2);
+                                        if best_target.map(|p| d2 < p.2).unwrap_or(true) {
+                                            best_target = Some((fx, fy, d2));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // Fallback: swoop on nearest forest/land tile so wild dragons still breathe fire
+                        if best_target.is_none() && self.dragons[di].state_timer <= 8 {
+                            let angle = self.rng.next_f32() * std::f32::consts::TAU;
+                            let rad = 6.0 + self.rng.next_f32() * 7.0;
+                            let fx = (dx + angle.cos() * rad).clamp(4.0, (WORLD_W - 5) as f32);
+                            let fy = (dy + angle.sin() * rad).clamp(4.0, (WORLD_H - 5) as f32);
+                            best_target = Some((fx, fy, rad * rad));
+                        }
+
+                        if let Some((tx, ty, _)) = best_target {
+                            self.dragons[di].target_x = tx;
+                            self.dragons[di].target_y = ty;
+                            self.dragons[di].state = DragonState::Swooping;
+                            self.dragons[di].state_timer = 32;
+                        }
+                    }
+
+                    if self.dragons[di].state == DragonState::Soaring
+                        && self.dragons[di].state_timer == 0
+                    {
+                        let gx = (self.dragons[di].x as usize).clamp(0, WORLD_W - 1);
+                        let gy = (self.dragons[di].y as usize).clamp(0, WORLD_H - 1);
+                        if self.dragons[di].hurt_flash == 0
+                            && self.dragons[di].hp < self.dragons[di].max_hp * 0.65
+                            && self.tile(gx, gy).is_walkable()
+                            && !self.tiles[gy * WORLD_W + gx].is_water()
+                        {
+                            self.dragons[di].state = DragonState::Sleeping;
+                            self.dragons[di].state_timer = 55;
+                        } else {
+                            let px = (self.rng.next_f32() * (WORLD_W - 16) as f32 + 8.0)
+                                .clamp(6.0, (WORLD_W - 7) as f32);
+                            let py = (self.rng.next_f32() * (WORLD_H - 16) as f32 + 8.0)
+                                .clamp(6.0, (WORLD_H - 7) as f32);
+                            self.dragons[di].target_x = px;
+                            self.dragons[di].target_y = py;
+                            self.dragons[di].state_timer = 55;
+                        }
+                    }
+                }
+                DragonState::Swooping => {
+                    self.dragons[di].altitude =
+                        self.dragons[di].altitude + (0.55 - self.dragons[di].altitude) * 0.18;
+
+                    let tx = self.dragons[di].target_x;
+                    let ty = self.dragons[di].target_y;
+                    let to_tx = tx - dx;
+                    let to_ty = ty - dy;
+                    let tdist = (to_tx * to_tx + to_ty * to_ty).sqrt();
+                    let speed = 0.72f32;
+                    if tdist > 0.4 {
+                        let dvx = (to_tx / tdist) * speed;
+                        let dvy = (to_ty / tdist) * speed;
+                        self.dragons[di].vx = self.dragons[di].vx * 0.72 + dvx * 0.28;
+                        self.dragons[di].vy = self.dragons[di].vy * 0.72 + dvy * 0.28;
+                    }
+                    self.dragons[di].x =
+                        (self.dragons[di].x + self.dragons[di].vx).clamp(3.0, (WORLD_W - 4) as f32);
+                    self.dragons[di].y =
+                        (self.dragons[di].y + self.dragons[di].vy).clamp(3.0, (WORLD_H - 4) as f32);
+
+                    if tdist <= 7.5 && self.dragons[di].breath_cooldown == 0 {
+                        self.dragons[di].state = DragonState::BreathingFire;
+                        self.dragons[di].state_timer = 14;
+                    } else if self.dragons[di].state_timer == 0 {
+                        self.dragons[di].state = DragonState::Soaring;
+                        self.dragons[di].state_timer = 45;
+                    }
+                }
+                DragonState::BreathingFire => {
+                    self.dragons[di].altitude =
+                        self.dragons[di].altitude + (0.55 - self.dragons[di].altitude) * 0.2;
+
+                    let tx = self.dragons[di].target_x;
+                    let ty = self.dragons[di].target_y;
+                    let ax = tx - self.dragons[di].x;
+                    let ay = ty - self.dragons[di].y;
+                    let alen = (ax * ax + ay * ay).sqrt();
+                    let (dir_x, dir_y) = if alen > 0.25 {
+                        (ax / alen, ay / alen)
+                    } else {
+                        let vlen =
+                            (self.dragons[di].vx.powi(2) + self.dragons[di].vy.powi(2)).sqrt();
+                        if vlen > 0.05 {
+                            (self.dragons[di].vx / vlen, self.dragons[di].vy / vlen)
+                        } else {
+                            (1.0, 0.0)
+                        }
+                    };
+
+                    // Slow glide while breathing fire
+                    self.dragons[di].vx = dir_x * 0.22;
+                    self.dragons[di].vy = dir_y * 0.22;
+                    self.dragons[di].x =
+                        (self.dragons[di].x + self.dragons[di].vx).clamp(3.0, (WORLD_W - 4) as f32);
+                    self.dragons[di].y =
+                        (self.dragons[di].y + self.dragons[di].vy).clamp(3.0, (WORLD_H - 4) as f32);
+
+                    let from_x = self.dragons[di].x;
+                    let from_vy = self.dragons[di].visual_y();
+                    let cone_x = (self.dragons[di].x + dir_x * 4.5).clamp(2.0, (WORLD_W - 3) as f32);
+                    let cone_y = (self.dragons[di].y + dir_y * 4.5).clamp(2.0, (WORLD_H - 3) as f32);
+
+                    let timer = self.dragons[di].state_timer;
+                    if timer >= 12 || timer % 2 == 0 {
+                        self.push_attack_anim(AttackAnim {
+                            from_x,
+                            from_y: from_vy,
+                            to_x: cone_x,
+                            to_y: cone_y,
+                            age: 0.0,
+                            duration: 0.30,
+                            color: [255, 138, 42],
+                            kind: AttackAnimKind::DragonFire,
+                        });
+                    }
+
+                    if timer == 13 || timer % 4 == 0 {
+                        self.blasts.push(BlastEffect {
+                            x: cone_x,
+                            y: cone_y,
+                            max_radius: 3.4,
+                            age: 0.0,
+                            duration: 0.34,
+                            color: [255, 124, 36],
+                        });
+
+                        let cx = cone_x as isize;
+                        let cy = cone_y as isize;
+                        for fdy in -2isize..=2 {
+                            for fdx in -2isize..=2 {
+                                if fdx * fdx + fdy * fdy > 5 {
+                                    continue;
+                                }
+                                let nx = cx + fdx;
+                                let ny = cy + fdy;
+                                if nx < 0
+                                    || ny < 0
+                                    || nx >= WORLD_W as isize
+                                    || ny >= WORLD_H as isize
+                                {
+                                    continue;
+                                }
+                                let ux = nx as usize;
+                                let uy = ny as usize;
+                                let tidx = uy * WORLD_W + ux;
+                                if self.tiles[tidx] == TileKind::TNT {
+                                    self.fire[tidx] = 255;
+                                } else if self.tiles[tidx] == TileKind::Ice {
+                                    self.tiles[tidx] = TileKind::ShallowWater;
+                                    self.fire[tidx] = 0;
+                                } else if !self.tiles[tidx].is_water()
+                                    && !self.tiles[tidx].is_blast_resistant()
+                                {
+                                    self.fire[tidx] = self.fire[tidx].max(220);
+                                    if matches!(
+                                        self.tiles[tidx],
+                                        TileKind::Plains
+                                            | TileKind::Forest
+                                            | TileKind::Farmland
+                                            | TileKind::Sand
+                                    ) && self.rng.chance(0.45)
+                                    {
+                                        self.tiles[tidx] = TileKind::Scorched;
+                                    }
+                                }
+
+                                let b = self.buildings[tidx];
+                                if !matches!(b, BuildingKind::None | BuildingKind::OreDeposit) {
+                                    self.building_hp[tidx] = self.building_hp[tidx].saturating_sub(42);
+                                    if self.building_hp[tidx] == 0 {
+                                        let was_enterable = b.is_enterable();
+                                        self.clear_building(tidx);
+                                        if was_enterable {
+                                            for u in &mut self.units {
+                                                if u.inside_home == Some((ux, uy)) {
+                                                    u.inside_home = None;
+                                                    u.home_activity = "";
+                                                    u.home_timer = 140;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Burn outdoor units caught inside the flame cone
+                        let flame_r2 = 3.2f32 * 3.2f32;
+                        for ui in 0..self.units.len() {
+                            if self.units[ui].hp <= 0.0 || self.units[ui].inside_home.is_some() {
+                                continue;
+                            }
+                            let u = &self.units[ui];
+                            let d2 = (u.x - cone_x).powi(2) + (u.y - cone_y).powi(2);
+                            if d2 <= flame_r2 {
+                                let fire_mult = if u.inventory.has_fire_resist() {
+                                    0.35
+                                } else {
+                                    self.unit_defense_multiplier(u)
+                                };
+                                let was_alive = self.units[ui].hp > 0.0;
+                                self.units[ui].hp -= 44.0 * fire_mult;
+                                self.units[ui].attack_flash = 8;
+                                if was_alive && self.units[ui].hp <= 0.0 {
+                                    self.dragons[di].kills += 1;
+                                }
+                            }
+                        }
+                    }
+
+                    if self.dragons[di].state_timer == 0 {
+                        self.dragons[di].state = DragonState::Soaring;
+                        self.dragons[di].breath_cooldown = 40;
+                        self.dragons[di].state_timer = 45 + self.rng.range_usize(30) as u16;
+                        let px = (self.dragons[di].x + dir_x * 9.0
+                            + (self.rng.next_f32() - 0.5) * 12.0)
+                            .clamp(6.0, (WORLD_W - 7) as f32);
+                        let py = (self.dragons[di].y + dir_y * 9.0
+                            + (self.rng.next_f32() - 0.5) * 12.0)
+                            .clamp(6.0, (WORLD_H - 7) as f32);
+                        self.dragons[di].target_x = px;
+                        self.dragons[di].target_y = py;
+                    }
+                }
+            }
+        }
+
+        // Remove any units incinerated this tick
         self.units.retain(|u| u.hp > 0.0);
     }
 
@@ -6357,15 +7056,205 @@ mod tests {
     }
 
     #[test]
-    fn realtime_clock_advances_in_hhmm() {
-        let mut world = World::generate(42);
-        world.set_clock_start_secs(23 * 3600 + 59 * 60);
-        assert_eq!(world.day(), 1);
-        assert_eq!(world.clock_hhmm(), (23, 59));
-        for _ in 0..(60 * TICKS_PER_REAL_SEC) {
-            world.tick();
+    fn dragon_spawns_flies_breathes_fire_and_burns_targets() {
+        let mut world = World::generate(101);
+        for y in 42..=58 {
+            for x in 72..=92 {
+                let idx = world.idx(x, y);
+                world.tiles[idx] = TileKind::Plains;
+                world.fire[idx] = 0;
+                world.clear_building(idx);
+            }
         }
-        assert_eq!(world.clock_hhmm(), (0, 0));
-        assert_eq!(world.day(), 2);
+        let house_idx = world.idx(83, 50);
+        world.place_building(house_idx, BuildingKind::House);
+        let u1 = world.spawn_unit(Race::Human, 83.5, 51.5, Traits::default());
+        let u2 = world.spawn_unit(Race::Human, 84.5, 51.5, Traits::default());
+        assert!(u1.is_some() && u2.is_some());
+
+        world.apply_power(GodPower::SpawnDragon, 76, 50, 1);
+        assert_eq!(world.dragons.len(), 1);
+        let d_id = world.dragons[0].id;
+        assert_eq!(world.dragons[0].scale, DragonScale::Crimson);
+        assert_eq!(world.find_dragon_near(76.5, 50.5, 4.0), Some(d_id));
+
+        // Chat pair near the dragon recognizes the dragon danger
+        if let Some(chat) = world.find_chat_pair() {
+            let any_close = world.units.iter().any(|u| {
+                u.id == chat.speaker_id
+                    && (u.x - world.dragons[0].x).powi(2) + (u.y - world.dragons[0].y).powi(2)
+                        <= 24.0 * 24.0
+            });
+            if any_close {
+                assert!(chat.nearby_fire);
+                assert_eq!(chat.topic, "a giant fire-breathing dragon in the sky");
+            }
+        }
+
+        let start_x = world.dragons[0].x;
+        let start_y = world.dragons[0].y;
+        let mut saw_fire_breath = false;
+        let mut saw_moved = false;
+
+        for _ in 0..90 {
+            world.tick();
+            if let Some(d) = world.dragons.first() {
+                if (d.x - start_x).abs() > 0.25 || (d.y - start_y).abs() > 0.25 {
+                    saw_moved = true;
+                }
+                if d.state == DragonState::BreathingFire {
+                    saw_fire_breath = true;
+                }
+            }
+            if world
+                .attack_anims
+                .iter()
+                .any(|a| a.kind == AttackAnimKind::DragonFire)
+            {
+                saw_fire_breath = true;
+            }
+        }
+
+        assert!(saw_moved, "dragon should actively fly across the map");
+        assert!(
+            saw_fire_breath,
+            "dragon should swoop and breathe AttackAnimKind::DragonFire"
+        );
+        let saw_fire_or_scorch = (40..=62).any(|y| {
+            (70..=96).any(|x| {
+                let idx = world.idx(x, y);
+                world.fire[idx] > 0 || world.tiles[idx] == TileKind::Scorched
+            })
+        });
+        assert!(
+            saw_fire_or_scorch || world.buildings[house_idx] == BuildingKind::None,
+            "dragonfire should scorch/ignite terrain or destroy targeted buildings"
+        );
+
+        // Verify Lightning, BlessGenius, Meteor, and scale cycling
+        let d2 = world.spawn_dragon(50.0, 50.0).unwrap();
+        let d3 = world.spawn_dragon(55.0, 50.0).unwrap();
+        assert_eq!(
+            world.dragons.iter().find(|d| d.id == d2).unwrap().scale,
+            DragonScale::Obsidian
+        );
+        assert_eq!(
+            world.dragons.iter().find(|d| d.id == d3).unwrap().scale,
+            DragonScale::Gold
+        );
+
+        if let Some(d) = world.dragons.iter_mut().find(|d| d.id == d2) {
+            d.state = DragonState::Sleeping;
+            d.hp = 400.0;
+        }
+        world.apply_power(GodPower::Lightning, 50, 50, 2);
+        let after_lightning = world.dragons.iter().find(|d| d.id == d2).unwrap();
+        assert!(after_lightning.hp < 310.0);
+        assert_ne!(after_lightning.state, DragonState::Sleeping);
+
+        let pre_heal = after_lightning.hp;
+        world.apply_power(GodPower::BlessGenius, 50, 50, 2);
+        let after_heal = world.dragons.iter().find(|d| d.id == d2).unwrap();
+        assert!(after_heal.hp > pre_heal);
+
+        let pre_meteor = after_heal.hp;
+        world.apply_power(GodPower::Meteor, 50, 50, 2);
+        let after_meteor = world.dragons.iter().find(|d| d.id == d2).unwrap();
+        assert!(after_meteor.hp < pre_meteor - 200.0);
+    }
+
+    #[test]
+    fn towers_defend_against_dragon_and_can_slay_it() {
+        let mut world = World::generate(202);
+        world.units.clear();
+        world.kingdoms.clear();
+        for y in 40..=60 {
+            for x in 60..=80 {
+                let idx = world.idx(x, y);
+                world.tiles[idx] = TileKind::Plains;
+                world.fire[idx] = 0;
+                world.clear_building(idx);
+                world.owner[idx] = 0;
+            }
+        }
+
+        let kid = world.found_kingdom(Race::Human, 70, 50);
+        for y in 10..=14 {
+            for x in 10..=14 {
+                let idx = world.idx(x, y);
+                world.tiles[idx] = TileKind::Plains;
+                world.fire[idx] = 0;
+                world.clear_building(idx);
+                world.owner[idx] = kid;
+            }
+        }
+        let guard_id = world
+            .spawn_unit(Race::Human, 12.5, 12.5, Traits(Traits::IMMORTAL))
+            .expect("guard should spawn on Plains");
+        if let Some(u) = world.units.iter_mut().find(|u| u.id == guard_id) {
+            u.kingdom_id = Some(kid);
+        }
+
+        for y in 44..=56 {
+            for x in 64..=76 {
+                let idx = world.idx(x, y);
+                world.owner[idx] = kid;
+            }
+        }
+        let battery = [
+            (67, 48, BuildingKind::MusketeerGarrison),
+            (73, 48, BuildingKind::BigBertha),
+            (67, 52, BuildingKind::TeslaTower),
+            (73, 52, BuildingKind::ArcaneWizard),
+            (70, 46, BuildingKind::CannonTower),
+            (70, 54, BuildingKind::ArcherTower),
+        ];
+        for (tx, ty, kind) in battery {
+            let idx = world.idx(tx, ty);
+            world.place_building(idx, kind);
+        }
+
+        let d_id = world.spawn_dragon(70.5, 50.5).unwrap();
+        let initial_hp = world.dragons[0].hp;
+        let mut took_damage = false;
+        let mut tower_fired = false;
+
+        for _ in 0..420 {
+            world.tick();
+            if world.attack_anims.iter().any(|a| {
+                matches!(
+                    a.kind,
+                    AttackAnimKind::Arrow
+                        | AttackAnimKind::Cannonball
+                        | AttackAnimKind::ChainLightning
+                        | AttackAnimKind::ArcaneBeam
+                        | AttackAnimKind::SniperTracer
+                )
+            }) {
+                tower_fired = true;
+            }
+            if let Some(d) = world.dragons.iter().find(|d| d.id == d_id) {
+                if d.hp < initial_hp {
+                    took_damage = true;
+                }
+            } else {
+                took_damage = true;
+                break;
+            }
+        }
+
+        assert!(tower_fired, "defense towers should fire at the nearby dragon");
+        assert!(took_damage, "dragon should take damage from tower fire");
+        assert!(
+            world.dragons.is_empty(),
+            "concentrated defense tower battery should be able to slay the dragon"
+        );
+        assert!(
+            world
+                .events
+                .iter()
+                .any(|e| e.text.contains("Dragon was slain!")),
+            "slaying a dragon should emit a world event"
+        );
     }
 }

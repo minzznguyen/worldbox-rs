@@ -377,6 +377,39 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
                 gizmos.line_2d(cur - a, cur + a, Color::WHITE);
                 gizmos.line_2d(cur - b, cur + b, col);
             }
+            AttackAnimKind::DragonFire => {
+                let reach = (0.35 + p * 0.75).min(1.0);
+                let tip = from + d * reach;
+                let tip_d = tip - from;
+                let flame_w = 16.0 * (0.45 + 0.55 * reach);
+                // Outer crimson flame rays
+                for &k in &[-1.0f32, -0.55, 0.55, 1.0] {
+                    let wobble = ((anim_tick as f32 * 1.7 + k * 3.1).sin()) * 2.4;
+                    gizmos.line_2d(
+                        from + perp * (k * 2.0),
+                        tip + perp * (k * flame_w + wobble),
+                        Color::srgb(0.95, 0.22, 0.12),
+                    );
+                }
+                // Mid blazing orange jets
+                for &k in &[-0.65f32, -0.25, 0.25, 0.65] {
+                    gizmos.line_2d(
+                        from,
+                        tip + perp * (k * flame_w * 0.62),
+                        Color::srgb(1.0, 0.56, 0.14),
+                    );
+                }
+                // Hot golden-white core beam
+                gizmos.line_2d(from, from + tip_d * 0.85, Color::srgb(1.0, 0.94, 0.62));
+                // Expanding flame rings along cone
+                for &(t, rad, r_col) in &[
+                    (0.40f32, 4.5f32, Color::srgb(1.0, 0.85, 0.32)),
+                    (0.72f32, 7.5f32, Color::srgb(1.0, 0.48, 0.12)),
+                    (1.00f32, 10.5f32, Color::srgb(0.94, 0.24, 0.10)),
+                ] {
+                    draw_gizmo_ring(&mut gizmos, from + tip_d * t, rad * reach, 12, r_col);
+                }
+            }
         }
     }
 
@@ -444,6 +477,49 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
                 center + Vec2::new(-inner.x, -inner.y),
             ];
             gizmos.linestrip_2d(inner_corners, Color::srgb(1.0, 0.88, 0.18));
+        }
+    }
+
+    // 3c. Selected dragon ring
+    if let Some(did) = sandbox.selected_dragon {
+        if let Some(d) = world.dragons.iter().find(|d| d.id == did) {
+            draw_gizmo_ring(
+                &mut gizmos,
+                tile_to_world(d.x, d.visual_y()),
+                22.0,
+                28,
+                Color::srgb(1.0, 0.78, 0.16),
+            );
+        }
+    }
+
+    // 3d. Overhead HP bar for damaged or selected dragons
+    for d in &world.dragons {
+        let is_selected = sandbox.selected_dragon == Some(d.id);
+        if d.hp < d.max_hp || is_selected {
+            let bar_w = 28.0f32;
+            let frac = (d.hp / d.max_hp.max(1.0)).clamp(0.0, 1.0);
+            let center = tile_to_world(d.x, d.visual_y()) + Vec2::new(0.0, 22.0);
+            let left = center - Vec2::new(bar_w * 0.5, 0.0);
+            let right = center + Vec2::new(bar_w * 0.5, 0.0);
+            for dy in [-1.0f32, 0.0, 1.0] {
+                let off = Vec2::new(0.0, dy);
+                gizmos.line_2d(left + off, right + off, Color::srgb(0.08, 0.06, 0.1));
+            }
+            if frac > 0.0 {
+                let fill_col = if frac > 0.6 {
+                    Color::srgb(0.28, 0.92, 0.42)
+                } else if frac > 0.3 {
+                    Color::srgb(1.0, 0.76, 0.22)
+                } else {
+                    Color::srgb(0.96, 0.24, 0.22)
+                };
+                let fill_end = left + Vec2::new(bar_w * frac, 0.0);
+                for dy in [-0.6f32, 0.0, 0.6] {
+                    let off = Vec2::new(0.0, dy);
+                    gizmos.line_2d(left + off, fill_end + off, fill_col);
+                }
+            }
         }
     }
 

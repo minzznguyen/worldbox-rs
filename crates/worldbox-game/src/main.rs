@@ -1,5 +1,6 @@
 mod buildings;
 mod chat;
+mod dragons;
 mod input;
 mod pixel_art;
 mod render;
@@ -67,6 +68,7 @@ pub struct SandboxRes {
     pub brush_radius: i32,
     pub hover_tile: Option<(usize, usize)>,
     pub selected_unit: Option<u32>,
+    pub selected_dragon: Option<u32>,
     pub selected_kingdom: Option<u32>,
     pub selected_tile: Option<(usize, usize)>,
     pub selected_home: Option<(usize, usize)>,
@@ -89,10 +91,8 @@ pub struct SandboxRes {
 impl Default for SandboxRes {
     fn default() -> Self {
         let theme = WorldTheme::classic();
-        let mut world = World::generate_with_config(2026, &theme.config);
-        world.set_clock_start_secs(chat::wb_local_time_secs());
         Self {
-            world,
+            world: World::generate_with_config(2026, &theme.config),
             theme,
             sim_speed: 1,
             tick_accum: 0.0,
@@ -102,6 +102,7 @@ impl Default for SandboxRes {
             brush_radius: 4,
             hover_tile: None,
             selected_unit: None,
+            selected_dragon: None,
             selected_kingdom: None,
             selected_tile: None,
             selected_home: None,
@@ -148,6 +149,7 @@ fn main() {
                 render::setup_world_canvas,
                 buildings::setup_building_sprites,
                 sprites::setup_unit_sprites,
+                dragons::setup_dragon_sprites,
                 ui::setup_ui,
                 chat::spawn_floating_bubble,
             )
@@ -165,6 +167,7 @@ fn main() {
                 render::update_world_texture,
                 buildings::sync_building_sprites,
                 sprites::sync_unit_sprites,
+                dragons::sync_dragon_sprites,
                 render::draw_effects_and_gizmos,
                 chat::position_floating_bubble,
                 ui::sync_hud,
@@ -208,10 +211,15 @@ fn step_simulation(time: Res<Time>, mut sandbox: ResMut<SandboxRes>) {
         sandbox.tick_accum = 0.0;
     }
 
-    // Clear stale selected unit if deceased
+    // Clear stale selected unit or dragon if deceased
     if let Some(uid) = sandbox.selected_unit {
         if !sandbox.world.units.iter().any(|u| u.id == uid) {
             sandbox.selected_unit = None;
+        }
+    }
+    if let Some(did) = sandbox.selected_dragon {
+        if !sandbox.world.dragons.iter().any(|d| d.id == did) {
+            sandbox.selected_dragon = None;
         }
     }
 }

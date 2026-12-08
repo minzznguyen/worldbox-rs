@@ -176,7 +176,7 @@ pub fn setup_ui(mut commands: Commands) {
                     ));
                     left.spawn((
                         HudStatsText,
-                        Text::new("Day 1  08:00  |  Pop 1  |  Kingdoms 0  |  Wars 0"),
+                        Text::new("Year 1  |  Pop 1  |  Kingdoms 0  |  Wars 0"),
                         TextFont {
                             font_size: 13.0,
                             ..default()
@@ -238,7 +238,7 @@ pub fn setup_ui(mut commands: Commands) {
                         .with_children(|log| {
                             log.spawn((
                                 WorldLogText,
-                                Text::new("* [08:00] World created."),
+                                Text::new("* Year 1: World created."),
                                 TextFont {
                                     font_size: 11.5,
                                     ..default()
@@ -486,6 +486,7 @@ pub fn setup_ui(mut commands: Commands) {
                         GodPower::TNT,
                         GodPower::Lightning,
                         GodPower::Meteor,
+                        GodPower::SpawnDragon,
                     ],
                 );
 
@@ -688,12 +689,11 @@ pub fn handle_ui_buttons(
             UiAction::ToggleBorders => sandbox.show_borders = !sandbox.show_borders,
             UiAction::NewWorld => {
                 sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
-                let mut new_world =
+                sandbox.world =
                     World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
-                new_world.set_clock_start_secs(crate::chat::wb_local_time_secs());
-                sandbox.world = new_world;
                 sandbox.sim_speed = 1;
                 sandbox.selected_unit = None;
+                sandbox.selected_dragon = None;
                 sandbox.selected_kingdom = None;
                 sandbox.selected_tile = None;
                 sandbox.selected_home = None;
@@ -762,6 +762,7 @@ pub fn handle_ui_buttons(
                 if let Some((hx, hy)) = sandbox.selected_home {
                     let residents = sandbox.world.units_in_home(hx, hy);
                     if let Some(&uid) = residents.first() {
+                        sandbox.selected_dragon = None;
                         sandbox.selected_unit = Some(uid);
                         sandbox.show_inspector = true;
                     }
@@ -942,26 +943,29 @@ pub fn sync_hud(
         / 2;
 
     if let Ok(mut text) = stats_q.get_single_mut() {
+        let dragon_str = if !world.dragons.is_empty() {
+            format!("  |  Dragons {}", world.dragons.len())
+        } else {
+            String::new()
+        };
         let lead_str = if let Some((_, lname, pct)) = world.leading_kingdom() {
             format!("  |  Lead: {} {:.1}%", lname, pct)
         } else {
             String::new()
         };
-        let (hh, mm) = world.clock_hhmm();
         **text = format!(
-            "Day {}  {:02}:{:02}  |  Pop {}  |  Kingdoms {}  |  Wars {}{}  |  Power: {}",
-            world.day(),
-            hh,
-            mm,
+            "Year {}  |  Pop {}  |  Kingdoms {}  |  Wars {}{}{}  |  Power: {}",
+            world.year(),
             world.units.len(),
             alive_kingdoms,
             active_wars,
+            dragon_str,
             lead_str,
             sandbox.active_power.label()
         );
     }
 
-    // Update World Event Log (last 4 events in Undertale style with HH:MM timestamps)
+    // Update World Event Log (last 4 events in Undertale style)
     if let Ok(mut text) = log_q.get_single_mut() {
         let lines: Vec<String> = world
             .events
@@ -971,7 +975,7 @@ pub fn sync_hud(
             .rev()
             .map(|e| {
                 let txt = e.text.trim_start_matches("* ");
-                format!("* [{}] {}", World::format_hhmm(e.clock_secs), txt)
+                format!("* Y{}: {}", e.year, txt)
             })
             .collect();
         **text = lines.join("\n");
@@ -995,7 +999,8 @@ pub fn sync_hud(
     }
 
     // Update Inspector Panel & all collapsible UI sections
-    let has_selection = sandbox.selected_unit.is_some()
+    let has_selection = sandbox.selected_dragon.is_some()
+        || sandbox.selected_unit.is_some()
         || sandbox.selected_kingdom.is_some()
         || sandbox.selected_tile.is_some()
         || sandbox.selected_home.is_some();
@@ -1023,6 +1028,22 @@ pub fn sync_hud(
     if show_inspector {
         if let Ok(mut text) = insp_text_q.get_single_mut() {
             let mut out = String::new();
+            if let Some(did) = sandbox.selected_dragon {
+                if let Some(d) = world.dragons.iter().find(|d| d.id == did) {
+                    out.push_str(&format!(
+                        "* {} ({} Dragon)\nState: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nPosition: ({:.0}, {:.0})\n",
+                        d.name,
+                        d.scale.name(),
+                        d.state.label(),
+                        d.age_years(),
+                        d.hp,
+                        d.max_hp,
+                        d.kills,
+                        d.x,
+                        d.y
+                    ));
+                }
+            }
             if let Some(uid) = sandbox.selected_unit {
                 if let Some(u) = world.units.iter().find(|u| u.id == uid) {
                     let loc = if let Some((hx, hy)) = u.inside_home {
@@ -1232,12 +1253,11 @@ pub fn sync_hud(
             v_node.display = Display::Flex;
             if let Ok(mut vtext) = victory_text_q.get_single_mut() {
                 **vtext = format!(
-                    "Kingdom of {} ({}s) conquered {:.1}% of the world!\nCompleted on Day {} at {}  |  Final Pop: {}\n\nThe realm stands united under one banner.",
+                    "Kingdom of {} ({}s) conquered {:.1}% of the world!\nCompleted in Year {}  |  Final Pop: {}\n\nThe realm stands united under one banner.",
                     v.kingdom_name,
                     v.race.name(),
                     v.map_percent,
-                    world.day(),
-                    World::format_hhmm(world.time_of_day_secs()),
+                    v.year,
                     v.population
                 );
             }
