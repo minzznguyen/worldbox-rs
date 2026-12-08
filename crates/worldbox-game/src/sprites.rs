@@ -111,7 +111,7 @@ fn outline_opaque(buf: &mut [[u8; 4]], w: usize, h: usize) {
                 }
             }
             if near {
-                buf[idx] = [24, 22, 26, 220];
+                buf[idx] = [0, 0, 0, 255];
             }
         }
     }
@@ -136,7 +136,7 @@ fn build_race_frame(race: Race, frame: usize) -> Vec<[u8; 4]> {
     let eye = match race {
         Race::Orc => [246, 72, 48, 255],
         Race::Elf => [72, 208, 232, 255],
-        _ => [36, 36, 44, 255],
+        _ => [20, 20, 24, 255],
     };
     let boot = [76, 52, 34, 255];
 
@@ -174,10 +174,14 @@ fn build_race_frame(race: Race, frame: usize) -> Vec<[u8; 4]> {
     // Racial silhouette details
     match race {
         Race::Human => {
-            let hair = [118, 76, 46, 255];
+            // Iconic Undertale Frisk-style rounded bob hair with fringe bangs
+            let hair = [104, 62, 34, 255];
             srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
-            spx(&mut px, UNIT_W, UNIT_H, 3, hy, hair);
-            spx(&mut px, UNIT_W, UNIT_H, 3, hy + 1, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 5, hy + 1, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 6, hy + 1, hair);
+            srect(&mut px, UNIT_W, UNIT_H, 3, hy, 1, 4, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy + 1, hair);
         }
         Race::Elf => {
             let hair = [242, 214, 118, 255];
@@ -211,12 +215,12 @@ fn build_race_frame(race: Race, frame: usize) -> Vec<[u8; 4]> {
 fn build_tunic_frame(frame: usize) -> Vec<[u8; 4]> {
     let mut px = vec![[0u8; 4]; UNIT_W * UNIT_H];
     let bob = if frame == 1 { -1 } else { 0 };
-    // Shaded white cloth mask -> GPU-tinted cleanly by Sprite.color per kingdom!
-    srect(&mut px, UNIT_W, UNIT_H, 4, 8 + bob, 4, 5, [238, 238, 242, 255]);
-    srect(&mut px, UNIT_W, UNIT_H, 3, 8 + bob, 1, 2, [205, 205, 214, 255]);
-    srect(&mut px, UNIT_W, UNIT_H, 8, 8 + bob, 1, 2, [205, 205, 214, 255]);
-    // Waist belt highlight
-    srect(&mut px, UNIT_W, UNIT_H, 4, 11 + bob, 4, 1, [160, 148, 130, 255]);
+    // Undertale double-striped sweater (tinted by Sprite.color per kingdom)
+    srect(&mut px, UNIT_W, UNIT_H, 4, 8 + bob, 4, 5, [242, 242, 248, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 4, 9 + bob, 4, 1, [168, 174, 198, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 4, 11 + bob, 4, 1, [168, 174, 198, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 3, 8 + bob, 1, 2, [214, 214, 224, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 8, 8 + bob, 1, 2, [214, 214, 224, 255]);
     px
 }
 
@@ -367,9 +371,31 @@ pub fn sync_unit_sprites(
     }
 
     for u in &world.units {
-        let wx = (u.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
-        let wy = (0.5 - u.y / WORLD_H as f32) * WORLD_SPRITE_H;
-        let wz = 2.0 + (u.y / WORLD_H as f32) * 0.5;
+        let (target_wx, target_wy, target_wz, root_visible, anim_x, anim_y) =
+            if let Some((hx, hy)) = u.inside_home {
+                let bkind = world.buildings[hy * WORLD_W + hx];
+                let open = crate::buildings::is_home_open(&sandbox, hx, hy);
+                let pos = crate::buildings::indoor_unit_world_pos(
+                    hx,
+                    hy,
+                    bkind,
+                    u.home_room_x,
+                    u.home_room_y,
+                );
+                (
+                    pos.x,
+                    pos.y,
+                    2.65 + u.home_room_y * 0.2,
+                    open,
+                    u.home_room_x * 10.0,
+                    u.home_room_y * 10.0,
+                )
+            } else {
+                let wx = (u.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
+                let wy = (0.5 - u.y / WORLD_H as f32) * WORLD_SPRITE_H;
+                let wz = 2.0 + (u.y / WORLD_H as f32) * 0.5;
+                (wx, wy + 2.0, wz, true, u.x, u.y)
+            };
         let r_idx = match u.race {
             Race::Human => 0,
             Race::Elf => 1,
@@ -426,8 +452,8 @@ pub fn sync_unit_sprites(
             .unwrap_or(false);
 
         if let Some(vis) = pool.map.get_mut(&u.id) {
-            let dx = u.x - vis.last_x;
-            let dy = u.y - vis.last_y;
+            let dx = anim_x - vis.last_x;
+            let dy = anim_y - vis.last_y;
             let moved = (dx * dx + dy * dy) > 0.0002;
             if dx.abs() > 0.015 {
                 vis.facing_left = dx < 0.0;
@@ -438,8 +464,8 @@ pub fn sync_unit_sprites(
             } else {
                 vis.walk_phase = 0.0;
             }
-            vis.last_x = u.x;
-            vis.last_y = u.y;
+            vis.last_x = anim_x;
+            vis.last_y = anim_y;
 
             let frame_idx = if moved {
                 if vis.walk_phase.sin() >= 0.0 {
@@ -453,7 +479,14 @@ pub fn sync_unit_sprites(
             let flip = vis.facing_left;
 
             if let Ok(mut tf) = tf_q.get_mut(vis.root) {
-                tf.translation = Vec3::new(wx, wy + 2.0, wz);
+                tf.translation = Vec3::new(target_wx, target_wy, target_wz);
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.root) {
+                *v = if root_visible {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
             }
             if let Ok(mut sp) = sp_q.get_mut(vis.body) {
                 sp.image = bank.bodies[r_idx][frame_idx].clone();
@@ -529,8 +562,12 @@ pub fn sync_unit_sprites(
 
             let root = commands
                 .spawn((
-                    Transform::from_xyz(wx, wy + 2.0, wz),
-                    Visibility::Visible,
+                    Transform::from_xyz(target_wx, target_wy, target_wz),
+                    if root_visible {
+                        Visibility::Visible
+                    } else {
+                        Visibility::Hidden
+                    },
                 ))
                 .with_children(|parent| {
                     parent.spawn((
@@ -652,8 +689,8 @@ pub fn sync_unit_sprites(
                     utility: utility_e,
                     badge: badge_e,
                     chat_dot: chat_e,
-                    last_x: u.x,
-                    last_y: u.y,
+                    last_x: anim_x,
+                    last_y: anim_y,
                     facing_left: false,
                     walk_phase: 0.0,
                 },

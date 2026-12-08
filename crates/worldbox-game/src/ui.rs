@@ -4,15 +4,15 @@ use worldbox_core::{BuildingKind, GodPower, World};
 use crate::chat::ChatRes;
 use crate::{CameraCommand, PowerTab, SandboxRes};
 
-const BG_PANEL: Color = Color::srgba(0.08, 0.095, 0.12, 0.92);
-const BG_BTN: Color = Color::srgb(0.15, 0.18, 0.22);
-const BG_BTN_HOVER: Color = Color::srgb(0.22, 0.26, 0.32);
-const BG_ACTIVE: Color = Color::srgb(0.86, 0.56, 0.16);
-const BORDER_SUBTLE: Color = Color::srgb(0.26, 0.30, 0.37);
-const BORDER_GOLD: Color = Color::srgb(0.96, 0.80, 0.30);
-const TEXT_MAIN: Color = Color::srgb(0.95, 0.96, 0.98);
-const TEXT_MUTED: Color = Color::srgb(0.68, 0.72, 0.78);
-const TEXT_DARK: Color = Color::srgb(0.07, 0.08, 0.10);
+const BG_PANEL: Color = Color::srgba(0.0, 0.0, 0.0, 0.94);
+const BG_BTN: Color = Color::srgb(0.04, 0.04, 0.06);
+const BG_BTN_HOVER: Color = Color::srgb(0.14, 0.14, 0.18);
+const BG_ACTIVE: Color = Color::srgb(1.0, 0.85, 0.16);
+const BORDER_SUBTLE: Color = Color::WHITE;
+const BORDER_GOLD: Color = Color::srgb(1.0, 0.88, 0.18);
+const TEXT_MAIN: Color = Color::WHITE;
+const TEXT_MUTED: Color = Color::srgb(0.76, 0.78, 0.84);
+const TEXT_DARK: Color = Color::BLACK;
 
 #[derive(Component)]
 pub struct HudStatsText;
@@ -37,6 +37,12 @@ pub struct VictoryText;
 
 #[derive(Component)]
 pub struct ZoomPercentText;
+
+#[derive(Component)]
+pub struct InspectorActionBtn;
+
+#[derive(Component)]
+pub struct InspectorActionBtnText;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiSection {
@@ -68,6 +74,10 @@ pub enum UiAction {
     ResetZoom,
     ZoomIn,
     FitWorld,
+    TogglePeekHomes,
+    InspectResidentInHome,
+    ToggleUnitInsideHome,
+    CloseHomeCutaway,
 }
 
 pub fn setup_ui(mut commands: Commands) {
@@ -98,12 +108,12 @@ pub fn setup_ui(mut commands: Commands) {
                             align_items: AlignItems::Center,
                             column_gap: Val::Px(4.0),
                             padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
-                            border: UiRect::all(Val::Px(1.0)),
+                            border: UiRect::all(Val::Px(2.0)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.85)),
+                        BackgroundColor(BG_PANEL),
                         BorderColor(BORDER_SUBTLE),
-                        BorderRadius::all(Val::Px(8.0)),
+                        BorderRadius::all(Val::Px(0.0)),
                     ))
                     .with_children(|pills| {
                         pills.spawn((
@@ -123,6 +133,7 @@ pub fn setup_ui(mut commands: Commands) {
                         );
                         spawn_compact_btn(pills, "Tools", UiAction::ToggleSection(UiSection::Dock));
                         spawn_compact_btn(pills, "All", UiAction::ToggleAllUi);
+                        spawn_compact_btn(pills, "Peek", UiAction::TogglePeekHomes);
                         spawn_compact_btn(pills, "Theme", UiAction::OpenWorldCreator);
                     });
             });
@@ -138,12 +149,12 @@ pub fn setup_ui(mut commands: Commands) {
                     row_gap: Val::Px(6.0),
                     column_gap: Val::Px(10.0),
                     padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
-                    border: UiRect::all(Val::Px(1.0)),
+                    border: UiRect::all(Val::Px(2.0)),
                     ..default()
                 },
                 BackgroundColor(BG_PANEL),
                 BorderColor(BORDER_SUBTLE),
-                BorderRadius::all(Val::Px(10.0)),
+                BorderRadius::all(Val::Px(0.0)),
             ))
             .with_children(|bar| {
                 // Brand + live stats
@@ -217,22 +228,22 @@ pub fn setup_ui(mut commands: Commands) {
                         .spawn((
                             Node {
                                 padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                                border: UiRect::all(Val::Px(1.0)),
+                                border: UiRect::all(Val::Px(2.0)),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.06, 0.08, 0.10, 0.72)),
+                            BackgroundColor(BG_PANEL),
                             BorderColor(BORDER_SUBTLE),
-                            BorderRadius::all(Val::Px(8.0)),
+                            BorderRadius::all(Val::Px(0.0)),
                         ))
                         .with_children(|log| {
                             log.spawn((
                                 WorldLogText,
-                                Text::new("Year 1: World created."),
+                                Text::new("* Year 1: World created."),
                                 TextFont {
                                     font_size: 11.5,
                                     ..default()
                                 },
-                                TextColor(TEXT_MUTED),
+                                TextColor(TEXT_MAIN),
                             ));
                         });
 
@@ -242,21 +253,21 @@ pub fn setup_ui(mut commands: Commands) {
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(4.0),
                                 padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                                border: UiRect::all(Val::Px(1.0)),
+                                border: UiRect::all(Val::Px(2.0)),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.06, 0.08, 0.11, 0.82)),
-                            BorderColor(Color::srgb(0.30, 0.44, 0.56)),
-                            BorderRadius::all(Val::Px(8.0)),
+                            BackgroundColor(BG_PANEL),
+                            BorderColor(BORDER_SUBTLE),
+                            BorderRadius::all(Val::Px(0.0)),
                         ))
                         .with_children(|chat_box| {
                             chat_box.spawn((
-                                Text::new("VILLAGER AI  (Local LLM Chat & Build Plans)"),
+                                Text::new("* DIALOGUE  (Local LLM)"),
                                 TextFont {
                                     font_size: 10.5,
                                     ..default()
                                 },
-                                TextColor(Color::srgb(0.56, 0.84, 0.98)),
+                                TextColor(BORDER_GOLD),
                             ));
                             chat_box.spawn((
                                 ChatLogText,
@@ -275,36 +286,51 @@ pub fn setup_ui(mut commands: Commands) {
                     InspectorPanel,
                     CollapsiblePanel(UiSection::Inspector),
                     Node {
-                        width: Val::Px(280.0),
+                        width: Val::Px(296.0),
                         padding: UiRect::all(Val::Px(11.0)),
-                        border: UiRect::all(Val::Px(1.5)),
+                        border: UiRect::all(Val::Px(2.0)),
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(4.0),
+                        row_gap: Val::Px(5.0),
                         ..default()
                     },
                     BackgroundColor(BG_PANEL),
-                    BorderColor(BORDER_GOLD),
-                    BorderRadius::all(Val::Px(10.0)),
+                    BorderColor(BORDER_SUBTLE),
+                    BorderRadius::all(Val::Px(0.0)),
                     Visibility::Hidden,
                 ))
                 .with_children(|insp| {
                     insp.spawn((
-                        Text::new("INSPECTOR"),
+                        Text::new("* INSPECT"),
                         TextFont {
-                            font_size: 11.0,
+                            font_size: 11.5,
                             ..default()
                         },
                         TextColor(BORDER_GOLD),
                     ));
                     insp.spawn((
                         InspectorText,
-                        Text::new("Click any unit or kingdom with Inspect."),
+                        Text::new("* Click any person or home with Inspect."),
                         TextFont {
                             font_size: 12.0,
                             ..default()
                         },
                         TextColor(TEXT_MAIN),
                     ));
+                    spawn_inspector_action_btn(
+                        insp,
+                        "* Inspect Resident",
+                        UiAction::InspectResidentInHome,
+                    );
+                    spawn_inspector_action_btn(
+                        insp,
+                        "* Send Inside Home",
+                        UiAction::ToggleUnitInsideHome,
+                    );
+                    spawn_inspector_action_btn(
+                        insp,
+                        "* Close Home View",
+                        UiAction::CloseHomeCutaway,
+                    );
                 });
             });
 
@@ -323,12 +349,12 @@ pub fn setup_ui(mut commands: Commands) {
                         align_items: AlignItems::Center,
                         column_gap: Val::Px(4.0),
                         padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(1.0)),
+                        border: UiRect::all(Val::Px(2.0)),
                         ..default()
                     },
                     BackgroundColor(BG_PANEL),
                     BorderColor(BORDER_SUBTLE),
-                    BorderRadius::all(Val::Px(9.0)),
+                    BorderRadius::all(Val::Px(0.0)),
                 ))
                 .with_children(|bar| {
                     spawn_compact_btn(bar, "Hand", UiAction::TogglePanMode);
@@ -340,12 +366,12 @@ pub fn setup_ui(mut commands: Commands) {
                             padding: UiRect::axes(Val::Px(8.0), Val::Px(2.5)),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
-                            border: UiRect::all(Val::Px(1.0)),
+                            border: UiRect::all(Val::Px(1.5)),
                             ..default()
                         },
                         BackgroundColor(BG_BTN),
                         BorderColor(BORDER_SUBTLE),
-                        BorderRadius::all(Val::Px(6.0)),
+                        BorderRadius::all(Val::Px(0.0)),
                     ))
                     .with_children(|btn| {
                         btn.spawn((
@@ -372,12 +398,12 @@ pub fn setup_ui(mut commands: Commands) {
                     align_items: AlignItems::Center,
                     row_gap: Val::Px(6.0),
                     padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                    border: UiRect::all(Val::Px(1.0)),
+                    border: UiRect::all(Val::Px(2.0)),
                     ..default()
                 },
                 BackgroundColor(BG_PANEL),
                 BorderColor(BORDER_SUBTLE),
-                BorderRadius::all(Val::Px(12.0)),
+                BorderRadius::all(Val::Px(0.0)),
             ))
             .with_children(|dock| {
                 // Row 1: Category tabs + Brush size
@@ -506,9 +532,9 @@ pub fn setup_ui(mut commands: Commands) {
                             row_gap: Val::Px(12.0),
                             ..default()
                         },
-                        BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.96)),
-                        BorderColor(BORDER_GOLD),
-                        BorderRadius::all(Val::Px(14.0)),
+                        BackgroundColor(BG_PANEL),
+                        BorderColor(BORDER_SUBTLE),
+                        BorderRadius::all(Val::Px(0.0)),
                     ))
                     .with_children(|card| {
                         card.spawn((
@@ -568,18 +594,51 @@ fn spawn_compact_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
                 padding: UiRect::axes(Val::Px(7.0), Val::Px(2.5)),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.0)),
+                border: UiRect::all(Val::Px(1.5)),
                 ..default()
             },
             BackgroundColor(BG_BTN),
             BorderColor(BORDER_SUBTLE),
-            BorderRadius::all(Val::Px(6.0)),
+            BorderRadius::all(Val::Px(0.0)),
         ))
         .with_children(|btn| {
             btn.spawn((
                 Text::new(label),
                 TextFont {
                     font_size: 11.0,
+                    ..default()
+                },
+                TextColor(TEXT_MAIN),
+            ));
+        });
+}
+
+fn spawn_inspector_action_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
+    parent
+        .spawn((
+            Button,
+            InspectorActionBtn,
+            action,
+            Node {
+                width: Val::Percent(100.0),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                justify_content: JustifyContent::FlexStart,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.5)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(BG_BTN),
+            BorderColor(BORDER_SUBTLE),
+            BorderRadius::all(Val::Px(0.0)),
+            Visibility::Hidden,
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                InspectorActionBtnText,
+                Text::new(label),
+                TextFont {
+                    font_size: 11.5,
                     ..default()
                 },
                 TextColor(TEXT_MAIN),
@@ -596,12 +655,12 @@ fn spawn_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.0)),
+                border: UiRect::all(Val::Px(1.5)),
                 ..default()
             },
             BackgroundColor(BG_BTN),
             BorderColor(BORDER_SUBTLE),
-            BorderRadius::all(Val::Px(7.0)),
+            BorderRadius::all(Val::Px(0.0)),
         ))
         .with_children(|btn| {
             btn.spawn((
@@ -635,6 +694,7 @@ pub fn handle_ui_buttons(
                 sandbox.selected_unit = None;
                 sandbox.selected_kingdom = None;
                 sandbox.selected_tile = None;
+                sandbox.selected_home = None;
                 sandbox.pending_camera_focus = true;
                 chat.log.clear();
                 chat.active_bubble = None;
@@ -693,10 +753,61 @@ pub fn handle_ui_buttons(
             UiAction::FitWorld => {
                 sandbox.pending_camera_cmd = Some(CameraCommand::FitWorld);
             }
+            UiAction::TogglePeekHomes => {
+                sandbox.peek_all_homes = !sandbox.peek_all_homes;
+            }
+            UiAction::InspectResidentInHome => {
+                if let Some((hx, hy)) = sandbox.selected_home {
+                    let residents = sandbox.world.units_in_home(hx, hy);
+                    if let Some(&uid) = residents.first() {
+                        sandbox.selected_unit = Some(uid);
+                        sandbox.show_inspector = true;
+                    }
+                }
+            }
+            UiAction::ToggleUnitInsideHome => {
+                if let Some(uid) = sandbox.selected_unit {
+                    let inside = sandbox
+                        .world
+                        .units
+                        .iter()
+                        .find(|u| u.id == uid)
+                        .and_then(|u| u.inside_home);
+                    if inside.is_some() {
+                        sandbox.world.exit_home(uid);
+                    } else if let Some((hx, hy)) = sandbox
+                        .selected_home
+                        .or_else(|| sandbox.world.find_nearest_home_for_unit(uid))
+                    {
+                        if sandbox.world.enter_home(uid, hx, hy) {
+                            sandbox.selected_home = Some((hx, hy));
+                            sandbox.selected_tile = Some((hx, hy));
+                        }
+                    }
+                } else if let Some((hx, hy)) = sandbox.selected_home {
+                    let candidate = sandbox
+                        .world
+                        .units
+                        .iter()
+                        .find(|u| u.inside_home.is_none())
+                        .or_else(|| sandbox.world.units.first())
+                        .map(|u| u.id);
+                    if let Some(uid) = candidate {
+                        if sandbox.world.enter_home(uid, hx, hy) {
+                            sandbox.selected_unit = Some(uid);
+                            sandbox.selected_tile = Some((hx, hy));
+                        }
+                    }
+                }
+            }
+            UiAction::CloseHomeCutaway => {
+                sandbox.selected_home = None;
+            }
         }
     }
 }
 
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn sync_hud(
     sandbox: Res<SandboxRes>,
     chat: Res<ChatRes>,
@@ -708,6 +819,7 @@ pub fn sync_hud(
             Without<ChatLogText>,
             Without<InspectorText>,
             Without<VictoryText>,
+            Without<InspectorActionBtnText>,
         ),
     >,
     mut log_q: Query<
@@ -718,6 +830,7 @@ pub fn sync_hud(
             Without<ChatLogText>,
             Without<InspectorText>,
             Without<VictoryText>,
+            Without<InspectorActionBtnText>,
         ),
     >,
     mut chat_log_q: Query<
@@ -728,6 +841,7 @@ pub fn sync_hud(
             Without<WorldLogText>,
             Without<InspectorText>,
             Without<VictoryText>,
+            Without<InspectorActionBtnText>,
         ),
     >,
     mut insp_text_q: Query<
@@ -738,6 +852,7 @@ pub fn sync_hud(
             Without<WorldLogText>,
             Without<ChatLogText>,
             Without<VictoryText>,
+            Without<InspectorActionBtnText>,
         ),
     >,
     mut victory_text_q: Query<
@@ -748,19 +863,53 @@ pub fn sync_hud(
             Without<WorldLogText>,
             Without<ChatLogText>,
             Without<InspectorText>,
+            Without<InspectorActionBtnText>,
+        ),
+    >,
+    mut action_btn_text_q: Query<
+        &mut Text,
+        (
+            With<InspectorActionBtnText>,
+            Without<HudStatsText>,
+            Without<WorldLogText>,
+            Without<ChatLogText>,
+            Without<InspectorText>,
+            Without<VictoryText>,
         ),
     >,
     mut collapsible_q: Query<
         (&CollapsiblePanel, &mut Node, &mut Visibility),
-        (Without<VictoryPanel>, Without<TabPowersRow>),
+        (
+            Without<VictoryPanel>,
+            Without<TabPowersRow>,
+            Without<InspectorActionBtn>,
+        ),
     >,
     mut victory_panel_q: Query<
         (&mut Visibility, &mut Node),
-        (With<VictoryPanel>, Without<CollapsiblePanel>, Without<TabPowersRow>),
+        (
+            With<VictoryPanel>,
+            Without<CollapsiblePanel>,
+            Without<TabPowersRow>,
+            Without<InspectorActionBtn>,
+        ),
     >,
     mut tab_rows_q: Query<
         (&TabPowersRow, &mut Node),
-        (Without<VictoryPanel>, Without<CollapsiblePanel>),
+        (
+            Without<VictoryPanel>,
+            Without<CollapsiblePanel>,
+            Without<InspectorActionBtn>,
+        ),
+    >,
+    mut home_btns_q: Query<
+        (&UiAction, &mut Visibility, &mut Node, &Children),
+        (
+            With<InspectorActionBtn>,
+            Without<CollapsiblePanel>,
+            Without<VictoryPanel>,
+            Without<TabPowersRow>,
+        ),
     >,
     mut btns_q: Query<(
         &UiAction,
@@ -807,7 +956,7 @@ pub fn sync_hud(
         );
     }
 
-    // Update World Event Log (last 4 events)
+    // Update World Event Log (last 4 events in Undertale style)
     if let Ok(mut text) = log_q.get_single_mut() {
         let lines: Vec<String> = world
             .events
@@ -815,7 +964,10 @@ pub fn sync_hud(
             .rev()
             .take(4)
             .rev()
-            .map(|e| format!("Y{}: {}", e.year, e.text))
+            .map(|e| {
+                let txt = e.text.trim_start_matches("* ");
+                format!("* Y{}: {}", e.year, txt)
+            })
             .collect();
         **text = lines.join("\n");
     }
@@ -823,7 +975,7 @@ pub fn sync_hud(
     // Update Villager Chat Log (last 4 one-sentence LLM chats)
     if let Ok(mut text) = chat_log_q.get_single_mut() {
         if chat.log.is_empty() {
-            **text = "Listening to nearby civilians...".to_string();
+            **text = "* Listening to nearby civilians...".to_string();
         } else {
             let lines: Vec<String> = chat
                 .log
@@ -831,7 +983,7 @@ pub fn sync_hud(
                 .rev()
                 .take(4)
                 .rev()
-                .map(|c| format!("{} -> {}: \"{}\"", c.speaker, c.listener, c.text))
+                .map(|c| format!("* {} -> {}: \"{}\"", c.speaker, c.listener, c.text))
                 .collect();
             **text = lines.join("\n");
         }
@@ -840,7 +992,8 @@ pub fn sync_hud(
     // Update Inspector Panel & all collapsible UI sections
     let has_selection = sandbox.selected_unit.is_some()
         || sandbox.selected_kingdom.is_some()
-        || sandbox.selected_tile.is_some();
+        || sandbox.selected_tile.is_some()
+        || sandbox.selected_home.is_some();
     let show_inspector = sandbox.show_inspector && has_selection;
     for (panel, mut node, mut vis) in collapsible_q.iter_mut() {
         let visible = match panel.0 {
@@ -856,15 +1009,32 @@ pub fn sync_hud(
             Visibility::Hidden
         };
     }
+
+    let residents_in_selected_home: Vec<u32> = sandbox
+        .selected_home
+        .map(|(hx, hy)| world.units_in_home(hx, hy))
+        .unwrap_or_default();
+
     if show_inspector {
         if let Ok(mut text) = insp_text_q.get_single_mut() {
             let mut out = String::new();
             if let Some(uid) = sandbox.selected_unit {
                 if let Some(u) = world.units.iter().find(|u| u.id == uid) {
+                    let loc = if let Some((hx, hy)) = u.inside_home {
+                        let bname = world.buildings[hy * worldbox_core::WORLD_W + hx].name();
+                        if u.home_activity.is_empty() {
+                            format!("Inside {}", bname)
+                        } else {
+                            format!("Inside {} — {}", bname, u.home_activity)
+                        }
+                    } else {
+                        "Exploring outside".to_string()
+                    };
                     out.push_str(&format!(
-                        "{} ({})\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nTraits: {}\nItems ({}): {}\n",
+                        "* {} ({})\nLocation: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nTraits: {}\nItems ({}): {}\n",
                         u.name,
                         u.race.name(),
+                        loc,
                         u.age_years(),
                         u.hp,
                         u.max_hp,
@@ -878,10 +1048,47 @@ pub fn sync_hud(
                     }
                 }
             }
+            if let Some((hx, hy)) = sandbox.selected_home {
+                let bkind = world.buildings[hy * worldbox_core::WORLD_W + hx];
+                if bkind.is_enterable() {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    let bhp = world.building_hp[hy * worldbox_core::WORLD_W + hx];
+                    out.push_str(&format!(
+                        "* HOME ({},{}): {}  HP {}/{}\n* Inside ({} resident{}):",
+                        hx,
+                        hy,
+                        bkind.name(),
+                        bhp,
+                        bkind.max_hp(),
+                        residents_in_selected_home.len(),
+                        if residents_in_selected_home.len() == 1 { "" } else { "s" }
+                    ));
+                    if residents_in_selected_home.is_empty() {
+                        out.push_str("\n  (Empty — click Send Inside Home below)");
+                    } else {
+                        for &rid in &residents_in_selected_home {
+                            if let Some(ru) = world.units.iter().find(|u| u.id == rid) {
+                                out.push_str(&format!(
+                                    "\n  ♥ {} — {}",
+                                    ru.name,
+                                    if ru.home_activity.is_empty() {
+                                        "Resting indoors"
+                                    } else {
+                                        ru.home_activity
+                                    }
+                                ));
+                            }
+                        }
+                    }
+                    out.push('\n');
+                }
+            }
             if let Some(kid) = sandbox.selected_kingdom {
                 if let Some(k) = world.kingdom_by_id(kid) {
                     if !out.is_empty() {
-                        out.push_str("\n");
+                        out.push('\n');
                     }
                     let pop = world.kingdom_population(kid);
                     let area = world.kingdom_area(kid);
@@ -900,7 +1107,7 @@ pub fn sync_hud(
                         None => "Deciding...".to_string(),
                     };
                     out.push_str(&format!(
-                        "Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nTerritory: {} tiles ({:.1}% of map)\nAtk Bldgs: {}  |  Def Bldgs: {}\nLLM Plan: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDia {:.0} | Red {:.0} | Obs {:.0} | Glow {:.0}\nDiplomacy: {}",
+                        "* Kingdom: {} ({}s)\nPop: {}  |  Tech Lv.{}  |  Crafted: {}\nTerritory: {} tiles ({:.1}% of map)\nAtk Bldgs: {}  |  Def Bldgs: {}\nLLM Plan: {}\nFood {:.0} | Wood {:.0} | Stone {:.0}\nCoal {:.0} | Iron {:.0} | Gold {:.0}\nDiplomacy: {}",
                         k.name,
                         k.race.name(),
                         pop,
@@ -917,42 +1124,99 @@ pub fn sync_hud(
                         k.coal,
                         k.iron,
                         k.gold,
-                        k.diamond,
-                        k.redstone,
-                        k.obsidian,
-                        k.glowstone,
                         war_status
                     ));
                 }
             }
             if let Some((tx, ty)) = sandbox.selected_tile {
-                if !out.is_empty() {
-                    out.push_str("\n");
-                }
-                let t = world.tile(tx, ty);
-                out.push_str(&format!("Block ({},{}): {}", tx, ty, t.name()));
-                let idx = world.idx(tx, ty);
-                let rhp = world.resource_hp[idx];
-                if rhp > 0 {
-                    out.push_str(&format!("  (Resource left: {})", rhp));
-                }
-                let b = world.buildings[idx];
-                if b != BuildingKind::None {
-                    let bhp = world.building_hp[idx];
-                    if b.max_hp() > 0 {
-                        out.push_str(&format!(
-                            "\nBuilding: {} [{}] HP {}/{}",
-                            b.name(),
-                            b.category(),
-                            bhp,
-                            b.max_hp()
-                        ));
-                    } else {
-                        out.push_str(&format!("\nBuilding: {} [{}]", b.name(), b.category()));
+                if sandbox.selected_home != Some((tx, ty)) {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    let t = world.tile(tx, ty);
+                    out.push_str(&format!("* Block ({},{}): {}", tx, ty, t.name()));
+                    let idx = world.idx(tx, ty);
+                    let rhp = world.resource_hp[idx];
+                    if rhp > 0 {
+                        out.push_str(&format!("  (Resource left: {})", rhp));
+                    }
+                    let b = world.buildings[idx];
+                    if b != BuildingKind::None {
+                        let bhp = world.building_hp[idx];
+                        if b.max_hp() > 0 {
+                            out.push_str(&format!(
+                                "\nBuilding: {} [{}] HP {}/{}",
+                                b.name(),
+                                b.category(),
+                                bhp,
+                                b.max_hp()
+                            ));
+                        } else {
+                            out.push_str(&format!("\nBuilding: {} [{}]", b.name(), b.category()));
+                        }
                     }
                 }
             }
             **text = out;
+        }
+    }
+
+    // Update Inspector Home Action Buttons (Inspect Resident / Send Inside / Close Home View)
+    let first_resident_name: Option<String> = residents_in_selected_home
+        .first()
+        .and_then(|&rid| world.units.iter().find(|u| u.id == rid))
+        .map(|u| u.name.clone());
+    let selected_unit_inside = sandbox
+        .selected_unit
+        .and_then(|uid| world.units.iter().find(|u| u.id == uid))
+        .and_then(|u| u.inside_home)
+        .is_some();
+    let has_any_home = sandbox.selected_home.is_some()
+        || sandbox
+            .selected_unit
+            .and_then(|uid| world.find_nearest_home_for_unit(uid))
+            .is_some();
+
+    for (&action, mut vis, mut node, children) in home_btns_q.iter_mut() {
+        let (visible, label): (bool, String) = match action {
+            UiAction::InspectResidentInHome => {
+                if let Some(ref name) = first_resident_name {
+                    (true, format!("* Inspect {} (Inside)", name))
+                } else {
+                    (false, String::new())
+                }
+            }
+            UiAction::ToggleUnitInsideHome => {
+                if selected_unit_inside {
+                    (true, "* Step Outside".to_string())
+                } else if show_inspector && has_any_home && !world.units.is_empty() {
+                    (true, "* Send Inside Home".to_string())
+                } else {
+                    (false, String::new())
+                }
+            }
+            UiAction::CloseHomeCutaway => {
+                (sandbox.selected_home.is_some(), "* Close Home View".to_string())
+            }
+            _ => (false, String::new()),
+        };
+
+        node.display = if visible && show_inspector {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        *vis = if visible && show_inspector {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if visible {
+            for &child in children.iter() {
+                if let Ok(mut bt) = action_btn_text_q.get_mut(child) {
+                    **bt = label.clone();
+                }
+            }
         }
     }
 
@@ -1012,6 +1276,10 @@ pub fn sync_hud(
             UiAction::ZoomOut | UiAction::ResetZoom | UiAction::ZoomIn | UiAction::FitWorld => {
                 false
             }
+            UiAction::TogglePeekHomes => sandbox.peek_all_homes,
+            UiAction::InspectResidentInHome
+            | UiAction::ToggleUnitInsideHome
+            | UiAction::CloseHomeCutaway => false,
         };
 
         if active {

@@ -349,8 +349,10 @@ pub fn map_pointer_input(
         return;
     }
 
-    let gx = ((norm_x * WORLD_W as f32) as usize).min(WORLD_W - 1);
-    let gy = ((norm_y * WORLD_H as f32) as usize).min(WORLD_H - 1);
+    let world_x = norm_x * WORLD_W as f32;
+    let world_y = norm_y * WORLD_H as f32;
+    let gx = (world_x as usize).min(WORLD_W - 1);
+    let gy = (world_y as usize).min(WORLD_H - 1);
     sandbox.hover_tile = Some((gx, gy));
 
     let power = sandbox.active_power;
@@ -360,22 +362,123 @@ pub fn map_pointer_input(
             && sandbox.left_drag_origin.is_some()
             && !sandbox.left_drag_panning;
         if clean_click {
-            let uid = sandbox.world.find_unit_near(gx as f32 + 0.5, gy as f32 + 0.5, 4.0);
-            sandbox.selected_unit = uid;
+            // 1. Check if clicking a resident currently visible inside an open cutaway home
+            let mut hit_indoor: Option<(u32, (usize, usize), Option<u32>)> = None;
+            let mut best_in_d2 = 8.5f32 * 8.5f32;
+            for u in &sandbox.world.units {
+                if let Some((hx, hy)) = u.inside_home {
+                    if crate::buildings::is_home_open(&sandbox, hx, hy) {
+                        let bkind = sandbox.world.buildings[hy * WORLD_W + hx];
+                        let pos = crate::buildings::indoor_unit_world_pos(
+                            hx,
+                            hy,
+                            bkind,
+                            u.home_room_x,
+                            u.home_room_y,
+                        );
+                        let d2 = pos.distance_squared(world_pos);
+                        if d2 <= best_in_d2 {
+                            best_in_d2 = d2;
+                            hit_indoor = Some((u.id, (hx, hy), u.kingdom_id));
+                        }
+                    }
+                }
+            }
+
+            if let Some((uid, (hx, hy), uk)) = hit_indoor {
+                sandbox.selected_unit = Some(uid);
+                sandbox.selected_home = Some((hx, hy));
+                sandbox.selected_tile = Some((hx, hy));
+                let owner = sandbox.world.owner[sandbox.world.idx(hx, hy)];
+                sandbox.selected_kingdom = if owner != 0 { Some(owner) } else { uk };
+                clear_drag_if_released(&mut sandbox);
+                return;
+            }
+
+            // 2. Check outdoor units
+            let mut hit_outdoor: Option<(u32, Option<u32>)> = None;
+            let mut best_out_d2 = 2.8f32 * 2.8f32;
+            for u in &sandbox.world.units {
+                if u.inside_home.is_some() {
+                    continue;
+                }
+                let d2 = (u.x - world_x).powi(2) + (u.y - world_y).powi(2);
+                if d2 <= best_out_d2 {
+                    best_out_d2 = d2;
+                    hit_outdoor = Some((u.id, u.kingdom_id));
+                }
+            }
+
+            if let Some((uid, uk)) = hit_outdoor {
+                sandbox.selected_unit = Some(uid);
+                sandbox.selected_home = None;
+                sandbox.selected_tile = Some((gx, gy));
+                let owner = sandbox.world.owner[sandbox.world.idx(gx, gy)];
+                sandbox.selected_kingdom = if owner != 0 { Some(owner) } else { uk };
+                clear_drag_if_released(&mut sandbox);
+                return;
+            }
+
+            // 3. Check giant 10x buildings (pixel bounds around building_world_center)
+            let mut hit_building: Option<(usize, usize, worldbox_core::BuildingKind)> = None;
+            let mut best_bd2 = f32::MAX;
+            for ny in (gy as isize - 5).max(0)..=(gy as isize + 5).min(WORLD_H as isize - 1) {
+                for nx in (gx as isize - 5).max(0)..=(gx as isize + 5).min(WORLD_W as isize - 1) {
+                    let bx = nx as usize;
+                    let by = ny as usize;
+                    let bkind = sandbox.world.buildings[by * WORLD_W + bx];
+                    if !bkind.is_large_building() {
+                        continue;
+                    }
+                    let center = crate::buildings::building_world_center(bx, by, bkind);
+                    let half = crate::buildings::building_world_size(bkind) * 0.54;
+                    if (world_pos.x - center.x).abs() <= half.x
+                        && (world_pos.y - center.y).abs() <= half.y
+                    {
+                        let d2 = world_pos.distance_squared(center);
+                        if d2 < best_bd2 {
+                            best_bd2 = d2;
+                            hit_building = Some((bx, by, bkind));
+                        }
+                    }
+                }
+            }
+
+            if let Some((bx, by, bkind)) = hit_building {
+                sandbox.selected_tile = Some((bx, by));
+                let owner = sandbox.world.owner[sandbox.world.idx(bx, by)];
+                if bkind.is_enterable() {
+                    sandbox.selected_home = Some((bx, by));
+                    let residents = sandbox.world.units_in_home(bx, by);
+                    let first_uid = residents.first().copied();
+                    sandbox.selected_unit = first_uid;
+                    sandbox.selected_kingdom = if owner != 0 {
+                        Some(owner)
+                    } else {
+                        first_uid.and_then(|id| {
+                            sandbox
+                                .world
+                                .units
+                                .iter()
+                                .find(|u| u.id == id)
+                                .and_then(|u| u.kingdom_id)
+                        })
+                    };
+                } else {
+                    sandbox.selected_home = None;
+                    sandbox.selected_unit = None;
+                    sandbox.selected_kingdom = (owner != 0).then_some(owner);
+                }
+                clear_drag_if_released(&mut sandbox);
+                return;
+            }
+
+            // 4. Plain terrain tile
+            sandbox.selected_unit = None;
+            sandbox.selected_home = None;
             sandbox.selected_tile = Some((gx, gy));
             let owner = sandbox.world.owner[sandbox.world.idx(gx, gy)];
-            sandbox.selected_kingdom = if owner != 0 {
-                Some(owner)
-            } else {
-                uid.and_then(|id| {
-                    sandbox
-                        .world
-                        .units
-                        .iter()
-                        .find(|u| u.id == id)
-                        .and_then(|u| u.kingdom_id)
-                })
-            };
+            sandbox.selected_kingdom = (owner != 0).then_some(owner);
         }
         clear_drag_if_released(&mut sandbox);
         return;

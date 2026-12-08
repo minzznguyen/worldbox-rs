@@ -393,16 +393,57 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
         );
     }
 
-    // 3. Selected unit highlight ring
+    // 3. Selected unit highlight ring (uses indoor cutaway position when inside an open home)
     if let Some(uid) = sandbox.selected_unit {
         if let Some(u) = world.units.iter().find(|u| u.id == uid) {
-            draw_gizmo_ring(
-                &mut gizmos,
-                tile_to_world(u.x, u.y) + Vec2::new(0.0, 2.0),
-                7.5,
-                20,
-                Color::srgb(1.0, 0.92, 0.45),
-            );
+            if let Some((hx, hy)) = u.inside_home {
+                if crate::buildings::is_home_open(&sandbox, hx, hy) {
+                    let bkind = world.buildings[hy * WORLD_W + hx];
+                    let pos = crate::buildings::indoor_unit_world_pos(
+                        hx,
+                        hy,
+                        bkind,
+                        u.home_room_x,
+                        u.home_room_y,
+                    );
+                    draw_gizmo_ring(&mut gizmos, pos, 7.5, 20, Color::srgb(1.0, 0.88, 0.18));
+                }
+            } else {
+                draw_gizmo_ring(
+                    &mut gizmos,
+                    tile_to_world(u.x, u.y) + Vec2::new(0.0, 2.0),
+                    7.5,
+                    20,
+                    Color::srgb(1.0, 0.88, 0.18),
+                );
+            }
+        }
+    }
+
+    // 3b. Undertale selection frame around inspected open Home cutaway
+    if let Some((hx, hy)) = sandbox.selected_home {
+        let bkind = world.buildings[hy * WORLD_W + hx];
+        if bkind.is_enterable() {
+            let center = crate::buildings::building_world_center(hx, hy, bkind);
+            let sz = crate::buildings::open_home_world_size(bkind);
+            let half = sz * 0.5;
+            let corners = [
+                center + Vec2::new(-half.x, -half.y),
+                center + Vec2::new(half.x, -half.y),
+                center + Vec2::new(half.x, half.y),
+                center + Vec2::new(-half.x, half.y),
+                center + Vec2::new(-half.x, -half.y),
+            ];
+            gizmos.linestrip_2d(corners, Color::WHITE);
+            let inner = half - Vec2::splat(1.2);
+            let inner_corners = [
+                center + Vec2::new(-inner.x, -inner.y),
+                center + Vec2::new(inner.x, -inner.y),
+                center + Vec2::new(inner.x, inner.y),
+                center + Vec2::new(-inner.x, inner.y),
+                center + Vec2::new(-inner.x, -inner.y),
+            ];
+            gizmos.linestrip_2d(inner_corners, Color::srgb(1.0, 0.88, 0.18));
         }
     }
 

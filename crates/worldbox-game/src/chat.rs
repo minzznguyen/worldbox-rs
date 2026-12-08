@@ -230,6 +230,7 @@ pub fn poll_world_theme(
     sandbox.selected_unit = None;
     sandbox.selected_kingdom = None;
     sandbox.selected_tile = None;
+    sandbox.selected_home = None;
     sandbox.pending_camera_focus = true;
     chat.log.clear();
     chat.active_bubble = None;
@@ -295,9 +296,9 @@ pub fn spawn_floating_bubble(mut commands: Commands) {
                 border: UiRect::all(Val::Px(1.5)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.98, 0.97, 0.93, 0.95)),
-            BorderColor(Color::srgb(0.22, 0.26, 0.34)),
-            BorderRadius::all(Val::Px(8.0)),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.96)),
+            BorderColor(Color::WHITE),
+            BorderRadius::all(Val::Px(0.0)),
             Visibility::Hidden,
             ZIndex(15),
         ))
@@ -309,7 +310,7 @@ pub fn spawn_floating_bubble(mut commands: Commands) {
                     font_size: 11.5,
                     ..default()
                 },
-                TextColor(Color::srgb(0.08, 0.09, 0.12)),
+                TextColor(Color::WHITE),
             ));
         });
 }
@@ -526,10 +527,29 @@ pub fn position_floating_bubble(
         return;
     };
 
-    let wx = (unit.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
-    let wy = (0.5 - unit.y / WORLD_H as f32) * WORLD_SPRITE_H;
+    let world_anchor = if let Some((hx, hy)) = unit.inside_home {
+        let bkind = sandbox.world.buildings[hy * WORLD_W + hx];
+        if crate::buildings::is_home_open(&sandbox, hx, hy) {
+            crate::buildings::indoor_unit_world_pos(
+                hx,
+                hy,
+                bkind,
+                unit.home_room_x,
+                unit.home_room_y,
+            )
+        } else {
+            crate::buildings::building_world_center(hx, hy, bkind)
+                + Vec2::new(0.0, crate::buildings::building_world_size(bkind).y * 0.45)
+        }
+    } else {
+        Vec2::new(
+            (unit.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W,
+            (0.5 - unit.y / WORLD_H as f32) * WORLD_SPRITE_H,
+        )
+    };
 
-    let Ok(vp) = camera.world_to_viewport(cam_tf, Vec3::new(wx, wy, 0.0)) else {
+    let Ok(vp) = camera.world_to_viewport(cam_tf, Vec3::new(world_anchor.x, world_anchor.y, 0.0))
+    else {
         *vis = Visibility::Hidden;
         return;
     };
@@ -544,7 +564,7 @@ pub fn position_floating_bubble(
         return;
     }
 
-    **text = format!("{}: \"{}\"", bubble.speaker, bubble.text);
+    **text = format!("* {}: \"{}\"", bubble.speaker, bubble.text);
     let top_px = (vp.y - 44.0).clamp(62.0, (window.height() - 165.0).max(62.0));
     let min_left = if sandbox.show_chat && top_px < 310.0 {
         360.0

@@ -517,18 +517,13 @@ fn draw_building_16x16(
     has_owner: bool,
     k_col: [u8; 3],
     wall_mask: u8,
-    x: usize,
-    y: usize,
-    anim_tick: usize,
+    _x: usize,
+    _y: usize,
+    _anim_tick: usize,
 ) {
-    let faction_roof = if has_owner { k_col } else { [176, 86, 56] };
-    let roof_dark = shade(faction_roof, -32);
-    let roof_hi = shade(faction_roof, 24);
     let stone = [166, 170, 178];
     let stone_dark = [112, 116, 124];
     let stone_hi = [212, 216, 224];
-    let wood = [152, 102, 54];
-    let wood_dark = [102, 66, 32];
     let outline = [32, 32, 38];
 
     match building {
@@ -591,184 +586,26 @@ fn draw_building_16x16(
                 }
             }
         }
-        BuildingKind::TownHall => {
-            // Grand castle keep with stepped roof, fluttering faction banner, arched gate, lit windows
-            rect(px, 2, 5, 12, 10, stone);
-            rect(px, 2, 14, 12, 1, outline);
-            rect(px, 2, 5, 1, 10, stone_dark);
-            rect(px, 13, 5, 1, 10, stone_dark);
-            // Left & right battlements
-            rect(px, 1, 3, 4, 4, stone_hi);
-            rect(px, 11, 3, 4, 4, stone_hi);
-            rect(px, 1, 7, 4, 8, stone_dark);
-            rect(px, 11, 7, 4, 8, stone_dark);
-            // Central keep roof
-            rect(px, 4, 3, 8, 3, faction_roof);
-            rect(px, 5, 2, 6, 1, roof_hi);
-            // Banner mast & animated flag
-            rect(px, 7, 0, 1, 3, [238, 224, 160]);
-            let flutter = anim_tick % 2;
-            rect(px, 8, 0 + flutter, 3, 2, faction_roof);
-            // Warm lit windows
-            rect(px, 4, 8, 2, 2, [255, 226, 104]);
-            rect(px, 10, 8, 2, 2, [255, 226, 104]);
-            // Arched oak gate
-            rect(px, 6, 10, 4, 5, wood_dark);
-            rect(px, 7, 11, 2, 4, wood);
-        }
-        BuildingKind::House => {
-            // Cozy timber-and-stone cottage with pitched roof, chimney, door, lit window
-            rect(px, 3, 8, 10, 7, [226, 216, 198]);
-            rect(px, 3, 14, 10, 1, outline);
-            rect(px, 3, 8, 1, 7, wood_dark);
-            rect(px, 12, 8, 1, 7, wood_dark);
-            // Pitched roof
-            rect(px, 2, 6, 12, 2, faction_roof);
-            rect(px, 4, 4, 8, 2, roof_hi);
-            rect(px, 6, 3, 4, 1, roof_dark);
-            // Chimney
-            rect(px, 10, 2, 2, 3, stone_dark);
-            // Door & warm window
-            rect(px, 5, 11, 2, 4, wood);
-            rect(px, 9, 10, 2, 2, [255, 224, 102]);
-        }
-        BuildingKind::Forge => {
-            // Heavy stone smithy with roaring furnace glow + iron anvil outside
-            rect(px, 2, 6, 11, 9, stone_dark);
-            rect(px, 3, 7, 9, 7, stone);
-            rect(px, 1, 4, 13, 3, [64, 58, 62]);
-            rect(px, 3, 2, 3, 3, [44, 42, 48]); // smokestack
-            let smoke = anim_tick % 2;
-            set(px, 4 + smoke, 0, [186, 186, 194]);
-            // Glowing magma hearth
-            let ember = if anim_tick % 2 == 0 { [255, 174, 42] } else { [255, 112, 24] };
-            rect(px, 5, 10, 4, 4, [28, 18, 18]);
-            rect(px, 6, 11, 2, 3, ember);
-            // Iron anvil at bottom right
-            rect(px, 11, 12, 3, 1, [206, 214, 226]);
-            rect(px, 12, 13, 1, 2, [118, 124, 136]);
-        }
         BuildingKind::OreDeposit => {
             // Rocky metallic boulder jutting from terrain with gleaming ore seams
             rect(px, 3, 5, 10, 9, stone_dark);
             rect(px, 4, 4, 8, 9, stone);
             rect(px, 5, 3, 6, 2, stone_hi);
-            let glint = if anim_tick % 3 == 0 { [255, 248, 152] } else { [248, 206, 72] };
-            rect(px, 5, 6, 2, 2, glint);
-            rect(px, 9, 8, 2, 2, glint);
+            rect(px, 5, 6, 2, 2, [248, 206, 72]);
+            rect(px, 9, 8, 2, 2, [248, 206, 72]);
             rect(px, 6, 11, 3, 1, [224, 162, 64]);
         }
-        BuildingKind::Watchtower => {
-            rect(px, 5, 4, 6, 11, wood_dark);
-            rect(px, 6, 5, 4, 9, wood);
-            rect(px, 3, 2, 10, 3, stone_hi);
-            rect(px, 4, 3, 8, 1, faction_roof);
-            rect(px, 7, 11, 2, 4, [42, 32, 24]);
-        }
-        BuildingKind::Barracks => {
-            rect(px, 2, 6, 12, 9, stone_dark);
-            rect(px, 3, 7, 10, 7, [146, 148, 156]);
-            rect(px, 1, 4, 14, 3, [176, 52, 44]); // crimson war roof
-            rect(px, 3, 2, 10, 2, [208, 72, 58]);
-            rect(px, 6, 10, 4, 5, [48, 34, 28]);
-            // Crossed steel swords emblem
-            set(px, 6, 5, [236, 242, 250]);
-            set(px, 9, 5, [236, 242, 250]);
-            set(px, 7, 6, [236, 242, 250]);
-            set(px, 8, 6, [236, 242, 250]);
-        }
-        BuildingKind::ArcherTower => {
-            rect(px, 5, 5, 6, 10, [176, 168, 150]);
-            rect(px, 4, 3, 8, 3, wood);
-            rect(px, 3, 2, 10, 2, [196, 144, 84]); // timber parapet
-            rect(px, 7, 7, 2, 3, [34, 30, 28]); // arrow slit
-            rect(px, 7, 12, 2, 3, wood_dark);
-        }
-        BuildingKind::WizardTower => {
-            rect(px, 5, 6, 6, 9, [84, 54, 144]);
-            rect(px, 6, 7, 4, 7, [118, 78, 192]);
-            rect(px, 4, 4, 8, 2, [68, 42, 122]);
-            rect(px, 6, 2, 4, 2, [54, 34, 98]);
-            let orb = if (x + y + anim_tick) % 2 == 0 { [96, 240, 255] } else { [226, 96, 255] };
-            rect(px, 7, 0, 2, 2, orb);
-            rect(px, 7, 10, 2, 2, orb);
-        }
-        BuildingKind::CannonTower => {
-            rect(px, 3, 7, 10, 8, [72, 74, 84]);
-            rect(px, 4, 6, 8, 8, [96, 98, 108]);
-            rect(px, 6, 3, 4, 4, [38, 40, 46]); // heavy cannon barrel
-            rect(px, 7, 2, 2, 2, [242, 124, 48]);
-            rect(px, 4, 12, 2, 2, [224, 178, 64]); // brass studs
-            rect(px, 10, 12, 2, 2, [224, 178, 64]);
-        }
-        BuildingKind::HealingShrine => {
-            rect(px, 3, 9, 10, 6, [226, 232, 240]); // white marble base
-            rect(px, 5, 4, 6, 6, [240, 244, 250]);
-            rect(px, 4, 3, 8, 2, [246, 212, 82]); // gold trim
-            let aura = if (x + y + anim_tick) % 2 == 0 { [72, 244, 178] } else { [138, 255, 220] };
-            rect(px, 7, 5, 2, 4, aura);
-            rect(px, 6, 6, 4, 2, aura);
-        }
-        BuildingKind::RangersHideout => {
-            rect(px, 3, 7, 10, 8, [106, 72, 42]);
-            rect(px, 2, 3, 12, 5, [44, 144, 64]); // lush forest canopy roof
-            rect(px, 4, 1, 8, 3, [68, 174, 84]);
-            rect(px, 7, 9, 2, 3, [94, 244, 124]); // emerald crystal
-            rect(px, 6, 12, 4, 3, wood_dark);
-        }
-        BuildingKind::MusketeerGarrison => {
-            rect(px, 3, 6, 10, 9, [202, 198, 188]);
-            rect(px, 2, 3, 12, 4, [154, 44, 44]); // crimson bastion roof
-            rect(px, 4, 2, 8, 2, [236, 192, 72]); // brass crest
-            rect(px, 11, 4, 4, 1, [48, 52, 60]); // long rifle barrel
-            rect(px, 7, 10, 2, 5, wood_dark);
-        }
-        BuildingKind::HolyOrder => {
-            rect(px, 3, 6, 10, 9, [232, 236, 244]);
-            rect(px, 4, 3, 8, 4, [246, 206, 78]); // golden sanctuary roof
-            rect(px, 7, 0, 2, 4, [255, 236, 118]); // cross spire
-            rect(px, 6, 1, 4, 1, [255, 236, 118]);
-            rect(px, 6, 10, 4, 5, [82, 124, 184]); // stained glass door
-        }
-        BuildingKind::BarbarianHall => {
-            rect(px, 2, 6, 12, 9, [132, 82, 48]);
-            rect(px, 1, 4, 14, 3, [96, 44, 34]);
-            // Twin ivory horns
-            rect(px, 1, 1, 2, 3, [246, 240, 224]);
-            rect(px, 13, 1, 2, 3, [246, 240, 224]);
-            rect(px, 6, 9, 4, 6, [224, 68, 52]); // war banner
-        }
-        BuildingKind::ArcaneWizard => {
-            rect(px, 5, 6, 6, 9, [58, 34, 108]);
-            rect(px, 4, 4, 8, 3, [92, 54, 168]);
-            let crystal = if (x + y + anim_tick) % 2 == 0 { [238, 118, 255] } else { [255, 228, 255] };
-            rect(px, 7, 0, 2, 4, crystal);
-            set(px, 6, 2, crystal);
-            set(px, 9, 2, crystal);
-            rect(px, 7, 10, 2, 3, [156, 232, 255]);
-        }
-        BuildingKind::SorcererMage => {
-            rect(px, 4, 6, 8, 9, [78, 62, 86]);
-            rect(px, 3, 3, 10, 4, [136, 46, 112]);
-            let flame = if (x + y + anim_tick) % 2 == 0 { [255, 168, 46] } else { [255, 228, 112] };
-            rect(px, 7, 0, 2, 3, flame);
-            rect(px, 6, 10, 4, 3, flame);
-        }
-        BuildingKind::BigBertha => {
-            rect(px, 2, 7, 12, 8, [52, 54, 64]);
-            rect(px, 3, 5, 10, 4, [72, 74, 86]);
-            rect(px, 5, 1, 6, 5, [32, 34, 40]); // giant mortar barrel
-            rect(px, 6, 1, 4, 2, [244, 84, 44]); // hot mortar bore
-            rect(px, 3, 12, 2, 2, [232, 188, 72]);
-            rect(px, 11, 12, 2, 2, [232, 188, 72]);
-        }
-        BuildingKind::TeslaTower => {
-            rect(px, 5, 6, 6, 9, [104, 118, 138]);
-            rect(px, 4, 4, 8, 3, [142, 158, 180]);
-            let coil = if (x + y + anim_tick) % 2 == 0 { [124, 244, 255] } else { [255, 255, 255] };
-            rect(px, 6, 0, 4, 4, coil);
-            set(px, 4, 1, coil);
-            set(px, 11, 1, coil);
+        _ => {
+            // Crisp Undertale cobblestone doorstep & ground foundation pad under 10x GPU buildings.
+            rect(px, 2, 3, 12, 11, [118, 108, 134]);
+            rect(px, 3, 4, 10, 9, [154, 144, 172]);
+            for sy in (5..13).step_by(3) {
+                rect(px, 3, sy, 10, 1, [96, 88, 112]);
+            }
+            rect(px, 5, 12, 6, 3, [198, 166, 128]);
+            if damaged {
+                rect(px, 4, 5, 8, 2, [44, 34, 38]);
+            }
         }
     }
 }

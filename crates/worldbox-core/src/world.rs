@@ -243,6 +243,14 @@ impl BuildingKind {
         self.category() == "Defense"
     }
 
+    pub fn is_enterable(self) -> bool {
+        matches!(self, Self::House | Self::TownHall)
+    }
+
+    pub fn is_large_building(self) -> bool {
+        !matches!(self, Self::None | Self::Wall | Self::OreDeposit)
+    }
+
     pub fn prefers_border(self) -> bool {
         matches!(
             self,
@@ -667,7 +675,22 @@ pub struct Unit {
     pub attack_flash: u8,
     pub stuck_ticks: u8,
     pub detour_ticks: u8,
+    pub inside_home: Option<(usize, usize)>,
+    pub home_room_x: f32,
+    pub home_room_y: f32,
+    pub home_target_x: f32,
+    pub home_target_y: f32,
+    pub home_timer: u16,
+    pub home_activity: &'static str,
 }
+
+const HOME_SPOTS: [(f32, f32, &str); 5] = [
+    (0.50, 0.28, "Warming up by the fireplace"),
+    (0.22, 0.36, "Resting on the cozy bed"),
+    (0.78, 0.32, "Reading ancient history books"),
+    (0.52, 0.56, "Smelling butterscotch pie"),
+    (0.22, 0.68, "Peeking out the window"),
+];
 
 impl Unit {
     pub fn age_years(&self) -> u32 {
@@ -1235,13 +1258,41 @@ impl World {
     }
 
     fn seed_starter_civilizations(&mut self) {
-        // Start with a single lone character on the best landmass spot.
+        // Start with a single lone character on the best landmass spot and a cozy starter Home beside them.
         let spot = self
             .find_spawn_spot(15..WORLD_W - 15, 15..WORLD_H - 15)
             .or_else(|| self.find_spawn_spot(4..WORLD_W - 4, 4..WORLD_H - 4));
         if let Some((sx, sy)) = spot {
             let traits = Traits(Traits::GENIUS | Traits::IMMORTAL);
-            self.spawn_unit(Race::Human, sx as f32, sy as f32, traits);
+            if let Some(uid) = self.spawn_unit(Race::Human, sx as f32, sy as f32, traits) {
+                if let Some(u) = self.units.iter_mut().find(|u| u.id == uid) {
+                    u.home_timer = 55;
+                }
+            }
+            for (ox, oy) in [
+                (0isize, -3isize),
+                (0, -2),
+                (-3, 0),
+                (3, 0),
+                (0, 3),
+                (-2, -2),
+                (2, -2),
+            ] {
+                let hx = sx as isize + ox;
+                let hy = sy as isize + oy;
+                if hx >= 2 && hy >= 2 && hx < (WORLD_W - 2) as isize && hy < (WORLD_H - 2) as isize
+                {
+                    let hxu = hx as usize;
+                    let hyu = hy as usize;
+                    let t = self.tile(hxu, hyu);
+                    if t.is_walkable() && !t.is_water() {
+                        let hidx = self.idx(hxu, hyu);
+                        self.tiles[hidx] = TileKind::Plains;
+                        self.place_building(hidx, BuildingKind::House);
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -1479,6 +1530,13 @@ impl World {
             attack_flash: 0,
             stuck_ticks: 0,
             detour_ticks: 0,
+            inside_home: None,
+            home_room_x: 0.50,
+            home_room_y: 0.80,
+            home_target_x: 0.50,
+            home_target_y: 0.56,
+            home_timer: 140,
+            home_activity: "",
         });
         Some(id)
     }
@@ -1971,6 +2029,141 @@ impl World {
             }
         }
         best.map(|(id, _)| id)
+    }
+
+    /// Return IDs of all units currently inside the building at `(hx, hy)`.
+    pub fn units_in_home(&self, hx: usize, hy: usize) -> Vec<u32> {
+        self.units
+            .iter()
+            .filter(|u| u.inside_home == Some((hx, hy)))
+            .map(|u| u.id)
+            .collect()
+    }
+
+    /// Find the closest non-wall/non-ore large building to `(x, y)` within `max_dist` tiles.
+    pub fn find_building_near(&self, x: f32, y: f32, max_dist: f32) -> Option<(usize, usize, BuildingKind)> {
+        let r = max_dist.ceil() as isize;
+        let cx = x.floor() as isize;
+        let cy = y.floor() as isize;
+        let max_d2 = max_dist * max_dist;
+        let mut best: Option<(usize, usize, BuildingKind, f32)> = None;
+        for ny in (cy - r).max(0)..=(cy + r).min(WORLD_H as isize - 1) {
+            for nx in (cx - r).max(0)..=(cx + r).min(WORLD_W as isize - 1) {
+                let ux = nx as usize;
+                let uy = ny as usize;
+                let b = self.buildings[uy * WORLD_W + ux];
+                if !b.is_large_building() {
+                    continue;
+                }
+                let d2 = ((ux as f32 + 0.5) - x).powi(2) + ((uy as f32 + 0.5) - y).powi(2);
+                if d2 <= max_d2 && best.map(|prev| d2 < prev.3).unwrap_or(true) {
+                    best = Some((ux, uy, b, d2));
+                }
+            }
+        }
+        best.map(|(bx, by, b, _)| (bx, by, b))
+    }
+
+    /// Find the nearest enterable home (`House` preferred, then `TownHall`) for a unit.
+    pub fn find_nearest_home_for_unit(&self, unit_id: u32) -> Option<(usize, usize)> {
+        let u = self.units.iter().find(|u| u.id == unit_id)?;
+        let kid = u.kingdom_id;
+        let mut best_house: Option<(usize, usize, f32)> = None;
+        let mut best_hall: Option<(usize, usize, f32)> = None;
+        for (idx, &b) in self.buildings.iter().enumerate() {
+            if !b.is_enterable() {
+                continue;
+            }
+            let bx = idx % WORLD_W;
+            let by = idx / WORLD_W;
+            let owner = self.owner[idx];
+            if let Some(uk) = kid {
+                if owner != uk && owner != 0 {
+                    continue;
+                }
+            }
+            let d2 = (bx as f32 + 0.5 - u.x).powi(2) + (by as f32 + 0.5 - u.y).powi(2);
+            if kid.is_none() && d2 > 24.0 * 24.0 {
+                continue;
+            }
+            if b == BuildingKind::House {
+                if best_house.map(|p| d2 < p.2).unwrap_or(true) {
+                    best_house = Some((bx, by, d2));
+                }
+            } else if best_hall.map(|p| d2 < p.2).unwrap_or(true) {
+                best_hall = Some((bx, by, d2));
+            }
+        }
+        best_house
+            .or(best_hall)
+            .map(|(bx, by, _)| (bx, by))
+    }
+
+    /// Send a unit inside the enterable building at `(hx, hy)`.
+    pub fn enter_home(&mut self, unit_id: u32, hx: usize, hy: usize) -> bool {
+        if hx >= WORLD_W || hy >= WORLD_H {
+            return false;
+        }
+        let b = self.buildings[hy * WORLD_W + hx];
+        if !b.is_enterable() {
+            return false;
+        }
+        let spot_idx = self.rng.range_usize(HOME_SPOTS.len());
+        let (tx, ty, act) = HOME_SPOTS[spot_idx];
+        let mut entered_name: Option<String> = None;
+        if let Some(u) = self.units.iter_mut().find(|u| u.id == unit_id) {
+            u.x = hx as f32 + 0.5;
+            u.y = hy as f32 + 0.5;
+            u.target_x = u.x;
+            u.target_y = u.y;
+            u.inside_home = Some((hx, hy));
+            u.home_room_x = 0.50;
+            u.home_room_y = 0.80;
+            u.home_target_x = tx;
+            u.home_target_y = ty;
+            u.home_timer = 260;
+            u.home_activity = act;
+            entered_name = Some(u.name.clone());
+        }
+        if let Some(name) = entered_name {
+            let building_label = if b == BuildingKind::House {
+                "Home"
+            } else {
+                "Town Hall"
+            };
+            self.push_event(format!("* {} went inside the {}.", name, building_label));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Bring a unit back outside onto the front porch of their home.
+    pub fn exit_home(&mut self, unit_id: u32) -> bool {
+        let Some(idx) = self.units.iter().position(|u| u.id == unit_id) else {
+            return false;
+        };
+        let Some((hx, hy)) = self.units[idx].inside_home else {
+            return false;
+        };
+        let px = hx as f32 + 0.5;
+        let py_porch = (hy as f32 + 1.5).min(WORLD_H as f32 - 2.0);
+        let porch_walkable = self.tile(hx, (hy + 1).min(WORLD_H - 1)).is_walkable();
+        let py = if porch_walkable {
+            py_porch
+        } else {
+            hy as f32 + 0.5
+        };
+        self.units[idx].inside_home = None;
+        self.units[idx].home_activity = "";
+        self.units[idx].home_timer = 220;
+        self.units[idx].x = px;
+        self.units[idx].y = py;
+        self.units[idx].target_x = px;
+        self.units[idx].target_y = py;
+        let name = self.units[idx].name.clone();
+        self.push_event(format!("* {} stepped outside.", name));
+        true
     }
 
     /// Pick a random alive civilian who has a neighbor nearby to chat with (one-sentence LLM chat).
@@ -2990,6 +3183,118 @@ impl World {
                 continue;
             }
 
+            // Indoor home simulation when inside an enterable House/TownHall
+            if let Some((hx, hy)) = self.units[i].inside_home {
+                let b_valid =
+                    hx < WORLD_W && hy < WORLD_H && self.buildings[hy * WORLD_W + hx].is_enterable();
+                if !b_valid {
+                    self.units[i].inside_home = None;
+                    self.units[i].home_activity = "";
+                    self.units[i].home_timer = 120;
+                } else {
+                    self.units[i].x = hx as f32 + 0.5;
+                    self.units[i].y = hy as f32 + 0.5;
+                    self.units[i].hp = (self.units[i].hp + 0.35).min(self.units[i].max_hp);
+
+                    let rdx = self.units[i].home_target_x - self.units[i].home_room_x;
+                    let rdy = self.units[i].home_target_y - self.units[i].home_room_y;
+                    let rdist = (rdx * rdx + rdy * rdy).sqrt();
+                    if rdist > 0.01 {
+                        let step = rdist.min(0.026);
+                        self.units[i].home_room_x =
+                            (self.units[i].home_room_x + rdx / rdist * step).clamp(0.16, 0.84);
+                        self.units[i].home_room_y =
+                            (self.units[i].home_room_y + rdy / rdist * step).clamp(0.26, 0.82);
+                    } else if self.units[i].home_timer > 25 && self.rng.chance(0.05) {
+                        let sidx = self.rng.range_usize(HOME_SPOTS.len());
+                        let (ntx, nty, nact) = HOME_SPOTS[sidx];
+                        self.units[i].home_target_x = ntx;
+                        self.units[i].home_target_y = nty;
+                        self.units[i].home_activity = nact;
+                    }
+
+                    self.units[i].home_timer = self.units[i].home_timer.saturating_sub(1);
+                    let t_left = self.units[i].home_timer;
+                    if t_left > 0 && t_left <= 25 {
+                        self.units[i].home_target_x = 0.50;
+                        self.units[i].home_target_y = 0.82;
+                        self.units[i].home_activity = "Heading to the front door";
+                    } else if t_left == 0 {
+                        let px = hx as f32 + 0.5;
+                        let py_porch = (hy as f32 + 1.5).min(WORLD_H as f32 - 2.0);
+                        let porch_ok =
+                            self.tile(hx, (hy + 1).min(WORLD_H - 1)).is_walkable();
+                        let py = if porch_ok { py_porch } else { hy as f32 + 0.5 };
+                        self.units[i].inside_home = None;
+                        self.units[i].home_activity = "";
+                        self.units[i].home_timer = 220;
+                        self.units[i].x = px;
+                        self.units[i].y = py;
+                        self.units[i].target_x = px;
+                        self.units[i].target_y = py;
+                        let name = self.units[i].name.clone();
+                        self.push_event(format!("* {} stepped outside.", name));
+                    }
+                    continue;
+                }
+            }
+
+            // Outdoor unit periodically visits a nearby peaceful home
+            self.units[i].home_timer = self.units[i].home_timer.saturating_sub(1);
+            if self.units[i].home_timer == 0 {
+                let at_peace = kid
+                    .and_then(|mk| self.kingdoms.iter().find(|k| k.id == mk))
+                    .map(|k| k.at_war_with.is_empty())
+                    .unwrap_or(true);
+                if at_peace {
+                    let ux = self.units[i].x;
+                    let uy = self.units[i].y;
+                    let mut nearby_home: Option<(usize, usize)> = None;
+                    let cx = ux.floor() as isize;
+                    let cy = uy.floor() as isize;
+                    let mut best_d2 = 2.4f32 * 2.4f32;
+                    for ny in (cy - 3).max(0)..=(cy + 3).min(WORLD_H as isize - 1) {
+                        for nx in (cx - 3).max(0)..=(cx + 3).min(WORLD_W as isize - 1) {
+                            let bidx = (ny as usize) * WORLD_W + (nx as usize);
+                            if !self.buildings[bidx].is_enterable() {
+                                continue;
+                            }
+                            let owner = self.owner[bidx];
+                            let owner_ok = match kid {
+                                Some(mk) => owner == mk || owner == 0,
+                                None => owner == 0,
+                            };
+                            if !owner_ok {
+                                continue;
+                            }
+                            let d2 = (nx as f32 + 0.5 - ux).powi(2) + (ny as f32 + 0.5 - uy).powi(2);
+                            if d2 <= best_d2 {
+                                best_d2 = d2;
+                                nearby_home = Some((nx as usize, ny as usize));
+                            }
+                        }
+                    }
+                    if let Some((hx, hy)) = nearby_home {
+                        let sidx = self.rng.range_usize(HOME_SPOTS.len());
+                        let (tx, ty, act) = HOME_SPOTS[sidx];
+                        self.units[i].x = hx as f32 + 0.5;
+                        self.units[i].y = hy as f32 + 0.5;
+                        self.units[i].target_x = self.units[i].x;
+                        self.units[i].target_y = self.units[i].y;
+                        self.units[i].inside_home = Some((hx, hy));
+                        self.units[i].home_room_x = 0.50;
+                        self.units[i].home_room_y = 0.80;
+                        self.units[i].home_target_x = tx;
+                        self.units[i].home_target_y = ty;
+                        self.units[i].home_timer = 240;
+                        self.units[i].home_activity = act;
+                        let name = self.units[i].name.clone();
+                        self.push_event(format!("* {} went inside their Home.", name));
+                        continue;
+                    }
+                }
+            }
+
             // Fire / drowning damage (with Water Bucket firefighting & Diamond Armor fire resistance!)
             let gx = (self.units[i].x as usize).clamp(0, WORLD_W - 1);
             let gy = (self.units[i].y as usize).clamp(0, WORLD_H - 1);
@@ -3539,31 +3844,51 @@ impl World {
                                     && flat_land
                                     && k_mut.planned_building.is_none()
                                 {
-                                    if k_mut.stone >= 12.0
-                                        && k_mut.iron >= 5.0
-                                        && self.rng.chance(0.06)
+                                    let mut nearby_large = false;
+                                    'space_chk: for sy in (gy as isize - 3).max(0)
+                                        ..=(gy as isize + 3).min(WORLD_H as isize - 1)
                                     {
-                                        k_mut.stone -= 12.0;
-                                        k_mut.iron -= 5.0;
-                                        self.buildings[tidx] = BuildingKind::Forge;
-                                        self.building_hp[tidx] = BuildingKind::Forge.max_hp();
-                                    } else if (k_mut.wood >= 14.0 || k_mut.clay >= 10.0)
-                                        && self.rng.chance(0.07)
-                                    {
-                                        if k_mut.clay >= 10.0 {
-                                            k_mut.clay -= 10.0;
-                                        } else {
-                                            k_mut.wood -= 14.0;
-                                        }
-                                        let bkind = if k_mut.stone >= 10.0 && self.rng.chance(0.22)
+                                        for sx in (gx as isize - 3).max(0)
+                                            ..=(gx as isize + 3).min(WORLD_W as isize - 1)
                                         {
-                                            k_mut.stone -= 10.0;
-                                            BuildingKind::Watchtower
-                                        } else {
-                                            BuildingKind::House
-                                        };
-                                        self.buildings[tidx] = bkind;
-                                        self.building_hp[tidx] = bkind.max_hp();
+                                            let sidx = (sy as usize) * WORLD_W + (sx as usize);
+                                            if self.buildings[sidx].is_large_building() {
+                                                nearby_large = true;
+                                                break 'space_chk;
+                                            }
+                                        }
+                                    }
+                                    if !nearby_large {
+                                        if k_mut.stone >= 12.0
+                                            && k_mut.iron >= 5.0
+                                            && self.rng.chance(0.06)
+                                        {
+                                            k_mut.stone -= 12.0;
+                                            k_mut.iron -= 5.0;
+                                            self.buildings[tidx] = BuildingKind::Forge;
+                                            self.building_hp[tidx] = BuildingKind::Forge.max_hp();
+                                        } else if (k_mut.wood >= 14.0 || k_mut.clay >= 10.0)
+                                            && self.rng.chance(0.07)
+                                        {
+                                            if k_mut.clay >= 10.0 {
+                                                k_mut.clay -= 10.0;
+                                            } else {
+                                                k_mut.wood -= 14.0;
+                                            }
+                                            let bkind =
+                                                if k_mut.stone >= 10.0 && self.rng.chance(0.22) {
+                                                    k_mut.stone -= 10.0;
+                                                    BuildingKind::Watchtower
+                                                } else {
+                                                    BuildingKind::House
+                                                };
+                                            self.buildings[tidx] = bkind;
+                                            self.building_hp[tidx] = bkind.max_hp();
+                                        } else if self.tiles[tidx] == TileKind::Plains
+                                            && self.rng.chance(0.06)
+                                        {
+                                            self.tiles[tidx] = TileKind::Farmland;
+                                        }
                                     } else if self.tiles[tidx] == TileKind::Plains
                                         && self.rng.chance(0.06)
                                     {
@@ -3662,6 +3987,33 @@ impl World {
                                     (bx, by, 0.4)
                                 } else {
                                     (self.units[i].x, self.units[i].y, 16.0)
+                                }
+                            } else if self.units[i].home_timer == 0
+                                && k_ref.at_war_with.is_empty()
+                                && self.rng.chance(0.35)
+                            {
+                                let ux = self.units[i].x;
+                                let uy = self.units[i].y;
+                                let mut nearest_door: Option<(f32, f32, f32)> = None;
+                                for (bidx, &bk) in self.buildings.iter().enumerate() {
+                                    if !bk.is_enterable() {
+                                        continue;
+                                    }
+                                    let bo = self.owner[bidx];
+                                    if bo != my_k && bo != 0 {
+                                        continue;
+                                    }
+                                    let bx = (bidx % WORLD_W) as f32 + 0.5;
+                                    let by = ((bidx / WORLD_W) as f32 + 1.4).min(WORLD_H as f32 - 2.0);
+                                    let d2 = (bx - ux).powi(2) + (by - uy).powi(2);
+                                    if nearest_door.map(|p| d2 < p.2).unwrap_or(true) {
+                                        nearest_door = Some((bx, by, d2));
+                                    }
+                                }
+                                if let Some((hx, hy, _)) = nearest_door {
+                                    (hx, hy, 0.4)
+                                } else {
+                                    (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 16.0)
                                 }
                             } else if self.rng.chance(0.45) {
                                 (self.units[i].x, self.units[i].y, 18.0)
@@ -5929,5 +6281,36 @@ mod tests {
             "Nature Pangaea world must have lush dense forests (got {})",
             forest_count
         );
+    }
+
+    #[test]
+    fn unit_can_enter_and_exit_home_and_be_queried_inside() {
+        let mut world = World::generate(42);
+        assert_eq!(world.units.len(), 1);
+        let uid = world.units[0].id;
+        let home_pos = world
+            .buildings
+            .iter()
+            .enumerate()
+            .find(|(_, &b)| b == BuildingKind::House)
+            .map(|(idx, _)| (idx % WORLD_W, idx / WORLD_W))
+            .expect("starter world must place a cozy House beside the lone character");
+
+        assert!(world.enter_home(uid, home_pos.0, home_pos.1));
+        assert_eq!(world.units_in_home(home_pos.0, home_pos.1), vec![uid]);
+        let start_room = (world.units[0].home_room_x, world.units[0].home_room_y);
+        for _ in 0..10 {
+            world.tick();
+        }
+        assert_eq!(world.units.len(), 1);
+        let after_room = (world.units[0].home_room_x, world.units[0].home_room_y);
+        assert!(
+            (after_room.0 - start_room.0).abs() > 0.001
+                || (after_room.1 - start_room.1).abs() > 0.001,
+            "unit inside home should walk smoothly between room furniture"
+        );
+        assert!(world.exit_home(uid));
+        assert!(world.units_in_home(home_pos.0, home_pos.1).is_empty());
+        assert!(world.units[0].inside_home.is_none());
     }
 }

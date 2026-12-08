@@ -1,3 +1,4 @@
+mod buildings;
 mod chat;
 mod input;
 mod pixel_art;
@@ -68,6 +69,8 @@ pub struct SandboxRes {
     pub selected_unit: Option<u32>,
     pub selected_kingdom: Option<u32>,
     pub selected_tile: Option<(usize, usize)>,
+    pub selected_home: Option<(usize, usize)>,
+    pub peek_all_homes: bool,
     pub seed_counter: u64,
     pub paint_cooldown: f32,
     pub show_top_bar: bool,
@@ -99,6 +102,8 @@ impl Default for SandboxRes {
             selected_unit: None,
             selected_kingdom: None,
             selected_tile: None,
+            selected_home: None,
+            peek_all_homes: false,
             seed_counter: 2026,
             paint_cooldown: 0.0,
             show_top_bar: true,
@@ -139,6 +144,7 @@ fn main() {
             Startup,
             (
                 render::setup_world_canvas,
+                buildings::setup_building_sprites,
                 sprites::setup_unit_sprites,
                 ui::setup_ui,
                 chat::spawn_floating_bubble,
@@ -155,6 +161,7 @@ fn main() {
                 step_simulation,
                 chat::drive_civilian_chat,
                 render::update_world_texture,
+                buildings::sync_building_sprites,
                 sprites::sync_unit_sprites,
                 render::draw_effects_and_gizmos,
                 chat::position_floating_bubble,
