@@ -2998,8 +2998,8 @@ impl World {
             // Active Water Bucket usage: extinguish fire around the civilian and cool lava to Obsidian!
             // Decoupled from action_cooldown so firefighting never freezes wandering or detouring.
             if self.units[i].inventory.has_water_bucket()
-                && ((self.tick_count + u_id as u64) % 18 == 0
-                    || (self.fire[tidx] > 0 && self.units[i].action_cooldown == 0))
+                && ((self.tick_count + u_id as u64) % 4 == 0
+                    || self.units[i].action_cooldown == 0)
             {
                 let near_fire = self.fire[tidx] > 0
                     || (gx > 0 && self.fire[tidx - 1] > 0)
