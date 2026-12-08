@@ -396,13 +396,7 @@ pub fn map_pointer_input(
     if trigger {
         let radius = sandbox.brush_radius;
         sandbox.world.apply_power(power, gx, gy, radius);
-        sandbox.paint_cooldown = match power {
-            GodPower::SpawnHuman
-            | GodPower::SpawnElf
-            | GodPower::SpawnOrc
-            | GodPower::SpawnDwarf => 0.16,
-            _ => 0.04,
-        };
+        sandbox.paint_cooldown = 0.04;
     }
 
     clear_drag_if_released(&mut sandbox);

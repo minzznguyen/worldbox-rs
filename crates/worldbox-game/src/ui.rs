@@ -165,7 +165,7 @@ pub fn setup_ui(mut commands: Commands) {
                     ));
                     left.spawn((
                         HudStatsText,
-                        Text::new("Year 1  |  Pop 14  |  Kingdoms 0  |  Wars 0"),
+                        Text::new("Year 1  |  Pop 1  |  Kingdoms 0  |  Wars 0"),
                         TextFont {
                             font_size: 13.0,
                             ..default()
@@ -445,10 +445,6 @@ pub fn setup_ui(mut commands: Commands) {
                     PowerTab::Life,
                     &[
                         GodPower::Inspect,
-                        GodPower::SpawnHuman,
-                        GodPower::SpawnElf,
-                        GodPower::SpawnOrc,
-                        GodPower::SpawnDwarf,
                         GodPower::SupplyCrate,
                         GodPower::BlessGenius,
                         GodPower::CurseIdiot,
@@ -651,7 +647,7 @@ pub fn handle_ui_buttons(
                 sandbox.pan_mode = false;
                 sandbox.active_power = match tab {
                     PowerTab::World => GodPower::RaiseLand,
-                    PowerTab::Life => GodPower::SpawnHuman,
+                    PowerTab::Life => GodPower::Inspect,
                     PowerTab::Disasters => GodPower::Meteor,
                 };
             }

@@ -889,10 +889,6 @@ pub enum GodPower {
     Glowstone,
     SupplyCrate,
     // Civilizations & traits
-    SpawnHuman,
-    SpawnElf,
-    SpawnOrc,
-    SpawnDwarf,
     BlessGenius,
     CurseIdiot,
     SpiteWar,
@@ -924,10 +920,6 @@ impl GodPower {
             Self::Netherrack => "Netherrack",
             Self::Glowstone => "Glowstone",
             Self::SupplyCrate => "Item Chest",
-            Self::SpawnHuman => "Human",
-            Self::SpawnElf => "Elf",
-            Self::SpawnOrc => "Orc",
-            Self::SpawnDwarf => "Dwarf",
             Self::BlessGenius => "Bless+Genius",
             Self::CurseIdiot => "Curse+Idiot",
             Self::SpiteWar => "War!",
@@ -1228,7 +1220,8 @@ impl World {
         };
 
         let intro = if cfg.theme_name.eq_ignore_ascii_case("Classic") {
-            "A new world awakens. Shape land, spawn kingdoms, or unleash chaos!".to_string()
+            "A new world awakens. One lone character stands at the dawn of civilization."
+                .to_string()
         } else {
             format!(
                 "A new {} world ({}) awakens!",
@@ -1242,30 +1235,13 @@ impl World {
     }
 
     fn seed_starter_civilizations(&mut self) {
-        // Seed a Human group on the western landmass and an Orc group on the eastern landmass
-        // so the sandbox is alive immediately on load.
-        if let Some((wx, wy)) = self.find_spawn_spot(15..WORLD_W / 2 - 4, 15..WORLD_H - 15) {
-            for i in 0..7 {
-                let mut traits = Traits::default();
-                if i == 0 {
-                    traits.add(Traits::GENIUS);
-                }
-                let ux = wx as f32 + (self.rng.next_f32() - 0.5) * 4.0;
-                let uy = wy as f32 + (self.rng.next_f32() - 0.5) * 4.0;
-                self.spawn_unit(Race::Human, ux, uy, traits);
-            }
-        }
-        if let Some((ex, ey)) = self.find_spawn_spot(WORLD_W / 2 + 4..WORLD_W - 15, 15..WORLD_H - 15)
-        {
-            for i in 0..7 {
-                let mut traits = Traits::default();
-                if i == 0 {
-                    traits.add(Traits::STRONG);
-                }
-                let ux = ex as f32 + (self.rng.next_f32() - 0.5) * 4.0;
-                let uy = ey as f32 + (self.rng.next_f32() - 0.5) * 4.0;
-                self.spawn_unit(Race::Orc, ux, uy, traits);
-            }
+        // Start with a single lone character on the best landmass spot.
+        let spot = self
+            .find_spawn_spot(15..WORLD_W - 15, 15..WORLD_H - 15)
+            .or_else(|| self.find_spawn_spot(4..WORLD_W - 4, 4..WORLD_H - 4));
+        if let Some((sx, sy)) = spot {
+            let traits = Traits(Traits::GENIUS | Traits::IMMORTAL);
+            self.spawn_unit(Race::Human, sx as f32, sy as f32, traits);
         }
     }
 
@@ -1767,20 +1743,6 @@ impl World {
                         "Minecraft Supply Chest equipped {} item(s)!",
                         equipped_count
                     ));
-                }
-            }
-            GodPower::SpawnHuman | GodPower::SpawnElf | GodPower::SpawnOrc | GodPower::SpawnDwarf => {
-                let race = match power {
-                    GodPower::SpawnHuman => Race::Human,
-                    GodPower::SpawnElf => Race::Elf,
-                    GodPower::SpawnOrc => Race::Orc,
-                    _ => Race::Dwarf,
-                };
-                let count = (r / 2).clamp(1, 5);
-                for _ in 0..count {
-                    let ox = (self.rng.next_f32() - 0.5) * (r as f32 * 1.4);
-                    let oy = (self.rng.next_f32() - 0.5) * (r as f32 * 1.4);
-                    self.spawn_unit(race, cx as f32 + ox, cy as f32 + oy, Traits::default());
                 }
             }
             GodPower::BlessGenius => {
@@ -2535,12 +2497,6 @@ impl World {
     }
 
     fn step_buildings(&mut self) {
-        enum RecruitKind {
-            Barracks,
-            Paladin,
-            Golem,
-        }
-        let mut recruits: Vec<(Race, f32, f32, u32, RecruitKind)> = Vec::new();
         let unit_snap: Vec<(usize, Option<u32>, f32, f32)> = self
             .units
             .iter()
@@ -2594,14 +2550,6 @@ impl World {
                             }
                         }
                     }
-                    if !self.kingdoms[k_idx].at_war_with.is_empty()
-                        && self.kingdoms[k_idx].food >= 20.0
-                        && self.units.len() + recruits.len() < MAX_UNITS
-                        && self.rng.chance(0.18)
-                    {
-                        self.kingdoms[k_idx].food -= 16.0;
-                        recruits.push((self.kingdoms[k_idx].race, bx, by, kid, RecruitKind::Barracks));
-                    }
                 }
                 BuildingKind::HolyOrder if phase % 32 == 0 => {
                     let mut trained = 0usize;
@@ -2628,14 +2576,6 @@ impl World {
                             duration: 0.34,
                             color: [255, 236, 124],
                         });
-                    }
-                    if !self.kingdoms[k_idx].at_war_with.is_empty()
-                        && self.kingdoms[k_idx].food >= 20.0
-                        && self.units.len() + recruits.len() < MAX_UNITS
-                        && self.rng.chance(0.20)
-                    {
-                        self.kingdoms[k_idx].food -= 18.0;
-                        recruits.push((self.kingdoms[k_idx].race, bx, by, kid, RecruitKind::Paladin));
                     }
                 }
                 BuildingKind::BarbarianHall if phase % 22 == 0 => {
@@ -2872,16 +2812,6 @@ impl World {
                                 color: beam_col,
                             });
                         }
-                        // Sorcerer Mage can summon a sturdy Rock Golem ally!
-                        if b == BuildingKind::SorcererMage
-                            && !self.kingdoms[k_idx].at_war_with.is_empty()
-                            && self.kingdoms[k_idx].stone >= 12.0
-                            && self.units.len() + recruits.len() < MAX_UNITS
-                            && self.rng.chance(0.14)
-                        {
-                            self.kingdoms[k_idx].stone -= 12.0;
-                            recruits.push((Race::Dwarf, bx, by, kid, RecruitKind::Golem));
-                        }
                     }
                 }
                 BuildingKind::ArcherTower
@@ -3021,41 +2951,10 @@ impl World {
                 _ => {}
             }
         }
-
-        for (race, sx, sy, kid, kind) in recruits {
-            let traits = match kind {
-                RecruitKind::Barracks => Traits(Traits::STRONG),
-                RecruitKind::Paladin => Traits(Traits::BLESSED | Traits::STRONG),
-                RecruitKind::Golem => Traits(Traits::GIANT | Traits::STRONG),
-            };
-            if let Some(uid) = self.spawn_unit(race, sx, sy, traits) {
-                if let Some(u) = self.units.iter_mut().find(|u| u.id == uid) {
-                    u.kingdom_id = Some(kid);
-                    match kind {
-                        RecruitKind::Barracks => {
-                            u.inventory.equip(ItemKind::IronSword);
-                            u.inventory.equip(ItemKind::Shield);
-                        }
-                        RecruitKind::Paladin => {
-                            u.inventory.equip(ItemKind::IronSword);
-                            u.inventory.equip(ItemKind::DiamondArmor);
-                            u.inventory.equip(ItemKind::Shield);
-                        }
-                        RecruitKind::Golem => {
-                            u.name = "Rock Golem".to_string();
-                            u.max_hp = 240.0;
-                            u.hp = 240.0;
-                            u.inventory.equip(ItemKind::DiamondArmor);
-                        }
-                    }
-                }
-            }
-        }
     }
 
     fn step_units(&mut self) {
         let mut found_requests: Vec<(usize, Race, usize, usize)> = Vec::new();
-        let mut births: Vec<(Race, f32, f32, Traits)> = Vec::new();
 
         // Snapshot unit positions & kingdoms for fast combat/enemy lookup
         let unit_snap: Vec<(u32, Option<u32>, f32, f32)> = self
@@ -3677,28 +3576,6 @@ impl World {
                             if k_mut.planned_building.is_none() {
                                 try_craft_item(&mut self.units[i], k_mut, &mut self.rng);
                             }
-
-                            // Natural reproduction when kingdom has food surplus (keeps kingdoms lively!)
-                            if k_mut.food >= 18.0
-                                && self.units.len() + births.len() < MAX_UNITS
-                                && self.rng.chance(0.065)
-                            {
-                                k_mut.food -= 11.0;
-                                let mut child_traits = Traits::default();
-                                // Inherit Genius/Stupid/Strong/Fast with 35% chance
-                                let p_traits = self.units[i].traits;
-                                for flag in [
-                                    Traits::GENIUS,
-                                    Traits::STUPID,
-                                    Traits::STRONG,
-                                    Traits::FAST,
-                                ] {
-                                    if p_traits.has(flag) && self.rng.chance(0.35) {
-                                        child_traits.add(flag);
-                                    }
-                                }
-                                births.push((race, self.units[i].x, self.units[i].y, child_traits));
-                            }
                         }
                     }
 
@@ -4268,11 +4145,6 @@ impl World {
 
         // Remove dead units
         self.units.retain(|u| u.hp > 0.0);
-
-        // Spawn newborns
-        for (race, bx, by, traits) in births {
-            self.spawn_unit(race, bx, by, traits);
-        }
     }
 
     fn found_kingdom(&mut self, race: Race, gx: usize, gy: usize) -> u32 {
@@ -5065,7 +4937,25 @@ mod tests {
         let land = world.tiles.iter().filter(|t| t.is_walkable() && !t.is_water()).count();
         assert!(water > 2000, "world should have oceans");
         assert!(land > 2000, "world should have continents");
-        assert!(world.units.len() >= 10, "starter civilizations should spawn");
+        assert_eq!(
+            world.units.len(),
+            1,
+            "world should start with exactly one starter character"
+        );
+    }
+
+    #[test]
+    fn single_character_does_not_auto_multiply() {
+        let mut world = World::generate(42);
+        assert_eq!(world.units.len(), 1);
+        for _ in 0..300 {
+            world.tick();
+        }
+        assert_eq!(
+            world.units.len(),
+            1,
+            "single character must not auto-multiply without player action"
+        );
     }
 
     #[test]
@@ -5118,6 +5008,9 @@ mod tests {
     #[test]
     fn meteor_blasts_lava_crater_and_spite_starts_war() {
         let mut world = World::generate(99);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 20);
+        world.found_kingdom(Race::Human, 68, 50);
+        world.found_kingdom(Race::Orc, 92, 50);
         for _ in 0..180 {
             world.tick();
         }
