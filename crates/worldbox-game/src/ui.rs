@@ -1025,7 +1025,7 @@ pub fn sync_hud(
                         if u.home_activity.is_empty() {
                             format!("Inside {}", bname)
                         } else {
-                            format!("Inside {} — {}", bname, u.home_activity)
+                            format!("Inside {} - {}", bname, u.home_activity)
                         }
                     } else {
                         "Exploring outside".to_string()
@@ -1066,12 +1066,12 @@ pub fn sync_hud(
                         if residents_in_selected_home.len() == 1 { "" } else { "s" }
                     ));
                     if residents_in_selected_home.is_empty() {
-                        out.push_str("\n  (Empty — click Send Inside Home below)");
+                        out.push_str("\n  (Empty - click Send Inside Home below)");
                     } else {
                         for &rid in &residents_in_selected_home {
                             if let Some(ru) = world.units.iter().find(|u| u.id == rid) {
                                 out.push_str(&format!(
-                                    "\n  ♥ {} — {}",
+                                    "\n  * {} - {}",
                                     ru.name,
                                     if ru.home_activity.is_empty() {
                                         "Resting indoors"

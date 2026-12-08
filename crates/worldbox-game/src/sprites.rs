@@ -15,9 +15,11 @@ pub const UNIT_H: usize = 16;
 
 #[derive(Resource)]
 pub struct UnitSpriteBank {
-    /// 4 races (Human, Elf, Orc, Dwarf) x 3 frames (idle, walk_a, walk_b)
+    /// 4 races (Human fallback, Elf, Orc, Dwarf) x 3 frames (idle, walk_a, walk_b)
     pub bodies: [[Handle<Image>; 3]; 4],
-    /// Grayscale-shaded tunic overlay (tinted per kingdom via Sprite.color) x 3 frames
+    /// 6 randomized standard everyday Human appearances x 3 frames
+    pub human_variants: [[Handle<Image>; 3]; 6],
+    /// Grayscale-shaded everyday shirt overlay (tinted by kingdom or casual wardrobe) x 3 frames
     pub tunics: [Handle<Image>; 3],
     pub weapon_diamond: Handle<Image>,
     pub weapon_iron: Handle<Image>,
@@ -111,7 +113,7 @@ fn outline_opaque(buf: &mut [[u8; 4]], w: usize, h: usize) {
                 }
             }
             if near {
-                buf[idx] = [0, 0, 0, 255];
+                buf[idx] = [24, 22, 26, 235];
             }
         }
     }
@@ -136,7 +138,7 @@ fn build_race_frame(race: Race, frame: usize) -> Vec<[u8; 4]> {
     let eye = match race {
         Race::Orc => [246, 72, 48, 255],
         Race::Elf => [72, 208, 232, 255],
-        _ => [20, 20, 24, 255],
+        _ => [32, 34, 42, 255],
     };
     let boot = [76, 52, 34, 255];
 
@@ -174,14 +176,10 @@ fn build_race_frame(race: Race, frame: usize) -> Vec<[u8; 4]> {
     // Racial silhouette details
     match race {
         Race::Human => {
-            // Iconic Undertale Frisk-style rounded bob hair with fringe bangs
-            let hair = [104, 62, 34, 255];
+            let hair = [118, 76, 46, 255];
             srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
-            spx(&mut px, UNIT_W, UNIT_H, 5, hy + 1, hair);
-            spx(&mut px, UNIT_W, UNIT_H, 6, hy + 1, hair);
-            srect(&mut px, UNIT_W, UNIT_H, 3, hy, 1, 4, hair);
-            spx(&mut px, UNIT_W, UNIT_H, 8, hy, hair);
-            spx(&mut px, UNIT_W, UNIT_H, 8, hy + 1, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy + 1, hair);
         }
         Race::Elf => {
             let hair = [242, 214, 118, 255];
@@ -212,15 +210,141 @@ fn build_race_frame(race: Race, frame: usize) -> Vec<[u8; 4]> {
     px
 }
 
+fn build_human_variant_frame(variant: usize, frame: usize) -> Vec<[u8; 4]> {
+    // 6 everyday human presets: (skin, skin_shade, hair, hair_style, pants, shoes)
+    const PRESETS: [([u8; 4], [u8; 4], [u8; 4], u8, [u8; 4], [u8; 4]); 6] = [
+        (
+            [244, 208, 174, 255],
+            [208, 168, 134, 255],
+            [106, 68, 42, 255],
+            0, // short casual hair
+            [62, 92, 138, 255], // blue jeans
+            [78, 52, 36, 255],
+        ),
+        (
+            [224, 178, 138, 255],
+            [188, 142, 106, 255],
+            [36, 36, 44, 255],
+            1, // neat side-part
+            [56, 60, 68, 255], // dark charcoal trousers
+            [38, 38, 44, 255],
+        ),
+        (
+            [248, 218, 192, 255],
+            [214, 178, 152, 255],
+            [214, 174, 86, 255],
+            2, // swept blonde hair
+            [52, 68, 108, 255], // navy pants
+            [94, 62, 38, 255],
+        ),
+        (
+            [212, 166, 126, 255],
+            [176, 132, 96, 255],
+            [86, 52, 34, 255],
+            3, // medium layered hair
+            [68, 102, 148, 255], // denim jeans
+            [44, 42, 48, 255],
+        ),
+        (
+            [148, 98, 66, 255],
+            [116, 74, 48, 255],
+            [30, 26, 28, 255],
+            4, // short textured curls
+            [156, 134, 96, 255], // khaki trousers
+            [42, 42, 46, 255],
+        ),
+        (
+            [236, 192, 156, 255],
+            [198, 152, 118, 255],
+            [156, 74, 44, 255],
+            5, // auburn casual waves
+            [76, 84, 98, 255], // slate trousers
+            [82, 54, 34, 255],
+        ),
+    ];
+
+    let (skin, skin_shade, hair, style, pants, shoes) = PRESETS[variant % PRESETS.len()];
+    let mut px = vec![[0u8; 4]; UNIT_W * UNIT_H];
+    let bob = if frame == 1 { -1 } else { 0 };
+    let eye = [32, 34, 42, 255];
+
+    // Everyday pants & shoes (animated 2-step walk stride)
+    let (l_leg_y, r_leg_y) = match frame {
+        1 => (12, 13),
+        2 => (13, 12),
+        _ => (13, 13),
+    };
+    srect(&mut px, UNIT_W, UNIT_H, 4, l_leg_y - 1, 2, 2, pants);
+    srect(&mut px, UNIT_W, UNIT_H, 6, r_leg_y - 1, 2, 2, pants);
+    srect(&mut px, UNIT_W, UNIT_H, 4, l_leg_y + 1, 2, 1, shoes);
+    srect(&mut px, UNIT_W, UNIT_H, 6, r_leg_y + 1, 2, 1, shoes);
+
+    // Arms & hands
+    let (l_arm_y, r_arm_y) = match frame {
+        1 => (8, 10),
+        2 => (10, 8),
+        _ => (9, 9),
+    };
+    srect(&mut px, UNIT_W, UNIT_H, 3, l_arm_y + bob, 1, 3, skin_shade);
+    srect(&mut px, UNIT_W, UNIT_H, 8, r_arm_y + bob, 1, 3, skin);
+    spx(&mut px, UNIT_W, UNIT_H, 8, r_arm_y + 2 + bob, skin);
+
+    // Standard rounded head + dark eyes
+    let hy = 3 + bob;
+    srect(&mut px, UNIT_W, UNIT_H, 4, hy, 4, 4, skin);
+    srect(&mut px, UNIT_W, UNIT_H, 4, hy + 3, 4, 1, skin_shade);
+    spx(&mut px, UNIT_W, UNIT_H, 5, hy + 2, eye);
+    spx(&mut px, UNIT_W, UNIT_H, 7, hy + 2, eye);
+
+    // Everyday hairstyles
+    match style {
+        0 => {
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy, hair);
+        }
+        1 => {
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 4, hy + 1, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy, hair);
+        }
+        2 => {
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 5, 2, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy + 1, hair);
+        }
+        3 => {
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
+            srect(&mut px, UNIT_W, UNIT_H, 3, hy, 1, 4, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy, hair);
+        }
+        4 => {
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy - 1, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy - 1, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 3, hy, hair);
+        }
+        _ => {
+            srect(&mut px, UNIT_W, UNIT_H, 4, hy - 1, 4, 2, hair);
+            srect(&mut px, UNIT_W, UNIT_H, 3, hy, 1, 3, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy, hair);
+            spx(&mut px, UNIT_W, UNIT_H, 8, hy + 1, hair);
+        }
+    }
+
+    outline_opaque(&mut px, UNIT_W, UNIT_H);
+    px
+}
+
 fn build_tunic_frame(frame: usize) -> Vec<[u8; 4]> {
     let mut px = vec![[0u8; 4]; UNIT_W * UNIT_H];
     let bob = if frame == 1 { -1 } else { 0 };
-    // Undertale double-striped sweater (tinted by Sprite.color per kingdom)
-    srect(&mut px, UNIT_W, UNIT_H, 4, 8 + bob, 4, 5, [242, 242, 248, 255]);
-    srect(&mut px, UNIT_W, UNIT_H, 4, 9 + bob, 4, 1, [168, 174, 198, 255]);
-    srect(&mut px, UNIT_W, UNIT_H, 4, 11 + bob, 4, 1, [168, 174, 198, 255]);
-    srect(&mut px, UNIT_W, UNIT_H, 3, 8 + bob, 1, 2, [214, 214, 224, 255]);
-    srect(&mut px, UNIT_W, UNIT_H, 8, 8 + bob, 1, 2, [214, 214, 224, 255]);
+    // Clean everyday t-shirt / shirt (tinted by kingdom color or casual wardrobe)
+    srect(&mut px, UNIT_W, UNIT_H, 4, 8 + bob, 4, 4, [242, 244, 248, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 3, 8 + bob, 1, 2, [212, 214, 222, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 8, 8 + bob, 1, 2, [212, 214, 222, 255]);
+    // Subtle collar & shirt hem shadow
+    srect(&mut px, UNIT_W, UNIT_H, 5, 8 + bob, 2, 1, [202, 206, 216, 255]);
+    srect(&mut px, UNIT_W, UNIT_H, 4, 11 + bob, 4, 1, [196, 198, 206, 255]);
     px
 }
 
@@ -311,12 +435,18 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
     let bodies: [[Handle<Image>; 3]; 4] = std::array::from_fn(|ri| {
         std::array::from_fn(|fi| make_rgba_image(&mut images, UNIT_W, UNIT_H, build_race_frame(races[ri], fi)))
     });
+    let human_variants: [[Handle<Image>; 3]; 6] = std::array::from_fn(|vi| {
+        std::array::from_fn(|fi| {
+            make_rgba_image(&mut images, UNIT_W, UNIT_H, build_human_variant_frame(vi, fi))
+        })
+    });
     let tunics: [Handle<Image>; 3] = std::array::from_fn(|fi| {
         make_rgba_image(&mut images, UNIT_W, UNIT_H, build_tunic_frame(fi))
     });
 
     let bank = UnitSpriteBank {
         bodies,
+        human_variants,
         tunics,
         weapon_diamond: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("diamond")),
         weapon_iron: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("iron")),
@@ -402,10 +532,19 @@ pub fn sync_unit_sprites(
             Race::Orc => 2,
             Race::Dwarf => 3,
         };
+        let v_idx = ((world.seed.wrapping_mul(31) ^ (u.id as u64).wrapping_mul(17)) as usize) % 6;
+        const CASUAL_SHIRTS: [[u8; 3]; 6] = [
+            [74, 134, 204],  // denim blue
+            [92, 162, 108],  // sage green
+            [208, 104, 78],  // terracotta
+            [218, 174, 72],  // mustard
+            [114, 128, 152], // slate
+            [174, 74, 96],   // burgundy
+        ];
         let tunic_rgb = if let Some(kid) = u.kingdom_id {
             k_colors.get(kid as usize).copied().unwrap_or([210, 210, 210])
         } else {
-            [180, 174, 164]
+            CASUAL_SHIRTS[v_idx]
         };
         let tunic_col = if u.attack_flash > 0 {
             Color::WHITE
@@ -489,7 +628,11 @@ pub fn sync_unit_sprites(
                 };
             }
             if let Ok(mut sp) = sp_q.get_mut(vis.body) {
-                sp.image = bank.bodies[r_idx][frame_idx].clone();
+                sp.image = if u.race == Race::Human {
+                    bank.human_variants[v_idx][frame_idx].clone()
+                } else {
+                    bank.bodies[r_idx][frame_idx].clone()
+                };
                 sp.flip_x = flip;
                 sp.color = body_tint;
             }
@@ -581,7 +724,11 @@ pub fn sync_unit_sprites(
                     body_e = parent
                         .spawn((
                             Sprite {
-                                image: bank.bodies[r_idx][0].clone(),
+                                image: if u.race == Race::Human {
+                                    bank.human_variants[v_idx][0].clone()
+                                } else {
+                                    bank.bodies[r_idx][0].clone()
+                                },
                                 custom_size: Some(unit_size),
                                 color: body_tint,
                                 ..default()
