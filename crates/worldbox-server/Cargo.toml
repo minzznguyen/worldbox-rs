@@ -2,4 +2,24 @@
 name = "worldbox-server"
 version = "0.1.0"
 edition = "2021"
-description = "Multithreaded gzip-capable Rust HTTP/1.1 static server for hosting WorldBox (Bevy WASM)."
+description = "Authoritative WorldBox Agent Town server: Remote MCP, Supabase Postgres persistence, headless worldbox-core simulation, WebSocket live feed, and gzip static hosting."
+
+[dependencies]
+worldbox-core = { path = "../worldbox-core" }
+axum = { version = "0.7", features = ["ws"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls",
+    "postgres",
+    "uuid",
+    "chrono",
+    "json",
+] }
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+hex = "0.4"
+tower-http = { version = "0.6", features = ["cors"] }

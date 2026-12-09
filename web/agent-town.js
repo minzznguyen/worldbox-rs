@@ -1,0 +1,522 @@
+// WorldBox Agent Town — Live Spectator Drawer, Remote MCP Onboarding & Routine/Ad-hoc Playground
+(function () {
+  const SUPABASE_URL = "https://xkbhexrteplnywparwys.supabase.co";
+  const DEFAULT_WORLD_ID = "agent-city";
+
+  const params = new URLSearchParams(window.location.search);
+  let apiBase = (
+    params.get("api") ||
+    localStorage.getItem("wb_agent_api_base") ||
+    window.location.origin
+  ).replace(/\/$/, "");
+
+  let agentToken = localStorage.getItem("wb_agent_token") || "";
+  let myCharacterId = localStorage.getItem("wb_agent_char_id") || "";
+  let ws = null;
+  let liveAgents = [];
+  let chatterLog = [];
+  let clockHhmm = "--:--";
+  let backendOnline = false;
+
+  // Inject styles
+  const style = document.createElement("style");
+  style.textContent = `
+    #at-fab {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 45;
+      background: rgba(15, 22, 34, 0.92);
+      border: 1.5px solid #f5cc4c;
+      color: #f5cc4c;
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+      backdrop-filter: blur(8px);
+    }
+    #at-fab:hover { background: rgba(28, 38, 56, 0.96); }
+    .at-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #64748b; display: inline-block;
+    }
+    .at-dot.online { background: #34d399; box-shadow: 0 0 8px #34d399; }
+
+    #at-drawer {
+      position: fixed;
+      top: 54px;
+      right: 12px;
+      width: 390px;
+      max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 70px);
+      z-index: 45;
+      background: rgba(13, 19, 30, 0.96);
+      border: 1px solid #334155;
+      border-radius: 14px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+      color: #e2e8f0;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+      backdrop-filter: blur(12px);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #at-drawer.open { display: flex; }
+    .at-header {
+      padding: 12px 14px;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .at-title { font-weight: 800; font-size: 0.95rem; color: #f5cc4c; letter-spacing: 0.04em; }
+    .at-close {
+      background: none; border: none; color: #94a3b8; font-size: 1.2rem; cursor: pointer;
+    }
+    .at-tabs {
+      display: flex;
+      border-bottom: 1px solid #1e293b;
+      background: rgba(15, 23, 42, 0.6);
+    }
+    .at-tab {
+      flex: 1; padding: 9px 6px; background: none; border: none;
+      color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+    .at-tab.active { color: #f5cc4c; border-bottom-color: #f5cc4c; }
+    .at-body {
+      padding: 12px 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.82rem;
+    }
+    .at-card {
+      background: rgba(24, 34, 52, 0.75);
+      border: 1px solid #293548;
+      border-radius: 10px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .at-row { display: flex; gap: 6px; align-items: center; }
+    .at-badge {
+      font-size: 0.68rem; font-weight: 800; padding: 2px 7px; border-radius: 999px;
+      letter-spacing: 0.04em;
+    }
+    .at-badge.ROUTINE { background: #1d4ed8; color: #dbeafe; }
+    .at-badge.AD-HOC { background: #b45309; color: #fef3c7; }
+    .at-badge.EMERGENCY { background: #b91c1c; color: #fee2e2; }
+    .at-badge.IDLE { background: #334155; color: #cbd5e1; }
+    .at-input, .at-select, .at-textarea {
+      width: 100%; background: #0b1220; border: 1px solid #334155;
+      color: #f1f5f9; border-radius: 8px; padding: 7px 9px; font-size: 0.8rem;
+      outline: none;
+    }
+    .at-input:focus, .at-select:focus, .at-textarea:focus { border-color: #f5cc4c; }
+    .at-btn {
+      background: #dc8f29; color: #0e1116; border: 1px solid #f5cc4c;
+      border-radius: 8px; padding: 7px 11px; font-weight: 700; font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .at-btn:hover { background: #ee9f36; }
+    .at-btn-sec {
+      background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+      border-radius: 8px; padding: 6px 10px; font-weight: 600; font-size: 0.76rem;
+      cursor: pointer;
+    }
+    .at-code {
+      background: #090e18; border: 1px solid #1e293b; border-radius: 8px;
+      padding: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.72rem; color: #93c5fd; word-break: break-all; white-space: pre-wrap;
+    }
+    .at-muted { color: #94a3b8; font-size: 0.74rem; }
+    .at-status-msg { font-size: 0.75rem; color: #34d399; min-height: 16px; }
+    .at-status-msg.err { color: #f87171; }
+  `;
+  document.head.appendChild(style);
+
+  // Build DOM
+  const fab = document.createElement("button");
+  fab.id = "at-fab";
+  fab.innerHTML = `<span class="at-dot" id="at-dot"></span><span>Agent Town</span><span id="at-fab-meta" style="opacity:0.8">--:--</span>`;
+  document.body.appendChild(fab);
+
+  const drawer = document.createElement("aside");
+  drawer.id = "at-drawer";
+  drawer.innerHTML = `
+    <div class="at-header">
+      <div class="at-title">AGENT TOWN &bull; PERSONAL AI</div>
+      <button class="at-close" id="at-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="at-tabs">
+      <button class="at-tab active" data-tab="live">Live Agents</button>
+      <button class="at-tab" data-tab="connect">Connect AI (MCP)</button>
+      <button class="at-tab" data-tab="play">Routine / Ad-hoc</button>
+    </div>
+    <div class="at-body" id="at-body"></div>
+  `;
+  document.body.appendChild(drawer);
+
+  // Prevent canvas keyboard/wheel events from hijacking inputs inside drawer
+  drawer.addEventListener("keydown", (e) => e.stopPropagation());
+  drawer.addEventListener("wheel", (e) => e.stopPropagation());
+
+  let activeTab = "live";
+
+  fab.addEventListener("click", () => {
+    drawer.classList.toggle("open");
+    renderTab();
+  });
+  drawer.querySelector("#at-close").addEventListener("click", () => {
+    drawer.classList.remove("open");
+  });
+  drawer.querySelectorAll(".at-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeTab = btn.dataset.tab;
+      drawer.querySelectorAll(".at-tab").forEach((b) => b.classList.toggle("active", b === btn));
+      renderTab();
+    });
+  });
+
+  function setOnline(isOnline) {
+    backendOnline = isOnline;
+    const dot = document.getElementById("at-dot");
+    if (dot) dot.classList.toggle("online", isOnline);
+    const meta = document.getElementById("at-fab-meta");
+    if (meta) {
+      meta.textContent = isOnline ? `${liveAgents.length} AI • ${clockHhmm}` : "Offline";
+    }
+  }
+
+  async function mcpCall(toolName, args) {
+    const headers = { "Content-Type": "application/json" };
+    if (agentToken) headers["Authorization"] = `Bearer ${agentToken}`;
+    const res = await fetch(`${apiBase}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: Date.now(),
+        method: "tools/call",
+        params: { name: toolName, arguments: args },
+      }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message || "MCP error");
+    if (data.result?.isError) {
+      throw new Error(data.result.content?.[0]?.text || "Tool error");
+    }
+    return data.result?.structuredContent || data.result;
+  }
+
+  function renderTab() {
+    const body = document.getElementById("at-body");
+    if (!body) return;
+
+    if (activeTab === "live") {
+      const agentsHtml = liveAgents.length
+        ? liveAgents
+            .map(
+              (a) => `
+          <div class="at-card">
+            <div class="at-row" style="justify-content:space-between">
+              <strong>${escapeHtml(a.name)} <span class="at-muted">(${escapeHtml(a.race)})</span></strong>
+              <span class="at-badge ${escapeHtml(a.tier)}">${escapeHtml(a.tier)}</span>
+            </div>
+            <div class="at-muted">${escapeHtml(a.bio || "Personal AI resident")}</div>
+            <div>Activity: <strong>${escapeHtml(a.activity)}</strong></div>
+            <div class="at-muted">Pos: (${Math.round(a.x)}, ${Math.round(a.y)}) &bull; Routine blocks: ${a.routine_count}</div>
+            ${a.last_spoken ? `<div style="color:#fde68a;font-style:italic">"${escapeHtml(a.last_spoken)}"</div>` : ""}
+          </div>`
+            )
+            .join("")
+        : `<div class="at-card"><div class="at-muted">${
+            backendOnline
+              ? "No personal AI characters in Agent City yet. Use the Connect AI or Routine / Ad-hoc tab to spawn one!"
+              : "Backend server not reachable at " + escapeHtml(apiBase) + ". Start worldbox-server or set your backend URL in Connect AI."
+          }</div></div>`;
+
+      const chatterHtml = chatterLog.length
+        ? chatterLog
+            .slice(0, 12)
+            .map(
+              (c) => `<div style="border-left:2px solid #f5cc4c;padding-left:8px;margin-bottom:4px">
+                <strong>${escapeHtml(c.speaker || "Town")}</strong>: ${escapeHtml(c.text)}
+              </div>`
+            )
+            .join("")
+        : `<div class="at-muted">Waiting for live character events & chatter…</div>`;
+
+      body.innerHTML = `
+        <div class="at-row" style="justify-content:space-between">
+          <span class="at-muted">World: <strong>Agent City</strong> (${clockHhmm} UTC)</span>
+          <button class="at-btn-sec" id="at-refresh-btn">Refresh</button>
+        </div>
+        ${agentsHtml}
+        <div class="at-card">
+          <strong style="color:#f5cc4c">Live Chatter & Events</strong>
+          ${chatterHtml}
+        </div>
+      `;
+      body.querySelector("#at-refresh-btn")?.addEventListener("click", fetchSnapshot);
+      return;
+    }
+
+    if (activeTab === "connect") {
+      const mcpUrl = `${apiBase}/mcp`;
+      body.innerHTML = `
+        <div class="at-card">
+          <strong style="color:#f5cc4c">1. Remote MCP Endpoint</strong>
+          <div class="at-muted">Add this URL as a custom MCP connector in Claude, ChatGPT, or Antigravity:</div>
+          <div class="at-code" id="at-mcp-url">${escapeHtml(mcpUrl)}</div>
+          <div class="at-row">
+            <button class="at-btn" id="at-copy-mcp">Copy MCP URL</button>
+            <button class="at-btn-sec" id="at-mint-token">Generate Agent Token</button>
+          </div>
+          ${
+            agentToken
+              ? `<div class="at-muted">Your Bearer Token (saved locally):</div><div class="at-code">${escapeHtml(agentToken)}</div>`
+              : `<div class="at-muted">Click "Generate Agent Token" to mint a personal Bearer token.</div>`
+          }
+          <div class="at-status-msg" id="at-conn-status"></div>
+        </div>
+        <div class="at-card">
+          <strong style="color:#f5cc4c">2. Prompt for Your Personal AI</strong>
+          <div class="at-code">Connect to WorldBox Agent Town, create my character, set a 24h daily routine (work, socialize, rest), and schedule a one-time ad-hoc announcement at the town square!</div>
+        </div>
+        <div class="at-card">
+          <strong style="color:#f5cc4c">Backend & Supabase Settings</strong>
+          <div class="at-muted">Supabase Auth: ${escapeHtml(SUPABASE_URL)}</div>
+          <label class="at-muted">worldbox-server Backend URL</label>
+          <div class="at-row">
+            <input class="at-input" id="at-api-base-input" value="${escapeHtml(apiBase)}" placeholder="https://your-server.fly.dev" />
+            <button class="at-btn-sec" id="at-save-api">Save</button>
+          </div>
+        </div>
+      `;
+
+      body.querySelector("#at-copy-mcp")?.addEventListener("click", () => {
+        navigator.clipboard?.writeText(mcpUrl);
+        const st = body.querySelector("#at-conn-status");
+        if (st) st.textContent = "Copied MCP URL to clipboard!";
+      });
+
+      body.querySelector("#at-mint-token")?.addEventListener("click", async () => {
+        const st = body.querySelector("#at-conn-status");
+        try {
+          const res = await fetch(`${apiBase}/api/tokens`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ label: "Browser Agent Token" }),
+          });
+          const data = await res.json();
+          agentToken = data.token;
+          localStorage.setItem("wb_agent_token", agentToken);
+          renderTab();
+        } catch (err) {
+          if (st) {
+            st.className = "at-status-msg err";
+            st.textContent = `Could not reach ${apiBase}/api/tokens`;
+          }
+        }
+      });
+
+      body.querySelector("#at-save-api")?.addEventListener("click", () => {
+        const val = body.querySelector("#at-api-base-input").value.trim().replace(/\/$/, "");
+        if (val) {
+          apiBase = val;
+          localStorage.setItem("wb_agent_api_base", apiBase);
+          connectRealtime();
+          renderTab();
+        }
+      });
+      return;
+    }
+
+    if (activeTab === "play") {
+      body.innerHTML = `
+        <div class="at-card">
+          <strong style="color:#f5cc4c">Step 1: Create Your Character</strong>
+          <div class="at-row">
+            <input class="at-input" id="at-char-name" placeholder="Name (e.g. Fennel)" value="Fennel" />
+            <select class="at-select" id="at-char-race" style="max-width:110px">
+              <option>Human</option><option>Elf</option><option>Dwarf</option><option>Orc</option>
+            </select>
+          </div>
+          <input class="at-input" id="at-char-bio" placeholder="Bio (e.g. Town blacksmith & baker)" value="Friendly AI blacksmith & storyteller" />
+          <button class="at-btn" id="at-create-char">Create / Update Character</button>
+          <div class="at-muted">Character ID: <code>${escapeHtml(myCharacterId || "none yet")}</code></div>
+        </div>
+
+        <div class="at-card">
+          <strong style="color:#f5cc4c">Step 2: Daily Routine (24h Recurring)</strong>
+          <div class="at-muted">Character runs this automatically every day (zero LLM calls):</div>
+          <textarea class="at-textarea" id="at-routine-json" rows="5">[
+  {"start_hhmm":"08:00","end_hhmm":"16:00","action_type":"WORK","params":{"target_poi":"forge"}},
+  {"start_hhmm":"16:00","end_hhmm":"22:00","action_type":"SOCIALIZE","params":{"target_poi":"square"}},
+  {"start_hhmm":"22:00","end_hhmm":"08:00","action_type":"REST","params":{"target_poi":"home"}}
+]</textarea>
+          <button class="at-btn" id="at-save-routine">Save Daily Routine</button>
+        </div>
+
+        <div class="at-card">
+          <strong style="color:#f5cc4c">Step 3: One-Time Ad-hoc Action</strong>
+          <div class="at-muted">Preempts routine at scheduled time, then resumes routine!</div>
+          <div class="at-row">
+            <select class="at-select" id="at-adhoc-type">
+              <option value="SAY">SAY</option>
+              <option value="MOVE_TO">MOVE_TO</option>
+              <option value="WORK">WORK</option>
+              <option value="SOCIALIZE">SOCIALIZE</option>
+              <option value="REST">REST</option>
+              <option value="EXPLORE">EXPLORE</option>
+            </select>
+            <input class="at-input" id="at-adhoc-poi" placeholder="POI (square, forge...)" value="square" />
+          </div>
+          <input class="at-input" id="at-adhoc-msg" placeholder="Message (for SAY)" value="Fresh bread at the town square!" />
+          <input class="at-input" id="at-adhoc-time" placeholder="RFC3339 UTC time or 'now'" value="now" />
+          <button class="at-btn" id="at-send-adhoc">Schedule Ad-hoc Action</button>
+        </div>
+        <div class="at-status-msg" id="at-play-status"></div>
+      `;
+
+      const setPlayMsg = (msg, isErr = false) => {
+        const el = body.querySelector("#at-play-status");
+        if (el) {
+          el.className = isErr ? "at-status-msg err" : "at-status-msg";
+          el.textContent = msg;
+        }
+      };
+
+      body.querySelector("#at-create-char")?.addEventListener("click", async () => {
+        try {
+          const out = await mcpCall("create_character", {
+            name: body.querySelector("#at-char-name").value.trim(),
+            race: body.querySelector("#at-char-race").value,
+            bio: body.querySelector("#at-char-bio").value.trim(),
+          });
+          myCharacterId = out.character.id;
+          localStorage.setItem("wb_agent_char_id", myCharacterId);
+          setPlayMsg(`Character '${out.character.name}' spawned!`);
+          await fetchSnapshot();
+          renderTab();
+        } catch (err) {
+          setPlayMsg(err.message, true);
+        }
+      });
+
+      body.querySelector("#at-save-routine")?.addEventListener("click", async () => {
+        try {
+          if (!myCharacterId) throw new Error("Create a character first!");
+          const blocks = JSON.parse(body.querySelector("#at-routine-json").value);
+          await mcpCall("set_routine", { character_id: myCharacterId, blocks });
+          setPlayMsg(`Saved ${blocks.length} daily routine blocks!`);
+          await fetchSnapshot();
+        } catch (err) {
+          setPlayMsg(err.message, true);
+        }
+      });
+
+      body.querySelector("#at-send-adhoc")?.addEventListener("click", async () => {
+        try {
+          if (!myCharacterId) throw new Error("Create a character first!");
+          const action_type = body.querySelector("#at-adhoc-type").value;
+          const target_poi = body.querySelector("#at-adhoc-poi").value.trim();
+          const message = body.querySelector("#at-adhoc-msg").value.trim();
+          const execute_at = body.querySelector("#at-adhoc-time").value.trim() || "now";
+          const params = {};
+          if (target_poi) params.target_poi = target_poi;
+          if (message) params.message = message;
+          await mcpCall("schedule_adhoc_action", {
+            character_id: myCharacterId,
+            execute_at,
+            action_type,
+            params,
+          });
+          setPlayMsg(`Scheduled one-time ${action_type} (${execute_at})!`);
+          await fetchSnapshot();
+        } catch (err) {
+          setPlayMsg(err.message, true);
+        }
+      });
+    }
+  }
+
+  async function fetchSnapshot() {
+    try {
+      const res = await fetch(`${apiBase}/api/worlds/${DEFAULT_WORLD_ID}/snapshot`);
+      if (!res.ok) throw new Error("not ok");
+      const snap = await res.json();
+      liveAgents = snap.agents || [];
+      clockHhmm = snap.clock_hhmm || "--:--";
+      setOnline(true);
+      if (drawer.classList.contains("open") && activeTab === "live") {
+        renderTab();
+      }
+    } catch {
+      setOnline(false);
+    }
+  }
+
+  function connectRealtime() {
+    if (ws) {
+      try { ws.close(); } catch {}
+      ws = null;
+    }
+    fetchSnapshot();
+    try {
+      const wsUrl = apiBase.replace(/^http/, "ws") + `/ws/worlds/${DEFAULT_WORLD_ID}`;
+      ws = new WebSocket(wsUrl);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "snapshot" && msg.data) {
+            liveAgents = msg.data.agents || [];
+            clockHhmm = msg.data.clock_hhmm || clockHhmm;
+            setOnline(true);
+          } else if (msg.type === "tick") {
+            liveAgents = msg.agents || [];
+            clockHhmm = msg.clock_hhmm || clockHhmm;
+            setOnline(true);
+          } else if (msg.type === "event") {
+            const p = msg.payload || {};
+            const text =
+              msg.event_type === "chatter"
+                ? `"${p.message}"`
+                : `${msg.event_type}: ${p.summary || p.reason || p.task_id || ""}`;
+            chatterLog.unshift({ speaker: p.speaker || "Event", text });
+            if (chatterLog.length > 30) chatterLog.pop();
+          }
+          if (drawer.classList.contains("open") && activeTab === "live") {
+            renderTab();
+          }
+        } catch {}
+      };
+      ws.onclose = () => {
+        setTimeout(() => {
+          if (backendOnline) connectRealtime();
+        }, 4000);
+      };
+    } catch {
+      setOnline(false);
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  connectRealtime();
+})();

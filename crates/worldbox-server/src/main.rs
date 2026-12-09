@@ -1,201 +1,506 @@
+mod db;
+mod mcp;
+mod sim;
+
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Component, Path, PathBuf};
-use std::thread;
+use std::sync::Arc;
 use std::time::Duration;
 
-fn main() {
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tower_http::cors::{Any, CorsLayer};
+use uuid::Uuid;
+
+use crate::db::{Store, DEFAULT_WORLD_ID};
+use crate::mcp::{handle_mcp_request, JsonRpcRequest, JsonRpcResponse};
+use crate::sim::WorldRuntime;
+
+const DEFAULT_SUPABASE_URL: &str = "https://xkbhexrteplnywparwys.supabase.co";
+
+#[derive(Clone)]
+struct AppState {
+    root: PathBuf,
+    llama_addr: String,
+    supabase_url: String,
+    allow_anon_mcp: bool,
+    store: Store,
+    runtime: Arc<WorldRuntime>,
+}
+
+#[tokio::main]
+async fn main() {
     let port: u16 = env::var("PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(8080);
 
     let llama_addr = env::var("LLAMA_ADDR").unwrap_or_else(|_| "127.0.0.1:8081".to_string());
+    let supabase_url =
+        env::var("SUPABASE_URL").unwrap_or_else(|_| DEFAULT_SUPABASE_URL.to_string());
+    let database_url = env::var("DATABASE_URL").ok();
+    let allow_anon_mcp = env::var("ALLOW_ANON_MCP")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(true);
 
-    let root = env::args()
+    let root_arg = env::args()
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("web"));
-
-    let root = fs::canonicalize(&root).unwrap_or_else(|e| {
-        eprintln!("Failed to locate static directory {:?}: {}", root, e);
+    let root = fs::canonicalize(&root_arg).unwrap_or_else(|e| {
+        eprintln!("Failed to locate static directory {:?}: {}", root_arg, e);
         std::process::exit(1);
     });
+
+    let store = Store::connect_or_memory(database_url.as_deref()).await;
+    let runtime = WorldRuntime::start(DEFAULT_WORLD_ID.to_string(), 2026, store.clone()).await;
+
+    let state = AppState {
+        root: root.clone(),
+        llama_addr: llama_addr.clone(),
+        supabase_url,
+        allow_anon_mcp,
+        store: store.clone(),
+        runtime,
+    };
+
+    let app = build_router(state);
 
     let addr = format!("0.0.0.0:{}", port);
-    let listener = TcpListener::bind(&addr).unwrap_or_else(|e| {
-        eprintln!("Failed to bind {}: {}", addr, e);
-        std::process::exit(1);
-    });
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("Failed to bind {}: {}", addr, e);
+            std::process::exit(1);
+        });
 
     println!(
-        "WorldBox (Bevy WASM + Local LLM) Rust Server listening on http://0.0.0.0:{}",
+        "WorldBox Agent Town Server listening on http://0.0.0.0:{}",
         port
     );
-    println!("Serving static directory: {}", root.display());
-    println!("Proxying /api/chat -> local llama-server at {}", llama_addr);
+    println!("  Storage backend : {}", store.backend_name());
+    println!("  Remote MCP      : POST /mcp");
+    println!("  Live WebSocket  : GET  /ws/worlds/{}", DEFAULT_WORLD_ID);
+    println!("  Static web root : {}", root.display());
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
-                let root = root.clone();
-                let llama_addr = llama_addr.clone();
-                thread::spawn(move || handle_client(stream, &root, &llama_addr));
+    axum::serve(listener, app)
+        .await
+        .unwrap_or_else(|e| eprintln!("Server error: {}", e));
+}
+
+fn build_router(state: AppState) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
+    Router::new()
+        .route("/api/health", get(health_handler))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(oauth_protected_resource),
+        )
+        .route("/mcp", post(mcp_handler))
+        .route("/api/tokens", post(issue_token_handler))
+        .route("/api/worlds", get(list_worlds_handler))
+        .route("/api/worlds/:world_id/snapshot", get(world_snapshot_handler))
+        .route(
+            "/api/worlds/:world_id/characters",
+            get(list_characters_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/characters/:char_id/schedule",
+            get(character_schedule_handler),
+        )
+        .route("/api/worlds/:world_id/events", get(world_events_handler))
+        .route("/ws/worlds/:world_id", get(ws_world_handler))
+        .route("/api/chat", post(chat_proxy_handler))
+        .route("/api/build_decision", post(build_decision_proxy_handler))
+        .fallback(get(static_file_handler))
+        .layer(cors)
+        .with_state(state)
+}
+
+async fn health_handler(State(state): State<AppState>) -> Json<Value> {
+    let snap = state.runtime.snapshot().await;
+    Json(json!({
+        "status": "ok",
+        "storage": state.store.backend_name(),
+        "world_id": snap.world_id,
+        "clock_hhmm": snap.clock_hhmm,
+        "active_agents": snap.agents.len()
+    }))
+}
+
+async fn oauth_protected_resource(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("localhost:8080");
+    let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
+        "http"
+    } else {
+        "https"
+    };
+    Json(json!({
+        "resource": format!("{}://{}/mcp", scheme, host),
+        "authorization_servers": [format!("{}/auth/v1", state.supabase_url.trim_end_matches('/'))],
+        "scopes_supported": ["character:write", "schedule:write", "world:read"],
+        "bearer_methods_supported": ["header"]
+    }))
+}
+
+#[derive(Deserialize)]
+struct IssueTokenReq {
+    user_id: Option<String>,
+    label: Option<String>,
+}
+
+#[derive(Serialize)]
+struct IssueTokenResp {
+    token: String,
+    user_id: String,
+    mcp_endpoint: String,
+}
+
+async fn issue_token_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<IssueTokenReq>,
+) -> Result<Json<IssueTokenResp>, (StatusCode, String)> {
+    let user_id = body
+        .user_id
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| format!("agent-user-{}", &Uuid::new_v4().simple().to_string()[..8]));
+    let label = body.label.unwrap_or_else(|| "Personal AI".to_string());
+    let token = state
+        .store
+        .issue_token(&user_id, &label)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("localhost:8080");
+    let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
+        "http"
+    } else {
+        "https"
+    };
+
+    Ok(Json(IssueTokenResp {
+        token,
+        user_id,
+        mcp_endpoint: format!("{}://{}/mcp", scheme, host),
+    }))
+}
+
+async fn mcp_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<JsonRpcRequest>,
+) -> Response {
+    // Allow unauthenticated discovery for initialize & tools/list
+    let is_discovery = matches!(
+        req.method.as_str(),
+        "initialize" | "notifications/initialized" | "ping" | "tools/list"
+    );
+
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer ").or_else(|| s.strip_prefix("bearer ")))
+        .map(str::trim);
+
+    let user_id = if let Some(tok) = bearer {
+        if let Some(uid) = state.store.resolve_token(tok).await {
+            Some(uid)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let resolved_user = match user_id {
+        Some(uid) => uid,
+        None if is_discovery => "anonymous".to_string(),
+        None if state.allow_anon_mcp => {
+            headers
+                .get("x-agent-user")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "demo-agent".to_string())
+        }
+        None => {
+            let err = JsonRpcResponse::err(
+                req.id.unwrap_or(Value::Null),
+                -32001,
+                "Unauthorized: provide Authorization: Bearer <token> (mint one at POST /api/tokens)",
+            );
+            return (StatusCode::UNAUTHORIZED, Json(err)).into_response();
+        }
+    };
+
+    let resp = handle_mcp_request(req, resolved_user, &state.store, &state.runtime).await;
+    Json(resp).into_response()
+}
+
+async fn list_worlds_handler(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, String)> {
+    let worlds = state
+        .store
+        .list_worlds()
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(json!({ "worlds": worlds })))
+}
+
+async fn world_snapshot_handler(
+    State(state): State<AppState>,
+    AxumPath(_world_id): AxumPath<String>,
+) -> Json<Value> {
+    let snap = state.runtime.snapshot().await;
+    Json(json!(snap))
+}
+
+async fn list_characters_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let chars = state
+        .store
+        .list_characters_in_world(&world_id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let snap = state.runtime.snapshot().await;
+    Ok(Json(json!({
+        "world_id": world_id,
+        "clock_hhmm": snap.clock_hhmm,
+        "characters": chars,
+        "live_agents": snap.agents
+    })))
+}
+
+async fn character_schedule_handler(
+    State(state): State<AppState>,
+    AxumPath((_world_id, char_id)): AxumPath<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let cid = Uuid::parse_str(&char_id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid character UUID".to_string()))?;
+    let character = state
+        .store
+        .get_character(cid)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "Character not found".to_string()))?;
+    let routine = state
+        .store
+        .list_routine(cid)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let adhoc = state
+        .store
+        .list_adhoc_for_character(cid, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let live = state.runtime.character_snapshot(cid).await;
+
+    Ok(Json(json!({
+        "character": character,
+        "live": live,
+        "routine": routine,
+        "adhoc_tasks": adhoc
+    })))
+}
+
+#[derive(Deserialize)]
+struct EventsQuery {
+    limit: Option<i64>,
+}
+
+async fn world_events_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+    Query(q): Query<EventsQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let limit = q.limit.unwrap_or(40).clamp(1, 200);
+    let events = state
+        .store
+        .recent_events(&world_id, limit)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(json!({ "world_id": world_id, "events": events })))
+}
+
+async fn ws_world_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    AxumPath(_world_id): AxumPath<String>,
+) -> Response {
+    ws.on_upgrade(move |socket| handle_ws_client(socket, state))
+}
+
+async fn handle_ws_client(mut socket: WebSocket, state: AppState) {
+    // Send initial snapshot immediately upon connect
+    let snap = state.runtime.snapshot().await;
+    let init_msg = json!({ "type": "snapshot", "data": snap }).to_string();
+    if socket.send(Message::Text(init_msg)).await.is_err() {
+        return;
+    }
+
+    let mut rx = state.runtime.tx.subscribe();
+    loop {
+        tokio::select! {
+            msg = rx.recv() => {
+                match msg {
+                    Ok(broadcast_msg) => {
+                        if let Ok(txt) = serde_json::to_string(&broadcast_msg) {
+                            if socket.send(Message::Text(txt)).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
             }
-            Err(err) => eprintln!("Connection error: {}", err),
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(Message::Ping(p))) => {
+                        let _ = socket.send(Message::Pong(p)).await;
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 }
 
-fn handle_client(mut stream: TcpStream, root: &Path, llama_addr: &str) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let mut raw = Vec::with_capacity(4096);
-    let mut buf = [0u8; 4096];
+// --- Preserved local llama-server chat & build decision proxies ---
 
-    // Read until HTTP headers end (\r\n\r\n)
-    let header_end = loop {
-        match stream.read(&mut buf) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => {
-                raw.extend_from_slice(&buf[..n]);
-                if let Some(pos) = find_subslice(&raw, b"\r\n\r\n") {
-                    break pos;
-                }
-                if raw.len() > 32_768 {
-                    return;
-                }
-            }
-        }
-    };
+async fn chat_proxy_handler(State(state): State<AppState>, body: String) -> impl IntoResponse {
+    let addr = state.llama_addr.clone();
+    let reply = tokio::task::spawn_blocking(move || generate_civilian_sentence(&body, &addr))
+        .await
+        .unwrap_or_else(|_| "Good day friend, the village looks peaceful today.".to_string());
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        reply,
+    )
+}
 
-    let header_str = String::from_utf8_lossy(&raw[..header_end]).into_owned();
-    let mut lines = header_str.lines();
-    let request_line = lines.next().unwrap_or("");
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("");
-    let raw_target = parts.next().unwrap_or("/");
-    let path_only = raw_target.split('?').next().unwrap_or("/");
+async fn build_decision_proxy_handler(
+    State(state): State<AppState>,
+    body: String,
+) -> impl IntoResponse {
+    let addr = state.llama_addr.clone();
+    let reply = tokio::task::spawn_blocking(move || generate_build_decision(&body, &addr))
+        .await
+        .unwrap_or_else(|_| "HOLY_ORDER\ttrain town guardians".to_string());
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        reply,
+    )
+}
 
-    let mut accepts_gzip = false;
-    let mut content_length: usize = 0;
-    for line in lines {
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with("accept-encoding:") && lower.contains("gzip") {
-            accepts_gzip = true;
-        } else if let Some(rest) = lower.strip_prefix("content-length:") {
-            content_length = rest.trim().parse().unwrap_or(0).min(16_384);
-        }
-    }
+// --- Gzip-aware static file fallback for web/ ---
 
-    // Handle POST /api/chat & /api/build_decision -> local llama-server (Qwen2.5-0.5B-Instruct)
-    if method == "POST" && (path_only == "/api/chat" || path_only == "/api/build_decision") {
-        let body_start = header_end + 4;
-        while raw.len() < body_start + content_length {
-            match stream.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => raw.extend_from_slice(&buf[..n]),
-            }
-        }
-        let body_bytes = &raw[body_start..raw.len().min(body_start + content_length)];
-        let req_json = String::from_utf8_lossy(body_bytes);
-        let reply = if path_only == "/api/build_decision" {
-            generate_build_decision(&req_json, llama_addr)
-        } else {
-            generate_civilian_sentence(&req_json, llama_addr)
-        };
-        write_response(
-            &mut stream,
-            "200 OK",
-            "text/plain; charset=utf-8",
-            None,
-            reply.as_bytes(),
-            false,
-        );
-        return;
-    }
-
-    if method != "GET" && method != "HEAD" {
-        write_response(
-            &mut stream,
-            "405 Method Not Allowed",
-            "text/plain",
-            None,
-            b"Method Not Allowed",
-            method == "HEAD",
-        );
-        return;
-    }
-
+async fn static_file_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+) -> Response {
+    let path_only = uri.path();
     let rel = if path_only == "/" {
         "index.html"
     } else {
         path_only.trim_start_matches('/')
     };
 
-    let mut safe_path = root.to_path_buf();
+    let mut safe_path = state.root.clone();
     for comp in Path::new(rel).components() {
         match comp {
             Component::Normal(seg) => safe_path.push(seg),
-            _ => {
-                write_response(
-                    &mut stream,
-                    "403 Forbidden",
-                    "text/plain",
-                    None,
-                    b"Forbidden",
-                    method == "HEAD",
-                );
-                return;
-            }
+            _ => return (StatusCode::FORBIDDEN, "Forbidden").into_response(),
         }
     }
 
     let mime = content_type(&safe_path);
+    let accepts_gzip = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_ascii_lowercase().contains("gzip"))
+        .unwrap_or(false);
 
     if accepts_gzip {
         let mut gz_os = safe_path.as_os_str().to_os_string();
         gz_os.push(".gz");
         let gz_path = PathBuf::from(gz_os);
         if let Ok(body) = fs::read(&gz_path) {
-            write_response(
-                &mut stream,
-                "200 OK",
-                mime,
-                Some("gzip"),
-                &body,
-                method == "HEAD",
-            );
-            return;
+            let mut resp = Response::new(axum::body::Body::from(body));
+            let h = resp.headers_mut();
+            h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+            h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            return resp;
         }
     }
 
     match fs::read(&safe_path) {
         Ok(body) => {
-            write_response(&mut stream, "200 OK", mime, None, &body, method == "HEAD");
+            let mut resp = Response::new(axum::body::Body::from(body));
+            let h = resp.headers_mut();
+            h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            resp
         }
-        Err(_) => {
-            write_response(
-                &mut stream,
-                "404 Not Found",
-                "text/plain",
-                None,
-                b"Not Found",
-                method == "HEAD",
-            );
-        }
+        Err(_) => (StatusCode::NOT_FOUND, "Not Found").into_response(),
     }
 }
 
-/// Calls local llama-server (Qwen2.5-0.5B-Instruct) to generate ONE casual in-character sentence.
+fn content_type(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "wasm" => "application/wasm",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        _ => "application/octet-stream",
+    }
+}
+
 fn generate_civilian_sentence(req_json: &str, llama_addr: &str) -> String {
-    let race = extract_json_str(req_json, "race").unwrap_or_else(|| "Human".into());
-    let listener = extract_json_str(req_json, "listener").unwrap_or_else(|| "friend".into());
-    let kingdom = extract_json_str(req_json, "kingdom").unwrap_or_else(|| "the village".into());
-    let topic = extract_json_str(req_json, "topic").unwrap_or_else(|| "village life".into());
-    let war = req_json.contains("\"war\":true");
-    let fire = req_json.contains("\"fire\":true");
+    let parsed: Value = serde_json::from_str(req_json).unwrap_or_default();
+    let race = parsed.get("race").and_then(Value::as_str).unwrap_or("Human");
+    let listener = parsed
+        .get("listener")
+        .and_then(Value::as_str)
+        .unwrap_or("friend");
+    let kingdom = parsed
+        .get("kingdom")
+        .and_then(Value::as_str)
+        .unwrap_or("the village");
+    let topic = parsed
+        .get("topic")
+        .and_then(Value::as_str)
+        .unwrap_or("village life");
+    let war = parsed.get("war").and_then(Value::as_bool).unwrap_or(false);
+    let fire = parsed.get("fire").and_then(Value::as_bool).unwrap_or(false);
 
     let situation = if fire {
         "fire burning nearby"
@@ -205,31 +510,23 @@ fn generate_civilian_sentence(req_json: &str, llama_addr: &str) -> String {
         "peaceful day"
     };
 
-    let sys = "Reply with ONLY one short casual sentence (5 to 10 words) spoken directly by a villager to their friend. First-person speech only, no quotes, no narration.";
-    let user_prompt = format!(
-        "Race: {}. Town: {}. Friend: {}. Topic: {}. Mood: {}.",
-        race, kingdom, listener, topic, situation
-    );
-
-    let payload = format!(
-        "{{\"model\":\"qwen\",\"max_tokens\":22,\"temperature\":0.85,\"stop\":[\"\\n\"],\"messages\":[\
-         {{\"role\":\"system\",\"content\":\"{}\"}},\
-         {{\"role\":\"user\",\"content\":\"Race: Human. Town: Valoria. Friend: Mira. Topic: the harvest and food. Mood: peaceful day.\"}},\
-         {{\"role\":\"assistant\",\"content\":\"Hey Mira, the wheat harvest looks great today!\"}},\
-         {{\"role\":\"user\",\"content\":\"Race: Orc. Town: Ironfang. Friend: Zug. Topic: war against rivals. Mood: kingdom at war.\"}},\
-         {{\"role\":\"assistant\",\"content\":\"Grab your axe Zug, the enemy is close!\"}},\
-         {{\"role\":\"user\",\"content\":\"Race: Elf. Town: Eldergrove. Friend: Faye. Topic: fire nearby. Mood: fire burning nearby.\"}},\
-         {{\"role\":\"assistant\",\"content\":\"Quick Faye, fetch water before the woods burn!\"}},\
-         {{\"role\":\"user\",\"content\":\"{}\"}}\
-         ]}}",
-        escape_json(sys),
-        escape_json(&user_prompt)
-    );
+    let payload = json!({
+        "model": "qwen",
+        "max_tokens": 22,
+        "temperature": 0.85,
+        "stop": ["\n"],
+        "messages": [
+            { "role": "system", "content": "Reply with ONLY one short casual sentence (5 to 10 words) spoken directly by a villager to their friend. First-person speech only, no quotes, no narration." },
+            { "role": "user", "content": format!("Race: {}. Town: {}. Friend: {}. Topic: {}. Mood: {}.", race, kingdom, listener, topic, situation) }
+        ]
+    })
+    .to_string();
 
     if let Some(raw_reply) = call_llama_server(llama_addr, &payload) {
-        let cleaned = sanitize_one_sentence(&raw_reply);
-        if !cleaned.is_empty() {
-            return cleaned;
+        let cleaned = raw_reply.replace(['\n', '\r', '"', '*'], " ");
+        let trimmed = cleaned.trim();
+        if !trimmed.is_empty() {
+            return trimmed.chars().take(88).collect();
         }
     }
 
@@ -242,29 +539,27 @@ fn generate_civilian_sentence(req_json: &str, llama_addr: &str) -> String {
     }
 }
 
-/// Calls local llama-server (Qwen2.5-0.5B-Instruct) for a community building decision: "KEY\treason".
 fn generate_build_decision(req_json: &str, llama_addr: &str) -> String {
-    let kingdom = extract_json_str(req_json, "kingdom").unwrap_or_else(|| "Village".into());
-    let race = extract_json_str(req_json, "race").unwrap_or_else(|| "Human".into());
-    let war = req_json.contains("\"war\":true");
+    let parsed: Value = serde_json::from_str(req_json).unwrap_or_default();
+    let kingdom = parsed
+        .get("kingdom")
+        .and_then(Value::as_str)
+        .unwrap_or("Village");
+    let race = parsed.get("race").and_then(Value::as_str).unwrap_or("Human");
+    let war = parsed.get("war").and_then(Value::as_bool).unwrap_or(false);
     let status = if war { "AT WAR" } else { "peaceful" };
 
-    let sys = "You advise a fantasy kingdom what ONE building to construct next. Choose ONLY from: RANGERS_HIDEOUT, MUSKETEER_GARRISON, HOLY_ORDER, BARBARIAN_HALL, ARCANE_WIZARD, SORCERER_MAGE, BIG_BERTHA, TESLA_X104, ARCHER_TOWER, BARRACKS, WIZARD_TOWER, CANNON_TOWER, STONE_WALL, HEALING_SHRINE, FORGE, HOUSE. Reply strictly as KEY | 3-word reason.";
-    let user_prompt = format!(
-        "Town: {} ({}), Status: {}, Stats: {}",
-        kingdom, race, status, req_json
-    );
-
-    let payload = format!(
-        "{{\"model\":\"qwen\",\"max_tokens\":20,\"temperature\":0.75,\"stop\":[\"\\n\"],\"messages\":[\
-         {{\"role\":\"system\",\"content\":\"{}\"}},\
-         {{\"role\":\"user\",\"content\":\"Town: Valoria (Human), Status: AT WAR\"}},\
-         {{\"role\":\"assistant\",\"content\":\"TESLA_X104 | shock incoming raiders\"}},\
-         {{\"role\":\"user\",\"content\":\"{}\"}}\
-         ]}}",
-        escape_json(sys),
-        escape_json(&user_prompt)
-    );
+    let payload = json!({
+        "model": "qwen",
+        "max_tokens": 20,
+        "temperature": 0.75,
+        "stop": ["\n"],
+        "messages": [
+            { "role": "system", "content": "You advise a fantasy kingdom what ONE building to construct next. Choose ONLY from: RANGERS_HIDEOUT, MUSKETEER_GARRISON, HOLY_ORDER, BARBARIAN_HALL, ARCANE_WIZARD, SORCERER_MAGE, BIG_BERTHA, TESLA_X104, ARCHER_TOWER, BARRACKS, WIZARD_TOWER, CANNON_TOWER, STONE_WALL, HEALING_SHRINE, FORGE, HOUSE. Reply strictly as KEY | 3-word reason." },
+            { "role": "user", "content": format!("Town: {} ({}), Status: {}", kingdom, race, status) }
+        ]
+    })
+    .to_string();
 
     let keys = [
         "RANGERS_HIDEOUT",
@@ -292,19 +587,13 @@ fn generate_build_decision(req_json: &str, llama_addr: &str) -> String {
                 .split_once('|')
                 .map(|(_, r)| r.replace(['\n', '\r', '\t', '"'], " ").trim().to_string())
                 .filter(|r| r.len() >= 4)
-                .unwrap_or_else(|| {
-                    if war {
-                        "bolster warfront".to_string()
-                    } else {
-                        "strengthen community".to_string()
-                    }
-                });
+                .unwrap_or_else(|| "strengthen community".to_string());
             return format!("{}\t{}", chosen, reason);
         }
     }
 
     if war {
-        match race.as_str() {
+        match race {
             "Orc" => "BARBARIAN_HALL\thurl axes at foes".to_string(),
             "Elf" => "RANGERS_HIDEOUT\tsnare forest invaders".to_string(),
             "Dwarf" => "BIG_BERTHA\tblast enemy lines".to_string(),
@@ -317,8 +606,8 @@ fn generate_build_decision(req_json: &str, llama_addr: &str) -> String {
 
 fn call_llama_server(addr: &str, json_body: &str) -> Option<String> {
     let mut stream = TcpStream::connect(addr).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(12)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(6)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
 
     let req = format!(
         "POST /v1/chat/completions HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -330,147 +619,132 @@ fn call_llama_server(addr: &str, json_body: &str) -> Option<String> {
 
     let mut resp = Vec::with_capacity(4096);
     let _ = stream.read_to_end(&mut resp);
-    let body_start = find_subslice(&resp, b"\r\n\r\n")? + 4;
-    let body_str = String::from_utf8_lossy(&resp[body_start..]);
-    extract_json_str(&body_str, "content")
+    let sep = resp.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let parsed: Value = serde_json::from_slice(&resp[sep + 4..]).ok()?;
+    parsed
+        .get("choices")?
+        .get(0)?
+        .get("message")?
+        .get("content")?
+        .as_str()
+        .map(|s| s.to_string())
 }
 
-/// Enforces strictly ONE clean spoken sentence (no quotes, no markdown, max 88 chars).
-fn sanitize_one_sentence(raw: &str) -> String {
-    let mut s = raw
-        .replace('\n', " ")
-        .replace('\r', " ")
-        .replace('"', "")
-        .replace('*', "")
-        .trim()
-        .to_string();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::handle_mcp_request;
 
-    // Strip leading "Name: " if model echoed a speaker prefix
-    if let Some(colon) = s.find(':') {
-        if colon < 18 {
-            s = s[colon + 1..].trim().to_string();
-        }
-    }
+    #[tokio::test]
+    async fn full_mcp_lifecycle_create_routine_and_adhoc() {
+        let store = Store::connect_or_memory(None).await;
+        let runtime = WorldRuntime::start(DEFAULT_WORLD_ID.to_string(), 2026, store.clone()).await;
 
-    // Keep strictly the first sentence ending in '.', '!', or '?'
-    let mut end_idx = None;
-    for (i, ch) in s.char_indices() {
-        if matches!(ch, '.' | '!' | '?') && i >= 6 {
-            end_idx = Some(i + ch.len_utf8());
-            break;
-        }
-    }
-    if let Some(end) = end_idx {
-        s.truncate(end);
-    }
+        let token = store.issue_token("alice", "Claude Desktop").await.unwrap();
+        let resolved_user = store.resolve_token(&token).await.unwrap();
+        assert_eq!(resolved_user, "alice");
 
-    if s.len() > 88 {
-        let cut = s[..85].rfind(' ').unwrap_or(85);
-        s.truncate(cut);
-        s.push('.');
-    } else if !s.is_empty() && !s.ends_with(['.', '!', '?']) {
-        s.push('.');
-    }
-
-    s
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn escape_json(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => {}
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// Minimal zero-dependency JSON string field extractor (handles escaped quotes & unicode).
-fn extract_json_str(json: &str, key: &str) -> Option<String> {
-    let pattern = format!("\"{}\"", key);
-    let mut search_from = 0;
-    while let Some(pos) = json[search_from..].find(&pattern) {
-        let after_key = search_from + pos + pattern.len();
-        let rest = json[after_key..].trim_start();
-        if let Some(after_colon) = rest.strip_prefix(':') {
-            let val_rest = after_colon.trim_start();
-            if let Some(mut chars) = val_rest.strip_prefix('"').map(|s| s.chars()) {
-                let mut out = String::new();
-                while let Some(ch) = chars.next() {
-                    if ch == '"' {
-                        return Some(out);
+        // 1. Create character via MCP
+        let create_resp = handle_mcp_request(
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(1)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "create_character",
+                    "arguments": {
+                        "name": "Fennel",
+                        "race": "Elf",
+                        "bio": "Runs the town bakery"
                     }
-                    if ch == '\\' {
-                        match chars.next()? {
-                            '"' => out.push('"'),
-                            '\\' => out.push('\\'),
-                            'n' => out.push(' '),
-                            't' => out.push(' '),
-                            'r' => {}
-                            'u' => {
-                                let hex: String = chars.by_ref().take(4).collect();
-                                if let Ok(code) = u32::from_str_radix(&hex, 16) {
-                                    if let Some(uc) = char::from_u32(code) {
-                                        out.push(uc);
-                                    }
-                                }
-                            }
-                            other => out.push(other),
-                        }
-                    } else {
-                        out.push(ch);
+                }),
+            },
+            resolved_user.clone(),
+            &store,
+            &runtime,
+        )
+        .await;
+        assert!(create_resp.error.is_none());
+        let char_id = create_resp.result.unwrap()["structuredContent"]["character"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 2. Define 24h daily routine (including midnight wrap-around)
+        let routine_resp = handle_mcp_request(
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(2)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "set_routine",
+                    "arguments": {
+                        "character_id": char_id,
+                        "blocks": [
+                            { "start_hhmm": "08:00", "end_hhmm": "18:00", "action_type": "WORK", "params": { "target_poi": "forge" } },
+                            { "start_hhmm": "22:00", "end_hhmm": "06:00", "action_type": "REST", "params": { "target_poi": "home" } }
+                        ]
                     }
-                }
-            }
-        }
-        search_from = after_key;
-    }
-    None
-}
+                }),
+            },
+            resolved_user.clone(),
+            &store,
+            &runtime,
+        )
+        .await;
+        assert_eq!(routine_resp.result.as_ref().unwrap()["isError"], json!(false));
 
-fn content_type(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
-        "html" => "text/html; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "js" | "mjs" => "application/javascript; charset=utf-8",
-        "wasm" => "application/wasm",
-        "json" => "application/json; charset=utf-8",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "ico" => "image/x-icon",
-        _ => "application/octet-stream",
-    }
-}
+        // 3. Schedule a one-time ad-hoc announcement for right now
+        let adhoc_resp = handle_mcp_request(
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(3)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "schedule_adhoc_action",
+                    "arguments": {
+                        "character_id": char_id,
+                        "execute_at": "now",
+                        "action_type": "SAY",
+                        "params": { "message": "Fresh sourdough at the square!" }
+                    }
+                }),
+            },
+            resolved_user.clone(),
+            &store,
+            &runtime,
+        )
+        .await;
+        assert_eq!(adhoc_resp.result.as_ref().unwrap()["isError"], json!(false));
 
-fn write_response(
-    stream: &mut TcpStream,
-    status: &str,
-    mime: &str,
-    encoding: Option<&str>,
-    body: &[u8],
-    head_only: bool,
-) {
-    let enc_header = match encoding {
-        Some(enc) => format!("Content-Encoding: {}\r\nVary: Accept-Encoding\r\n", enc),
-        None => String::new(),
-    };
-    let header = format!(
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\n{}Content-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
-        status,
-        mime,
-        enc_header,
-        body.len()
-    );
-    let _ = stream.write_all(header.as_bytes());
-    if !head_only {
-        let _ = stream.write_all(body);
+        // Allow 2 simulation ticks to fire the ad-hoc announcement
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        // 4. Inspect character status & verify untrusted_world_chatter envelope
+        let status_resp = handle_mcp_request(
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(4)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "get_character_status",
+                    "arguments": { "character_id": char_id }
+                }),
+            },
+            resolved_user,
+            &store,
+            &runtime,
+        )
+        .await;
+        let sc = &status_resp.result.unwrap()["structuredContent"];
+        assert!(sc["security_notice"]
+            .as_str()
+            .unwrap()
+            .contains("untrusted_world_chatter"));
+        assert!(sc["untrusted_world_chatter"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["quoted_text"] == "Fresh sourdough at the square!"));
     }
 }

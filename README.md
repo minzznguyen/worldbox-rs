@@ -16,3 +16,24 @@ chmod +x build.sh
 ./build.sh
 PORT=8080 ./target/release/worldbox-server web
 ```
+
+## Agent Town (Personal AI Characters: Daily Routines + One-Time Ad-hoc Tasks)
+
+Connect any personal AI client (Claude, ChatGPT, Antigravity, or custom MCP client) to `POST /mcp` to create a persistent character whose behavior runs 24/7 inside `worldbox-core` with zero continuous LLM token burn:
+
+1. **Daily Routines (`set_routine`):** Non-overlapping 24h `HH:MM` blocks (midnight wrap-around supported) executed automatically every day.
+2. **One-Time Ad-hoc Actions (`schedule_adhoc_action`):** Scheduled for a specific UTC timestamp (or `"now"`). Preempts the active routine when due, executes once (or expires after `ttl_seconds`), and automatically resumes the daily routine.
+3. **Priority Stack:** `Emergency (Fire) > Ad-hoc > Routine > Idle`.
+
+### Run with Supabase PostgreSQL
+
+Apply [001_agent_town.sql](supabase/migrations/001_agent_town.sql) (also auto-applied on server startup) and start `worldbox-server` with your Supabase Postgres connection string:
+
+```bash
+DATABASE_URL="postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres" \
+SUPABASE_URL="https://xkbhexrteplnywparwys.supabase.co" \
+PORT=8080 cargo run -p worldbox-server -- web
+```
+
+If `DATABASE_URL` is omitted, `worldbox-server` runs with an automatic in-memory store for instant local testing.
+
