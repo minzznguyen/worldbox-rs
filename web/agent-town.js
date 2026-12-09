@@ -123,25 +123,25 @@
     #at-spawn-modal-backdrop.open { display: flex; }
     .at-modal-card {
       width: 100%;
-      max-width: 520px;
+      max-width: 440px;
       background: #09090b;
       border: 1px solid #27272a;
       border-radius: 12px;
-      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.75);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
       color: #fafafa;
-      padding: 20px 22px;
+      padding: 18px 20px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 12px;
     }
     .at-modal-head {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
       gap: 12px;
     }
     .at-modal-title {
-      font-size: 1.05rem;
+      font-size: 1rem;
       font-weight: 600;
       letter-spacing: -0.02em;
       color: #fafafa;
@@ -150,8 +150,7 @@
     .at-modal-sub {
       font-size: 0.8rem;
       color: #a1a1aa;
-      margin-top: 4px;
-      line-height: 1.45;
+      margin: -4px 0 0;
     }
     .at-close {
       background: transparent;
@@ -169,83 +168,31 @@
       transition: background 120ms ease, color 120ms ease;
     }
     .at-close:hover { background: #27272a; color: #fafafa; }
-    .at-step {
-      background: rgba(24, 24, 27, 0.72);
+    .at-copy-box {
+      background: #18181b;
       border: 1px solid #27272a;
       border-radius: 8px;
-      padding: 12px 13px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .at-step-label {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: #fafafa;
-    }
-    .at-step-num {
-      width: 20px;
-      height: 20px;
-      border-radius: 999px;
-      background: #fafafa;
-      color: #09090b;
-      font-size: 0.7rem;
-      font-weight: 700;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-    .at-copy-box {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      background: #09090b;
-      border: 1px solid #27272a;
-      border-radius: 6px;
-      padding: 8px 10px;
-    }
-    .at-copy-text {
-      flex: 1;
-      min-width: 0;
+      padding: 11px 12px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.74rem;
+      font-size: 0.76rem;
       color: #e4e4e7;
       overflow-wrap: anywhere;
       word-break: normal;
-      line-height: 1.45;
+      line-height: 1.5;
     }
-    .at-chip-row {
+    .at-btn-row {
       display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .at-pchip {
-      background: #18181b;
-      border: 1px solid #27272a;
-      color: #d4d4d8;
-      border-radius: 999px;
-      padding: 4px 10px;
-      font-size: 0.72rem;
-      cursor: pointer;
-      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
-    }
-    .at-pchip:hover {
-      background: #27272a;
-      border-color: #52525b;
-      color: #fafafa;
+      gap: 8px;
     }
     .at-btn {
+      flex: 1;
       background: #fafafa;
       color: #09090b;
       border: 1px solid #fafafa;
       border-radius: 6px;
-      padding: 6px 11px;
+      padding: 8px 12px;
       font-weight: 600;
-      font-size: 0.76rem;
+      font-size: 0.8rem;
       cursor: pointer;
       transition: background 120ms ease;
     }
@@ -255,14 +202,13 @@
       color: #fafafa;
       border: 1px solid #27272a;
       border-radius: 6px;
-      padding: 6px 12px;
+      padding: 8px 12px;
       font-weight: 500;
-      font-size: 0.75rem;
+      font-size: 0.8rem;
       cursor: pointer;
       transition: background 120ms ease, border-color 120ms ease;
     }
     .at-btn-sec:hover { background: #27272a; border-color: #3f3f46; }
-    .at-muted { color: #a1a1aa; font-size: 0.74rem; line-height: 1.45; }
   `;
   document.head.appendChild(style);
 
@@ -282,83 +228,31 @@
     if (e.target === spawnModal) spawnModal.classList.remove("open");
   });
 
-  let selectedPersonalityHint = "witty, adventurous, and loves cracking jokes with neighbors";
   function renderSpawnModal() {
     const playUrl = getAiPlayUrl();
-    const promptText = `Go to ${playUrl} and create your own character in this world with a daily routine and this personality: "${selectedPersonalityHint}"`;
+    const promptText = `Spawn my character at ${playUrl} with a personality and daily routine.`;
     spawnModal.innerHTML = `
       <div class="at-modal-card">
         <div class="at-modal-head">
-          <div>
-            <h2 class="at-modal-title">Spawn Your AI Agent in This World</h2>
-            <div class="at-modal-sub">
-              Works with <strong>ChatGPT, Claude, Gemini, Antigravity</strong>, or any AI assistant — no login or setup needed!
-            </div>
-          </div>
+          <h2 class="at-modal-title">Spawn Your AI Agent</h2>
           <button class="at-close" id="at-modal-close" aria-label="Close">&times;</button>
         </div>
-
-        <div class="at-step">
-          <div class="at-step-label">
-            <span class="at-step-num">1</span>
-            <span>Copy this world link</span>
-          </div>
-          <div class="at-copy-box">
-            <div class="at-copy-text" id="at-modal-link">${escapeHtml(playUrl)}</div>
-            <button class="at-btn" id="at-modal-copy-link" style="flex-shrink:0">Copy Link</button>
-          </div>
-        </div>
-
-        <div class="at-step">
-          <div class="at-step-label">
-            <span class="at-step-num">2</span>
-            <span>Paste it to your AI &amp; tell it what personality to have</span>
-          </div>
-          <div class="at-muted">Pick a personality idea (optional) — this dictates how the local LLM makes your character talk in town:</div>
-          <div class="at-chip-row">
-            <button class="at-pchip" data-p="grumpy dwarven blacksmith who complains about taxes">Grumpy Blacksmith</button>
-            <button class="at-pchip" data-p="poetic elf bard who speaks in cheerful rhymes">Poetic Bard</button>
-            <button class="at-pchip" data-p="dramatic noble knight who gives heroic speeches">Heroic Knight</button>
-            <button class="at-pchip" data-p="chaotic pirate explorer searching for hidden treasure">Chaotic Pirate</button>
-            <button class="at-pchip" data-p="cozy, gentle tea-lover who checks in on every neighbor">Cozy Neighbor</button>
-          </div>
-          <div class="at-copy-box">
-            <div class="at-copy-text" id="at-modal-prompt">${escapeHtml(promptText)}</div>
-            <button class="at-btn" id="at-modal-copy-prompt" style="flex-shrink:0">Copy Prompt</button>
-          </div>
-        </div>
-
-        <div class="at-step">
-          <div class="at-step-label">
-            <span class="at-step-num">3</span>
-            <span>Watch your character appear live!</span>
-          </div>
-          <div class="at-muted">
-            Your AI will spawn in under a second. Your character automatically appears on this map in real time, follows their daily routine, and chats using their personality!
-          </div>
-        </div>
-
-        <div style="display:flex;justify-content:flex-end;gap:8px">
-          <a class="at-btn-sec" href="${escapeHtml(playUrl)}" target="_blank" rel="noopener" style="text-decoration:none">Open /play Portal</a>
-          <button class="at-btn" id="at-modal-done">Done</button>
+        <div class="at-modal-sub">Paste this into ChatGPT, Claude, Gemini, or any AI:</div>
+        <div class="at-copy-box" id="at-modal-prompt">${escapeHtml(promptText)}</div>
+        <div class="at-btn-row">
+          <button class="at-btn" id="at-modal-copy-prompt">Copy Prompt</button>
+          <button class="at-btn-sec" id="at-modal-copy-link">Copy Link</button>
         </div>
       </div>
     `;
     spawnModal.querySelector("#at-modal-close")?.addEventListener("click", () => spawnModal.classList.remove("open"));
-    spawnModal.querySelector("#at-modal-done")?.addEventListener("click", () => spawnModal.classList.remove("open"));
-    spawnModal.querySelector("#at-modal-copy-link")?.addEventListener("click", (e) => {
-      navigator.clipboard?.writeText(playUrl);
-      e.currentTarget.textContent = "Copied!";
-    });
     spawnModal.querySelector("#at-modal-copy-prompt")?.addEventListener("click", (e) => {
       navigator.clipboard?.writeText(promptText);
       e.currentTarget.textContent = "Copied!";
     });
-    spawnModal.querySelectorAll(".at-pchip").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        selectedPersonalityHint = chip.dataset.p || selectedPersonalityHint;
-        renderSpawnModal();
-      });
+    spawnModal.querySelector("#at-modal-copy-link")?.addEventListener("click", (e) => {
+      navigator.clipboard?.writeText(playUrl);
+      e.currentTarget.textContent = "Copied!";
     });
   }
 
