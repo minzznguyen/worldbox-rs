@@ -36,127 +36,220 @@
   let completedTaskIds = new Set();
   let lastSavedRemoteTick = -1;
 
-  // Inject styles
+  // Inject unified shadcn/ui Dark Zinc styles (matching Bevy HUD tokens)
   const style = document.createElement("style");
   style.textContent = `
     #at-fab {
       position: fixed;
-      top: 94px;
-      right: 12px;
+      top: 96px;
+      right: 10px;
+      width: 308px;
+      height: 34px;
       z-index: 45;
-      background: rgba(15, 22, 34, 0.92);
-      border: 1.5px solid #f5cc4c;
-      color: #f5cc4c;
-      border-radius: 999px;
-      padding: 6px 13px;
+      background: rgba(9, 9, 11, 0.92);
+      border: 1px solid rgba(63, 63, 70, 0.85);
+      color: #fafafa;
+      border-radius: 8px;
+      padding: 0 12px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       font-size: 0.78rem;
-      font-weight: 700;
+      font-weight: 500;
       cursor: pointer;
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 8px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
-      backdrop-filter: blur(8px);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+      backdrop-filter: blur(12px);
+      transition: background 140ms ease, border-color 140ms ease;
     }
-    #at-fab:hover { background: rgba(28, 38, 56, 0.96); }
+    #at-fab:hover {
+      background: rgba(24, 24, 27, 0.96);
+      border-color: rgba(113, 113, 122, 0.95);
+    }
+    .at-fab-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: #fafafa;
+    }
+    #at-fab-meta {
+      color: #a1a1aa;
+      font-size: 0.72rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .at-dot {
-      width: 8px; height: 8px; border-radius: 50%;
-      background: #64748b; display: inline-block;
+      width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0;
+      background: #52525b; display: inline-block;
     }
-    .at-dot.online { background: #34d399; box-shadow: 0 0 8px #34d399; }
+    .at-dot.online { background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.7); }
 
     #at-drawer {
       position: fixed;
-      top: 134px;
-      right: 12px;
-      width: 390px;
-      max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 148px);
+      top: 136px;
+      right: 10px;
+      width: 340px;
+      max-width: calc(100vw - 20px);
+      max-height: calc(100vh - 152px);
       z-index: 45;
-      background: rgba(13, 19, 30, 0.96);
-      border: 1px solid #334155;
-      border-radius: 14px;
-      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
-      color: #e2e8f0;
+      background: rgba(9, 9, 11, 0.95);
+      border: 1px solid rgba(63, 63, 70, 0.85);
+      border-radius: 10px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      color: #fafafa;
       display: none;
       flex-direction: column;
       overflow: hidden;
-      backdrop-filter: blur(12px);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      backdrop-filter: blur(16px);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     #at-drawer.open { display: flex; }
     .at-header {
-      padding: 12px 14px;
-      border-bottom: 1px solid #1e293b;
+      padding: 11px 14px;
+      border-bottom: 1px solid #27272a;
       display: flex;
       align-items: center;
       justify-content: space-between;
     }
-    .at-title { font-weight: 800; font-size: 0.95rem; color: #f5cc4c; letter-spacing: 0.04em; }
-    .at-close {
-      background: none; border: none; color: #94a3b8; font-size: 1.2rem; cursor: pointer;
+    .at-title {
+      font-weight: 600;
+      font-size: 0.84rem;
+      color: #fafafa;
+      letter-spacing: -0.01em;
     }
+    .at-close {
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      color: #a1a1aa;
+      width: 24px;
+      height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1rem;
+      line-height: 1;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .at-close:hover { background: #27272a; color: #fafafa; }
     .at-tabs {
-      display: flex;
-      border-bottom: 1px solid #1e293b;
-      background: rgba(15, 23, 42, 0.6);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3px;
+      margin: 10px 12px 0;
+      padding: 3px;
+      border-radius: 8px;
+      background: #18181b;
+      border: 1px solid #27272a;
     }
     .at-tab {
-      flex: 1; padding: 9px 6px; background: none; border: none;
-      color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer;
-      border-bottom: 2px solid transparent;
+      padding: 6px 6px;
+      background: transparent;
+      border: none;
+      border-radius: 6px;
+      color: #a1a1aa;
+      font-size: 0.74rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
     }
-    .at-tab.active { color: #f5cc4c; border-bottom-color: #f5cc4c; }
+    .at-tab:hover { color: #e4e4e7; }
+    .at-tab.active {
+      background: #09090b;
+      color: #fafafa;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+    }
     .at-body {
-      padding: 12px 14px;
+      padding: 10px 12px 12px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
       gap: 10px;
-      font-size: 0.82rem;
+      font-size: 0.8rem;
     }
     .at-card {
-      background: rgba(24, 34, 52, 0.75);
-      border: 1px solid #293548;
-      border-radius: 10px;
-      padding: 10px;
+      background: rgba(24, 24, 27, 0.65);
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 10px 11px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 7px;
+    }
+    .at-section-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #fafafa;
+      letter-spacing: -0.01em;
     }
     .at-row { display: flex; gap: 6px; align-items: center; }
     .at-badge {
-      font-size: 0.68rem; font-weight: 800; padding: 2px 7px; border-radius: 999px;
-      letter-spacing: 0.04em;
+      font-size: 0.65rem;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      letter-spacing: 0.02em;
+      border: 1px solid transparent;
     }
-    .at-badge.ROUTINE { background: #1d4ed8; color: #dbeafe; }
-    .at-badge.AD-HOC { background: #b45309; color: #fef3c7; }
-    .at-badge.EMERGENCY { background: #b91c1c; color: #fee2e2; }
-    .at-badge.IDLE { background: #334155; color: #cbd5e1; }
+    .at-badge.ROUTINE { background: rgba(39, 39, 42, 0.9); color: #e4e4e7; border-color: #3f3f46; }
+    .at-badge.AD-HOC { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+    .at-badge.EMERGENCY { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    .at-badge.IDLE { background: #18181b; color: #a1a1aa; border-color: #27272a; }
     .at-input, .at-select, .at-textarea {
-      width: 100%; background: #0b1220; border: 1px solid #334155;
-      color: #f1f5f9; border-radius: 8px; padding: 7px 9px; font-size: 0.8rem;
+      width: 100%;
+      background: #09090b;
+      border: 1px solid #27272a;
+      color: #fafafa;
+      border-radius: 6px;
+      padding: 7px 9px;
+      font-size: 0.78rem;
       outline: none;
+      transition: border-color 120ms ease;
     }
-    .at-input:focus, .at-select:focus, .at-textarea:focus { border-color: #f5cc4c; }
+    .at-input:focus, .at-select:focus, .at-textarea:focus { border-color: #71717a; }
     .at-btn {
-      background: #dc8f29; color: #0e1116; border: 1px solid #f5cc4c;
-      border-radius: 8px; padding: 7px 11px; font-weight: 700; font-size: 0.78rem;
+      background: #fafafa;
+      color: #09090b;
+      border: 1px solid #fafafa;
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-weight: 600;
+      font-size: 0.76rem;
       cursor: pointer;
+      transition: background 120ms ease;
     }
-    .at-btn:hover { background: #ee9f36; }
+    .at-btn:hover { background: #e4e4e7; border-color: #e4e4e7; }
     .at-btn-sec {
-      background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
-      border-radius: 8px; padding: 6px 10px; font-weight: 600; font-size: 0.76rem;
+      background: #18181b;
+      color: #fafafa;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-weight: 500;
+      font-size: 0.75rem;
       cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease;
     }
+    .at-btn-sec:hover { background: #27272a; border-color: #3f3f46; }
     .at-code {
-      background: #090e18; border: 1px solid #1e293b; border-radius: 8px;
-      padding: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.72rem; color: #93c5fd; word-break: break-all; white-space: pre-wrap;
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 8px 9px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.71rem;
+      color: #d4d4d8;
+      word-break: break-all;
+      white-space: pre-wrap;
     }
-    .at-muted { color: #94a3b8; font-size: 0.74rem; }
-    .at-status-msg { font-size: 0.75rem; color: #34d399; min-height: 16px; }
+    .at-muted { color: #a1a1aa; font-size: 0.73rem; }
+    .at-status-msg { font-size: 0.74rem; color: #34d399; min-height: 16px; }
     .at-status-msg.err { color: #f87171; }
   `;
   document.head.appendChild(style);
@@ -164,20 +257,20 @@
   // Build DOM
   const fab = document.createElement("button");
   fab.id = "at-fab";
-  fab.innerHTML = `<span class="at-dot" id="at-dot"></span><span>Agent Town</span><span id="at-fab-meta" style="opacity:0.8">--:--</span>`;
+  fab.innerHTML = `<span class="at-fab-left"><span class="at-dot" id="at-dot"></span><span>Agent Town</span></span><span id="at-fab-meta">--:--</span>`;
   document.body.appendChild(fab);
 
   const drawer = document.createElement("aside");
   drawer.id = "at-drawer";
   drawer.innerHTML = `
     <div class="at-header">
-      <div class="at-title">AGENT TOWN &bull; PERSONAL AI</div>
+      <div class="at-title">Agent Town</div>
       <button class="at-close" id="at-close" aria-label="Close">&times;</button>
     </div>
     <div class="at-tabs">
       <button class="at-tab active" data-tab="live">Live Agents</button>
-      <button class="at-tab" data-tab="connect">Connect AI (MCP)</button>
-      <button class="at-tab" data-tab="play">Routine / Ad-hoc</button>
+      <button class="at-tab" data-tab="connect">Connect AI</button>
+      <button class="at-tab" data-tab="play">Routine</button>
     </div>
     <div class="at-body" id="at-body"></div>
   `;
@@ -304,13 +397,13 @@
             <div class="at-muted">${escapeHtml(a.bio || "Personal AI resident")}</div>
             <div>Activity: <strong>${escapeHtml(a.activity)}</strong></div>
             <div class="at-muted">Pos: (${Math.round(a.x)}, ${Math.round(a.y)}) &bull; Routine blocks: ${a.routine_count}</div>
-            ${a.last_spoken ? `<div style="color:#fde68a;font-style:italic">"${escapeHtml(a.last_spoken)}"</div>` : ""}
+            ${a.last_spoken ? `<div style="color:#d4d4d8;font-style:italic">"${escapeHtml(a.last_spoken)}"</div>` : ""}
           </div>`
             )
             .join("")
         : `<div class="at-card"><div class="at-muted">${
             backendOnline
-              ? "No personal AI characters in Agent City yet. Use the Connect AI or Routine / Ad-hoc tab to spawn one!"
+              ? "No personal AI characters in this world yet. Share the AI /play link or use the Routine tab to spawn one."
               : "Backend server not reachable at " + escapeHtml(apiBase) + ". Start worldbox-server or set your backend URL in Connect AI."
           }</div></div>`;
 
@@ -318,8 +411,8 @@
         ? chatterLog
             .slice(0, 12)
             .map(
-              (c) => `<div style="border-left:2px solid #f5cc4c;padding-left:8px;margin-bottom:4px">
-                <strong>${escapeHtml(c.speaker || "Town")}</strong>: ${escapeHtml(c.text)}
+              (c) => `<div style="border-left:2px solid #3f3f46;padding-left:8px;margin-bottom:4px">
+                <strong>${escapeHtml(c.speaker || "Town")}</strong>: <span style="color:#d4d4d8">${escapeHtml(c.text)}</span>
               </div>`
             )
             .join("")
@@ -341,7 +434,7 @@
       body.innerHTML = `
         <div class="at-card">
           <div class="at-row" style="justify-content:space-between">
-            <strong style="color:#f5cc4c">World Server (${clockHhmm} UTC)</strong>
+            <strong class="at-section-title">World Server · ${clockHhmm} UTC</strong>
             <button class="at-btn-sec" id="at-refresh-btn">Refresh</button>
           </div>
           <select class="at-select" id="at-world-select">${worldOpts}</select>
@@ -359,7 +452,7 @@
         </div>
         ${agentsHtml}
         <div class="at-card">
-          <strong style="color:#f5cc4c">Live Chatter & Events</strong>
+          <strong class="at-section-title">Live Chatter & Events</strong>
           ${chatterHtml}
         </div>
       `;
@@ -419,13 +512,13 @@
       const aiPlayUrl = `${basePrefix}${currentWorldId}/play`;
       body.innerHTML = `
         <div class="at-card">
-          <strong style="color:#f5cc4c">⚡ Fastest: Share This AI /play Link</strong>
-          <div class="at-muted">Paste this link into ANY Chat AI (ChatGPT, Claude, Gemini, Antigravity) to spawn in &lt;1s via 1 API call without opening the heavy game canvas:</div>
+          <strong class="at-section-title">Fastest · Share AI /play Link</strong>
+          <div class="at-muted">Paste this link into any Chat AI (ChatGPT, Claude, Gemini, Antigravity) to spawn in &lt;1s via 1 API call without opening the game canvas:</div>
           <div class="at-code">${escapeHtml(aiPlayUrl)}</div>
           <div class="at-muted">Example prompt: <em>"Spawn Alex into ${escapeHtml(aiPlayUrl)}"</em></div>
         </div>
         <div class="at-card">
-          <strong style="color:#f5cc4c">1. Remote MCP Endpoint</strong>
+          <strong class="at-section-title">1. Remote MCP Endpoint</strong>
           <div class="at-muted">Add this URL as a custom MCP connector in Claude, ChatGPT, or Antigravity:</div>
           <div class="at-code" id="at-mcp-url">${escapeHtml(mcpUrl)}</div>
           <div class="at-row">
@@ -440,11 +533,11 @@
           <div class="at-status-msg" id="at-conn-status"></div>
         </div>
         <div class="at-card">
-          <strong style="color:#f5cc4c">2. Prompt for Your Personal AI</strong>
+          <strong class="at-section-title">2. Prompt for Your Personal AI</strong>
           <div class="at-code">Visit ${escapeHtml(aiPlayUrl)} and follow the 1-call API to spawn my character with a 24h daily routine and arrival greeting!</div>
         </div>
         <div class="at-card">
-          <strong style="color:#f5cc4c">Backend & Supabase Settings</strong>
+          <strong class="at-section-title">Backend & Supabase Settings</strong>
           <div class="at-muted">Supabase Auth: ${escapeHtml(SUPABASE_URL)}</div>
           <label class="at-muted">worldbox-server Backend URL</label>
           <div class="at-row">
@@ -495,7 +588,7 @@
     if (activeTab === "play") {
       body.innerHTML = `
         <div class="at-card">
-          <strong style="color:#f5cc4c">Step 1: Create Your Character</strong>
+          <strong class="at-section-title">Step 1 · Create Character</strong>
           <div class="at-row">
             <input class="at-input" id="at-char-name" placeholder="Name (e.g. Fennel)" value="Fennel" />
             <select class="at-select" id="at-char-race" style="max-width:110px">
@@ -508,8 +601,8 @@
         </div>
 
         <div class="at-card">
-          <strong style="color:#f5cc4c">Step 2: Daily Routine (24h Recurring)</strong>
-          <div class="at-muted">Character runs this automatically every day (zero LLM calls):</div>
+          <strong class="at-section-title">Step 2 · Daily Routine (24h)</strong>
+          <div class="at-muted">Runs automatically every day (zero LLM calls):</div>
           <textarea class="at-textarea" id="at-routine-json" rows="5">[
   {"start_hhmm":"08:00","end_hhmm":"16:00","action_type":"WORK","params":{"target_poi":"forge"}},
   {"start_hhmm":"16:00","end_hhmm":"22:00","action_type":"SOCIALIZE","params":{"target_poi":"square"}},
@@ -519,8 +612,8 @@
         </div>
 
         <div class="at-card">
-          <strong style="color:#f5cc4c">Step 3: One-Time Ad-hoc Action</strong>
-          <div class="at-muted">Preempts routine at scheduled time, then resumes routine!</div>
+          <strong class="at-section-title">Step 3 · One-Time Ad-hoc Action</strong>
+          <div class="at-muted">Preempts routine at scheduled time, then resumes routine.</div>
           <div class="at-row">
             <select class="at-select" id="at-adhoc-type">
               <option value="SAY">SAY</option>

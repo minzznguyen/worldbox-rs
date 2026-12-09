@@ -38,7 +38,7 @@
       align-items: center;
       justify-content: center;
       gap: 14px;
-      background: radial-gradient(circle at center, #142a44 0%, #0b1624 72%);
+      background: #09090b;
       z-index: 20;
       transition: opacity 280ms ease;
     }
@@ -47,22 +47,22 @@
       pointer-events: none;
     }
     .spinner {
-      width: 40px;
-      height: 40px;
-      border: 3px solid rgba(255,255,255,0.16);
-      border-top-color: #f5cc4c;
+      width: 34px;
+      height: 34px;
+      border: 2px solid #27272a;
+      border-top-color: #fafafa;
       border-radius: 50%;
-      animation: spin 0.8s linear infinite;
+      animation: spin 0.75s linear infinite;
     }
     .loader-title {
-      font-size: 1.15rem;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      color: #f5cc4c;
+      font-size: 1.05rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: #fafafa;
     }
     .loader-sub {
-      font-size: 0.84rem;
-      color: #a9b8cc;
+      font-size: 0.8rem;
+      color: #a1a1aa;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
@@ -73,8 +73,8 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(7, 11, 18, 0.72);
-      backdrop-filter: blur(8px);
+      background: rgba(9, 9, 11, 0.78);
+      backdrop-filter: blur(10px);
       z-index: 30;
       padding: 16px;
       transition: opacity 220ms ease;
@@ -84,46 +84,47 @@
     }
     .wc-card {
       width: 100%;
-      max-width: 490px;
-      background: rgba(16, 20, 28, 0.96);
-      border: 1.5px solid #f5cc4c;
-      border-radius: 16px;
+      max-width: 470px;
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 12px;
       padding: 22px 24px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
       display: flex;
       flex-direction: column;
       gap: 14px;
     }
     .wc-title {
-      font-size: 1.2rem;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      color: #f5cc4c;
+      font-size: 1.1rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: #fafafa;
       text-align: center;
     }
     .wc-sub {
-      font-size: 0.86rem;
-      color: #b4c0d0;
+      font-size: 0.82rem;
+      color: #a1a1aa;
       text-align: center;
-      line-height: 1.4;
+      line-height: 1.45;
       margin-top: -6px;
     }
     .wc-input-row {
       display: flex;
       gap: 8px;
     }
-    #world-prompt-input {
+    #world-prompt-input, #world-server-id-input {
       flex: 1;
-      background: #101620;
-      border: 1px solid #39465a;
-      border-radius: 10px;
-      padding: 10px 13px;
-      color: #f3f5f8;
-      font-size: 0.95rem;
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 9px 12px;
+      color: #fafafa;
+      font-size: 0.88rem;
       outline: none;
+      transition: border-color 140ms ease;
     }
-    #world-prompt-input:focus {
-      border-color: #f5cc4c;
+    #world-prompt-input:focus, #world-server-id-input:focus {
+      border-color: #71717a;
     }
     .wc-chips {
       display: flex;
@@ -132,60 +133,64 @@
       justify-content: center;
     }
     .wc-chip {
-      background: #1d2430;
-      border: 1px solid #354052;
-      color: #dce3ed;
+      background: #18181b;
+      border: 1px solid #27272a;
+      color: #d4d4d8;
       border-radius: 999px;
-      padding: 5px 11px;
-      font-size: 0.78rem;
+      padding: 4px 11px;
+      font-size: 0.76rem;
+      font-weight: 500;
       cursor: pointer;
       transition: all 140ms ease;
     }
     .wc-chip:hover {
-      border-color: #f5cc4c;
-      color: #f5cc4c;
-      background: #273040;
+      border-color: #52525b;
+      color: #fafafa;
+      background: #27272a;
     }
     .wc-actions {
       display: flex;
-      gap: 10px;
+      gap: 8px;
       margin-top: 2px;
     }
     .wc-btn-primary {
       flex: 1;
-      background: #dc8f29;
-      color: #0e1116;
-      border: 1px solid #f5cc4c;
-      border-radius: 10px;
-      padding: 10px 14px;
-      font-weight: 700;
-      font-size: 0.92rem;
+      background: #fafafa;
+      color: #09090b;
+      border: 1px solid #fafafa;
+      border-radius: 6px;
+      padding: 9px 14px;
+      font-weight: 600;
+      font-size: 0.86rem;
       cursor: pointer;
+      transition: background 140ms ease;
     }
     .wc-btn-primary:hover:not(:disabled) {
-      background: #ee9f36;
+      background: #e4e4e7;
     }
     .wc-btn-primary:disabled {
-      opacity: 0.65;
+      opacity: 0.6;
       cursor: wait;
     }
     .wc-btn-secondary {
-      background: #1d2430;
-      color: #cfd7e3;
-      border: 1px solid #354052;
-      border-radius: 10px;
-      padding: 10px 14px;
-      font-size: 0.86rem;
+      background: #18181b;
+      color: #fafafa;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 9px 14px;
+      font-size: 0.84rem;
+      font-weight: 500;
       cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease;
     }
     .wc-btn-secondary:hover {
-      border-color: #f5cc4c;
-      color: #fff;
+      background: #27272a;
+      border-color: #3f3f46;
     }
     #world-creator-status {
       min-height: 18px;
       font-size: 0.78rem;
-      color: #8fd3f8;
+      color: #a1a1aa;
       text-align: center;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
@@ -195,13 +200,13 @@
   <div id="app-container">
     <div id="loader">
       <div class="spinner" aria-hidden="true"></div>
-      <div class="loader-title">WORLDBOX &bull; RUST BEVY</div>
-      <div id="loader-status" class="loader-sub">Loading WebAssembly God Simulator…</div>
+      <div class="loader-title">WorldBox</div>
+      <div id="loader-status" class="loader-sub">Loading WebAssembly simulation…</div>
     </div>
 
     <div id="world-creator" class="hidden" role="dialog" aria-modal="true" aria-label="Create Your World">
       <div class="wc-card">
-        <div class="wc-title">DESIGN YOUR WORLD</div>
+        <div class="wc-title">Design Your World</div>
         <div class="wc-sub">Prompt any world theme — our local AI will decipher its color palette and terrain structure.</div>
         <div class="wc-input-row">
           <input id="world-prompt-input" type="text" placeholder="e.g. Hell, Heaven, Nature, Cyberpunk, Frozen Tundra..." autocomplete="off" />

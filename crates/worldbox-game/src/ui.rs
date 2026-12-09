@@ -4,15 +4,18 @@ use worldbox_core::{BuildingKind, GodPower, World};
 use crate::chat::ChatRes;
 use crate::{CameraCommand, PowerTab, SandboxRes};
 
-const BG_PANEL: Color = Color::srgba(0.0, 0.0, 0.0, 0.94);
-const BG_BTN: Color = Color::srgb(0.04, 0.04, 0.06);
-const BG_BTN_HOVER: Color = Color::srgb(0.14, 0.14, 0.18);
-const BG_ACTIVE: Color = Color::srgb(1.0, 0.85, 0.16);
-const BORDER_SUBTLE: Color = Color::WHITE;
-const BORDER_GOLD: Color = Color::srgb(1.0, 0.88, 0.18);
-const TEXT_MAIN: Color = Color::WHITE;
-const TEXT_MUTED: Color = Color::srgb(0.76, 0.78, 0.84);
-const TEXT_DARK: Color = Color::BLACK;
+// Unified shadcn/ui Dark Zinc design tokens (shared with HTML/CSS overlays)
+const BG_PANEL: Color = Color::srgba(0.035, 0.035, 0.043, 0.92); // zinc-950/92 (#09090b)
+const BG_BTN: Color = Color::srgba(0.094, 0.094, 0.106, 0.94); // zinc-900 (#18181b)
+const BG_BTN_HOVER: Color = Color::srgb(0.153, 0.153, 0.165); // zinc-800 (#27272a)
+const BG_ACTIVE: Color = Color::srgb(0.980, 0.980, 0.980); // zinc-50 (#fafafa)
+const BORDER_SUBTLE: Color = Color::srgba(0.24, 0.24, 0.27, 0.85); // zinc-800 hairline
+const BORDER_HOVER: Color = Color::srgba(0.45, 0.45, 0.50, 0.95); // zinc-600 ring
+const BORDER_ACTIVE: Color = Color::srgb(0.980, 0.980, 0.980); // zinc-50
+const TEXT_ACCENT: Color = Color::srgb(0.957, 0.957, 0.961); // crisp eyebrow label
+const TEXT_MAIN: Color = Color::srgb(0.980, 0.980, 0.980); // zinc-50 (#fafafa)
+const TEXT_MUTED: Color = Color::srgb(0.631, 0.631, 0.667); // zinc-400 (#a1a1aa)
+const TEXT_DARK: Color = Color::srgb(0.035, 0.035, 0.043); // zinc-950 (#09090b)
 
 #[derive(Component)]
 pub struct HudStatsText;
@@ -107,17 +110,17 @@ pub fn setup_ui(mut commands: Commands) {
                             flex_direction: FlexDirection::Row,
                             align_items: AlignItems::Center,
                             column_gap: Val::Px(4.0),
-                            padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
-                            border: UiRect::all(Val::Px(2.0)),
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                            border: UiRect::all(Val::Px(1.0)),
                             ..default()
                         },
                         BackgroundColor(BG_PANEL),
                         BorderColor(BORDER_SUBTLE),
-                        BorderRadius::all(Val::Px(0.0)),
+                        BorderRadius::all(Val::Px(8.0)),
                     ))
                     .with_children(|pills| {
                         pills.spawn((
-                            Text::new("UI:"),
+                            Text::new("View"),
                             TextFont {
                                 font_size: 11.0,
                                 ..default()
@@ -147,14 +150,14 @@ pub fn setup_ui(mut commands: Commands) {
                     align_items: AlignItems::Center,
                     flex_wrap: FlexWrap::Wrap,
                     row_gap: Val::Px(6.0),
-                    column_gap: Val::Px(10.0),
-                    padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
-                    border: UiRect::all(Val::Px(2.0)),
+                    column_gap: Val::Px(12.0),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
+                    border: UiRect::all(Val::Px(1.0)),
                     ..default()
                 },
                 BackgroundColor(BG_PANEL),
                 BorderColor(BORDER_SUBTLE),
-                BorderRadius::all(Val::Px(0.0)),
+                BorderRadius::all(Val::Px(8.0)),
             ))
             .with_children(|bar| {
                 // Brand + live stats
@@ -167,21 +170,21 @@ pub fn setup_ui(mut commands: Commands) {
                 })
                 .with_children(|left| {
                     left.spawn((
-                        Text::new("WORLDBOX  RUST"),
+                        Text::new("WorldBox"),
                         TextFont {
-                            font_size: 14.5,
+                            font_size: 14.0,
                             ..default()
                         },
-                        TextColor(BORDER_GOLD),
+                        TextColor(TEXT_ACCENT),
                     ));
                     left.spawn((
                         HudStatsText,
                         Text::new("Year 1  |  Pop 1  |  Kingdoms 0  |  Wars 0"),
                         TextFont {
-                            font_size: 13.0,
+                            font_size: 12.5,
                             ..default()
                         },
-                        TextColor(TEXT_MAIN),
+                        TextColor(TEXT_MUTED),
                     ));
                 });
 
@@ -189,7 +192,7 @@ pub fn setup_ui(mut commands: Commands) {
                 bar.spawn(Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
-                    column_gap: Val::Px(5.0),
+                    column_gap: Val::Px(4.0),
                     flex_wrap: FlexWrap::Wrap,
                     ..default()
                 })
@@ -227,18 +230,18 @@ pub fn setup_ui(mut commands: Commands) {
                     left_col
                         .spawn((
                             Node {
-                                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                                border: UiRect::all(Val::Px(2.0)),
+                                padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
+                                border: UiRect::all(Val::Px(1.0)),
                                 ..default()
                             },
                             BackgroundColor(BG_PANEL),
                             BorderColor(BORDER_SUBTLE),
-                            BorderRadius::all(Val::Px(0.0)),
+                            BorderRadius::all(Val::Px(8.0)),
                         ))
                         .with_children(|log| {
                             log.spawn((
                                 WorldLogText,
-                                Text::new("* Year 1: World created."),
+                                Text::new("Year 1: World created."),
                                 TextFont {
                                     font_size: 11.5,
                                     ..default()
@@ -252,22 +255,22 @@ pub fn setup_ui(mut commands: Commands) {
                             Node {
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(4.0),
-                                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                                border: UiRect::all(Val::Px(2.0)),
+                                padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
+                                border: UiRect::all(Val::Px(1.0)),
                                 ..default()
                             },
                             BackgroundColor(BG_PANEL),
                             BorderColor(BORDER_SUBTLE),
-                            BorderRadius::all(Val::Px(0.0)),
+                            BorderRadius::all(Val::Px(8.0)),
                         ))
                         .with_children(|chat_box| {
                             chat_box.spawn((
-                                Text::new("* DIALOGUE  (Local LLM)"),
+                                Text::new("DIALOGUE  ·  LOCAL LLM"),
                                 TextFont {
                                     font_size: 10.5,
                                     ..default()
                                 },
-                                TextColor(BORDER_GOLD),
+                                TextColor(TEXT_MUTED),
                             ));
                             chat_box.spawn((
                                 ChatLogText,
@@ -281,35 +284,36 @@ pub fn setup_ui(mut commands: Commands) {
                         });
                 });
 
-                // Unit & Kingdom Inspector Card (visible when Inspect selects a unit, kingdom, or block)
+                // Unit & Kingdom Inspector Card (top margin reserves clean slot for Agent Town button)
                 mid.spawn((
                     InspectorPanel,
                     CollapsiblePanel(UiSection::Inspector),
                     Node {
-                        width: Val::Px(296.0),
-                        padding: UiRect::all(Val::Px(11.0)),
-                        border: UiRect::all(Val::Px(2.0)),
+                        width: Val::Px(308.0),
+                        margin: UiRect::top(Val::Px(42.0)),
+                        padding: UiRect::all(Val::Px(12.0)),
+                        border: UiRect::all(Val::Px(1.0)),
                         flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(5.0),
+                        row_gap: Val::Px(6.0),
                         ..default()
                     },
                     BackgroundColor(BG_PANEL),
                     BorderColor(BORDER_SUBTLE),
-                    BorderRadius::all(Val::Px(0.0)),
+                    BorderRadius::all(Val::Px(8.0)),
                     Visibility::Hidden,
                 ))
                 .with_children(|insp| {
                     insp.spawn((
-                        Text::new("* INSPECT"),
+                        Text::new("INSPECTOR"),
                         TextFont {
-                            font_size: 11.5,
+                            font_size: 11.0,
                             ..default()
                         },
-                        TextColor(BORDER_GOLD),
+                        TextColor(TEXT_MUTED),
                     ));
                     insp.spawn((
                         InspectorText,
-                        Text::new("* Click any person or home with Inspect."),
+                        Text::new("Click any person or home with Inspect."),
                         TextFont {
                             font_size: 12.0,
                             ..default()
@@ -318,17 +322,17 @@ pub fn setup_ui(mut commands: Commands) {
                     ));
                     spawn_inspector_action_btn(
                         insp,
-                        "* Inspect Resident",
+                        "Inspect Resident",
                         UiAction::InspectResidentInHome,
                     );
                     spawn_inspector_action_btn(
                         insp,
-                        "* Send Inside Home",
+                        "Send Inside Home",
                         UiAction::ToggleUnitInsideHome,
                     );
                     spawn_inspector_action_btn(
                         insp,
-                        "* Close Home View",
+                        "Close Home View",
                         UiAction::CloseHomeCutaway,
                     );
                 });
@@ -349,12 +353,12 @@ pub fn setup_ui(mut commands: Commands) {
                         align_items: AlignItems::Center,
                         column_gap: Val::Px(4.0),
                         padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(2.0)),
+                        border: UiRect::all(Val::Px(1.0)),
                         ..default()
                     },
                     BackgroundColor(BG_PANEL),
                     BorderColor(BORDER_SUBTLE),
-                    BorderRadius::all(Val::Px(0.0)),
+                    BorderRadius::all(Val::Px(8.0)),
                 ))
                 .with_children(|bar| {
                     spawn_compact_btn(bar, "Hand", UiAction::TogglePanMode);
@@ -363,15 +367,15 @@ pub fn setup_ui(mut commands: Commands) {
                         Button,
                         UiAction::ResetZoom,
                         Node {
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(2.5)),
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
-                            border: UiRect::all(Val::Px(1.5)),
+                            border: UiRect::all(Val::Px(1.0)),
                             ..default()
                         },
                         BackgroundColor(BG_BTN),
                         BorderColor(BORDER_SUBTLE),
-                        BorderRadius::all(Val::Px(0.0)),
+                        BorderRadius::all(Val::Px(6.0)),
                     ))
                     .with_children(|btn| {
                         btn.spawn((
@@ -397,13 +401,13 @@ pub fn setup_ui(mut commands: Commands) {
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     row_gap: Val::Px(6.0),
-                    padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                    border: UiRect::all(Val::Px(2.0)),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)),
+                    border: UiRect::all(Val::Px(1.0)),
                     ..default()
                 },
                 BackgroundColor(BG_PANEL),
                 BorderColor(BORDER_SUBTLE),
-                BorderRadius::all(Val::Px(0.0)),
+                BorderRadius::all(Val::Px(8.0)),
             ))
             .with_children(|dock| {
                 // Row 1: Category tabs + Brush size
@@ -525,9 +529,9 @@ pub fn setup_ui(mut commands: Commands) {
                 overlay
                     .spawn((
                         Node {
-                            width: Val::Px(380.0),
-                            padding: UiRect::all(Val::Px(20.0)),
-                            border: UiRect::all(Val::Px(2.0)),
+                            width: Val::Px(390.0),
+                            padding: UiRect::all(Val::Px(22.0)),
+                            border: UiRect::all(Val::Px(1.0)),
                             flex_direction: FlexDirection::Column,
                             align_items: AlignItems::Center,
                             row_gap: Val::Px(12.0),
@@ -535,25 +539,25 @@ pub fn setup_ui(mut commands: Commands) {
                         },
                         BackgroundColor(BG_PANEL),
                         BorderColor(BORDER_SUBTLE),
-                        BorderRadius::all(Val::Px(0.0)),
+                        BorderRadius::all(Val::Px(10.0)),
                     ))
                     .with_children(|card| {
                         card.spawn((
-                            Text::new("WORLD CONQUERED - VICTORY!"),
+                            Text::new("World Conquered — Victory"),
                             TextFont {
-                                font_size: 18.0,
+                                font_size: 17.5,
                                 ..default()
                             },
-                            TextColor(BORDER_GOLD),
+                            TextColor(TEXT_ACCENT),
                         ));
                         card.spawn((
                             VictoryText,
                             Text::new(""),
                             TextFont {
-                                font_size: 13.5,
+                                font_size: 13.0,
                                 ..default()
                             },
-                            TextColor(TEXT_MAIN),
+                            TextColor(TEXT_MUTED),
                         ));
                         spawn_btn(card, "Play New World", UiAction::NewWorld);
                     });
@@ -569,7 +573,7 @@ fn spawn_power_row(parent: &mut ChildBuilder, tab: PowerTab, powers: &[GodPower]
                 flex_direction: FlexDirection::Row,
                 flex_wrap: FlexWrap::Wrap,
                 justify_content: JustifyContent::Center,
-                column_gap: Val::Px(6.0),
+                column_gap: Val::Px(5.0),
                 row_gap: Val::Px(5.0),
                 display: if tab == PowerTab::Life {
                     Display::Flex
@@ -592,15 +596,15 @@ fn spawn_compact_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
             Button,
             action,
             Node {
-                padding: UiRect::axes(Val::Px(7.0), Val::Px(2.5)),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
+                border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
             BackgroundColor(BG_BTN),
             BorderColor(BORDER_SUBTLE),
-            BorderRadius::all(Val::Px(0.0)),
+            BorderRadius::all(Val::Px(6.0)),
         ))
         .with_children(|btn| {
             btn.spawn((
@@ -622,16 +626,16 @@ fn spawn_inspector_action_btn(parent: &mut ChildBuilder, label: &str, action: Ui
             action,
             Node {
                 width: Val::Percent(100.0),
-                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                 justify_content: JustifyContent::FlexStart,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
+                border: UiRect::all(Val::Px(1.0)),
                 display: Display::None,
                 ..default()
             },
             BackgroundColor(BG_BTN),
             BorderColor(BORDER_SUBTLE),
-            BorderRadius::all(Val::Px(0.0)),
+            BorderRadius::all(Val::Px(6.0)),
             Visibility::Hidden,
         ))
         .with_children(|btn| {
@@ -656,18 +660,18 @@ fn spawn_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
                 padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
+                border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
             BackgroundColor(BG_BTN),
             BorderColor(BORDER_SUBTLE),
-            BorderRadius::all(Val::Px(0.0)),
+            BorderRadius::all(Val::Px(6.0)),
         ))
         .with_children(|btn| {
             btn.spawn((
                 Text::new(label),
                 TextFont {
-                    font_size: 12.5,
+                    font_size: 12.0,
                     ..default()
                 },
                 TextColor(TEXT_MAIN),
@@ -1310,10 +1314,10 @@ pub fn sync_hud(
 
         if active {
             *bg = BackgroundColor(BG_ACTIVE);
-            *border = BorderColor(BORDER_GOLD);
+            *border = BorderColor(BORDER_ACTIVE);
         } else if *interaction == Interaction::Hovered {
             *bg = BackgroundColor(BG_BTN_HOVER);
-            *border = BorderColor(BORDER_GOLD);
+            *border = BorderColor(BORDER_HOVER);
         } else {
             *bg = BackgroundColor(BG_BTN);
             *border = BorderColor(BORDER_SUBTLE);
