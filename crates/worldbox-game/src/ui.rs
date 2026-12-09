@@ -94,13 +94,17 @@ pub fn setup_ui(mut commands: Commands) {
             ..default()
         })
         .with_children(|root| {
-            // ---- COMPACT UI COLLAPSE TOGGLE STRIP (always accessible in top-right) ----
+            // ---- COMPACT UI COLLAPSE TOGGLE STRIP (sits flush left of merged Agent Town + Spawn CTA on top row) ----
             root.spawn(Node {
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::FlexEnd,
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(5.0),
-                margin: UiRect::bottom(Val::Px(4.0)),
+                margin: UiRect {
+                    right: Val::Px(430.0),
+                    bottom: Val::Px(4.0),
+                    ..default()
+                },
                 ..default()
             })
             .with_children(|strip| {
@@ -137,7 +141,6 @@ pub fn setup_ui(mut commands: Commands) {
                         spawn_compact_btn(pills, "Tools", UiAction::ToggleSection(UiSection::Dock));
                         spawn_compact_btn(pills, "All", UiAction::ToggleAllUi);
                         spawn_compact_btn(pills, "Peek", UiAction::TogglePeekHomes);
-                        spawn_compact_btn(pills, "Theme", UiAction::OpenWorldCreator);
                     });
             });
 
@@ -284,13 +287,12 @@ pub fn setup_ui(mut commands: Commands) {
                         });
                 });
 
-                // Unit & Kingdom Inspector Card (top margin reserves clean slot for Agent Town button)
+                // Unit & Kingdom Inspector Card (visible when Inspect selects a unit, kingdom, or block)
                 mid.spawn((
                     InspectorPanel,
                     CollapsiblePanel(UiSection::Inspector),
                     Node {
                         width: Val::Px(308.0),
-                        margin: UiRect::top(Val::Px(42.0)),
                         padding: UiRect::all(Val::Px(12.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         flex_direction: FlexDirection::Column,

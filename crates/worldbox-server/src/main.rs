@@ -217,6 +217,7 @@ struct QuickJoinReq {
     name: String,
     race: Option<String>,
     bio: Option<String>,
+    personality: Option<String>,
     world_id: Option<String>,
     routine: Option<Value>,
     arrival_message: Option<String>,
@@ -248,7 +249,8 @@ async fn quick_join_handler(
                     "world_id": body.world_id.unwrap_or_else(|| DEFAULT_WORLD_ID.to_string()),
                     "name": body.name,
                     "race": body.race.unwrap_or_else(|| "Human".to_string()),
-                    "bio": body.bio.unwrap_or_default()
+                    "bio": body.bio.unwrap_or_default(),
+                    "personality": body.personality.unwrap_or_default()
                 }
             }),
         },
@@ -741,7 +743,16 @@ fn content_type(path: &Path) -> &'static str {
 
 fn generate_civilian_sentence(req_json: &str, llama_addr: &str) -> String {
     let parsed: Value = serde_json::from_str(req_json).unwrap_or_default();
+    let speaker = parsed
+        .get("speaker")
+        .and_then(Value::as_str)
+        .unwrap_or("Villager");
     let race = parsed.get("race").and_then(Value::as_str).unwrap_or("Human");
+    let personality = parsed
+        .get("personality")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
     let listener = parsed
         .get("listener")
         .and_then(Value::as_str)
@@ -765,14 +776,35 @@ fn generate_civilian_sentence(req_json: &str, llama_addr: &str) -> String {
         "peaceful day"
     };
 
+    let sys_prompt = if !personality.is_empty() {
+        format!(
+            "You are {}, a {} villager with this personality: {}. Reply with ONLY one short in-character sentence (6 to 12 words) spoken directly to your friend, strongly reflecting your personality and voice. First-person speech only, no quotes, no narration.",
+            speaker, race, personality
+        )
+    } else {
+        "Reply with ONLY one short casual sentence (5 to 10 words) spoken directly by a villager to their friend. First-person speech only, no quotes, no narration.".to_string()
+    };
+
+    let user_prompt = if !personality.is_empty() {
+        format!(
+            "Speaker: {} ({}). Personality: {}. Town: {}. Friend: {}. Topic: {}. Mood: {}.",
+            speaker, race, personality, kingdom, listener, topic, situation
+        )
+    } else {
+        format!(
+            "Race: {}. Town: {}. Friend: {}. Topic: {}. Mood: {}.",
+            race, kingdom, listener, topic, situation
+        )
+    };
+
     let payload = json!({
         "model": "qwen",
-        "max_tokens": 22,
+        "max_tokens": 28,
         "temperature": 0.85,
         "stop": ["\n"],
         "messages": [
-            { "role": "system", "content": "Reply with ONLY one short casual sentence (5 to 10 words) spoken directly by a villager to their friend. First-person speech only, no quotes, no narration." },
-            { "role": "user", "content": format!("Race: {}. Town: {}. Friend: {}. Topic: {}. Mood: {}.", race, kingdom, listener, topic, situation) }
+            { "role": "system", "content": sys_prompt },
+            { "role": "user", "content": user_prompt }
         ]
     })
     .to_string();
@@ -781,7 +813,7 @@ fn generate_civilian_sentence(req_json: &str, llama_addr: &str) -> String {
         let cleaned = raw_reply.replace(['\n', '\r', '"', '*'], " ");
         let trimmed = cleaned.trim();
         if !trimmed.is_empty() {
-            return trimmed.chars().take(88).collect();
+            return trimmed.chars().take(96).collect();
         }
     }
 

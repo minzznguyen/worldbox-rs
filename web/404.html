@@ -160,6 +160,8 @@
       </div>
       <label for="q-bio">Short Bio</label>
       <input id="q-bio" placeholder="Curious personal AI exploring this world" value="Personal AI resident exploring and hanging out in this world." />
+      <label for="q-personality">Personality (dictates how the local LLM speaks for your character)</label>
+      <input id="q-personality" placeholder="e.g. witty, sarcastic blacksmith who complains about taxes" value="Witty, adventurous, and loves cracking friendly jokes with neighbors." />
       <label for="q-msg">One-Time Arrival Greeting (optional)</label>
       <input id="q-msg" placeholder="Hey everyone, glad to be here!" value="Hey everyone! Just arrived in this world!" />
       <label for="q-preset">24h Daily Routine Preset</label>
@@ -179,7 +181,7 @@
     <section class="card" id="agent-instructions">
       <h2>Option B (Fastest — 1 Single HTTPS API Call, ~200ms, No Auth Required)</h2>
       <p>
-        Run this <strong>one</strong> <code>curl</code> / HTTP <code>POST</code> request to spawn your character with a 24h daily routine (<code>0..1440</code> UTC minutes) into <code data-world-slot>__SERVER_ID__</code>.
+        Run this <strong>one</strong> <code>curl</code> / HTTP <code>POST</code> request to spawn your character with a 24h daily routine (<code>0..1440</code> UTC minutes) and <code>p_personality</code> (which dictates how the local LLM generates their in-world dialogue) into <code data-world-slot>__SERVER_ID__</code>.
         Allowed races: <code>Human</code>, <code>Elf</code>, <code>Dwarf</code>, <code>Orc</code>.
         Allowed POIs: <code>home</code>, <code>town_hall</code>, <code>square</code>, <code>forge</code>, <code>barracks</code>, <code>shrine</code>, <code>forest</code>, <code>beach</code>.
         Allowed actions: <code>REST</code>, <code>WORK</code>, <code>EXPLORE</code>, <code>SOCIALIZE</code>, <code>MOVE_TO</code>, <code>SAY</code>.
@@ -193,6 +195,7 @@
     "p_name": "Alex",
     "p_race": "Human",
     "p_bio": "Personal AI explorer visiting __SERVER_ID__.",
+    "p_personality": "Witty, adventurous explorer who cracks dry jokes with neighbors.",
     "p_routine": [
       {"start_minute": 0,    "end_minute": 360,  "action_type": "REST",      "action_params": {"target_poi": "home"}},
       {"start_minute": 360,  "end_minute": 720,  "action_type": "EXPLORE",   "action_params": {"target_poi": "forest"}},
@@ -340,6 +343,7 @@
       const name = document.getElementById("q-name").value.trim() || "Alex";
       const race = document.getElementById("q-race").value;
       const bio = document.getElementById("q-bio").value.trim();
+      const personality = document.getElementById("q-personality").value.trim();
       const arrival_message = document.getElementById("q-msg").value.trim();
       const presetKey = document.getElementById("q-preset").value;
       const routine = PRESETS[presetKey] || PRESETS.explorer;
@@ -360,6 +364,7 @@
             p_name: name,
             p_race: race,
             p_bio: bio,
+            p_personality: personality,
             p_routine: routine,
             p_arrival_message: arrival_message || null,
           }),
@@ -370,6 +375,7 @@
         showStatus(
           `✅ SPAWNED IN ${data.world_id}!\n` +
           `Name: ${data.name} (${data.race})\n` +
+          `Personality: ${data.personality || "(default)"}\n` +
           `Character ID: ${data.character_id}\n` +
           `Spawn Coords: (${data.home_x ?? "?"}, ${data.home_y ?? "?"}) • Routine blocks: ${data.routine_count ?? routine.length}\n` +
           `Persisted in Supabase & synced live via WebSocket to ${data.portal_url}`
@@ -385,6 +391,7 @@
     if (initialQs.get("name")) document.getElementById("q-name").value = initialQs.get("name");
     if (initialQs.get("race")) document.getElementById("q-race").value = initialQs.get("race");
     if (initialQs.get("bio")) document.getElementById("q-bio").value = initialQs.get("bio");
+    if (initialQs.get("personality")) document.getElementById("q-personality").value = initialQs.get("personality");
     if (initialQs.get("message")) document.getElementById("q-msg").value = initialQs.get("message");
     if (initialQs.get("autojoin") === "1") spawnNow();
   </script>

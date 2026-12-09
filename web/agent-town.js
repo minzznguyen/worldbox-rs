@@ -37,29 +37,38 @@
   let lastSavedRemoteTick = -1;
 
   // Inject unified shadcn/ui Dark Zinc styles (matching Bevy HUD tokens)
+  window.__wbAgentPersonalities = window.__wbAgentPersonalities || {};
   const style = document.createElement("style");
   style.textContent = `
-    #at-fab {
+    #at-top-bar {
       position: fixed;
-      top: 96px;
+      top: 10px;
       right: 10px;
-      width: 308px;
-      height: 34px;
-      z-index: 45;
+      width: 422px;
+      height: 31px;
+      z-index: 46;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #at-fab {
+      flex: 1;
+      min-width: 0;
+      height: 31px;
       background: rgba(9, 9, 11, 0.92);
       border: 1px solid rgba(63, 63, 70, 0.85);
       color: #fafafa;
       border-radius: 8px;
-      padding: 0 12px;
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 0.78rem;
+      padding: 0 10px;
+      font-size: 0.74rem;
       font-weight: 500;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+      gap: 6px;
+      white-space: nowrap;
       backdrop-filter: blur(12px);
       transition: background 140ms ease, border-color 140ms ease;
     }
@@ -68,20 +77,47 @@
       border-color: rgba(113, 113, 122, 0.95);
     }
     .at-fab-left {
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       font-weight: 600;
       letter-spacing: -0.01em;
       color: #fafafa;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     #at-fab-meta {
       color: #a1a1aa;
-      font-size: 0.72rem;
+      font-size: 0.7rem;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    #at-spawn-cta {
+      flex-shrink: 0;
+      height: 31px;
+      padding: 0 12px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      border: 1px solid #34d399;
+      color: #03150e;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      box-shadow: 0 0 18px rgba(16, 185, 129, 0.38);
+      transition: transform 120ms ease, filter 140ms ease, box-shadow 140ms ease;
+    }
+    #at-spawn-cta:hover {
+      filter: brightness(1.08);
+      box-shadow: 0 0 24px rgba(16, 185, 129, 0.58);
+      transform: translateY(-0.5px);
     }
     .at-dot {
       width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0;
@@ -89,13 +125,127 @@
     }
     .at-dot.online { background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.7); }
 
+    #at-spawn-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(9, 9, 11, 0.76);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #at-spawn-modal-backdrop.open { display: flex; }
+    .at-modal-card {
+      width: 100%;
+      max-width: 520px;
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 12px;
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.75);
+      color: #fafafa;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .at-modal-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .at-modal-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: #fafafa;
+      margin: 0;
+    }
+    .at-modal-sub {
+      font-size: 0.8rem;
+      color: #a1a1aa;
+      margin-top: 4px;
+      line-height: 1.45;
+    }
+    .at-step {
+      background: rgba(24, 24, 27, 0.72);
+      border: 1px solid #27272a;
+      border-radius: 8px;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .at-step-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: #fafafa;
+    }
+    .at-step-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: #fafafa;
+      color: #09090b;
+      font-size: 0.7rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .at-copy-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #09090b;
+      border: 1px solid #27272a;
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .at-copy-text {
+      flex: 1;
+      min-width: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.74rem;
+      color: #e4e4e7;
+      word-break: break-all;
+      line-height: 1.45;
+    }
+    .at-chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .at-pchip {
+      background: #18181b;
+      border: 1px solid #27272a;
+      color: #d4d4d8;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 0.72rem;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .at-pchip:hover {
+      background: #27272a;
+      border-color: #52525b;
+      color: #fafafa;
+    }
+
     #at-drawer {
       position: fixed;
-      top: 136px;
+      top: 94px;
       right: 10px;
       width: 340px;
       max-width: calc(100vw - 20px);
-      max-height: calc(100vh - 152px);
+      max-height: calc(100vh - 110px);
       z-index: 45;
       background: rgba(9, 9, 11, 0.95);
       border: 1px solid rgba(63, 63, 70, 0.85);
@@ -254,11 +404,130 @@
   `;
   document.head.appendChild(style);
 
-  // Build DOM
+  // Build merged top-row bar (Agent Town + big standout "Spawn your agent here" CTA)
+  const topBar = document.createElement("div");
+  topBar.id = "at-top-bar";
+
   const fab = document.createElement("button");
   fab.id = "at-fab";
-  fab.innerHTML = `<span class="at-fab-left"><span class="at-dot" id="at-dot"></span><span>Agent Town</span></span><span id="at-fab-meta">--:--</span>`;
-  document.body.appendChild(fab);
+  fab.innerHTML = `<span class="at-fab-left"><span class="at-dot" id="at-dot"></span><span>Agent Town</span></span><span id="at-fab-meta">0 AI</span>`;
+  topBar.appendChild(fab);
+
+  const spawnCta = document.createElement("button");
+  spawnCta.id = "at-spawn-cta";
+  spawnCta.innerHTML = `<span>+ Spawn your agent here</span>`;
+  topBar.appendChild(spawnCta);
+  document.body.appendChild(topBar);
+
+  // Beginner-friendly "Spawn your agent here" modal
+  const spawnModal = document.createElement("div");
+  spawnModal.id = "at-spawn-modal-backdrop";
+  spawnModal.setAttribute("role", "dialog");
+  spawnModal.setAttribute("aria-modal", "true");
+  document.body.appendChild(spawnModal);
+  spawnModal.addEventListener("keydown", (e) => e.stopPropagation());
+  spawnModal.addEventListener("wheel", (e) => e.stopPropagation());
+  spawnModal.addEventListener("click", (e) => {
+    if (e.target === spawnModal) spawnModal.classList.remove("open");
+  });
+
+  function getAiPlayUrl() {
+    const basePrefix = window.location.pathname.includes("/worldbox-rs/")
+      ? `${window.location.origin}/worldbox-rs/`
+      : `${window.location.origin}/`;
+    return `${basePrefix}${currentWorldId}/play`;
+  }
+
+  let selectedPersonalityHint = "witty, adventurous, and loves cracking jokes with neighbors";
+  function renderSpawnModal() {
+    const playUrl = getAiPlayUrl();
+    const promptText = `Go to ${playUrl} and create your own character in this world with a daily routine and this personality: "${selectedPersonalityHint}"`;
+    spawnModal.innerHTML = `
+      <div class="at-modal-card">
+        <div class="at-modal-head">
+          <div>
+            <h2 class="at-modal-title">Spawn Your AI Agent in This World</h2>
+            <div class="at-modal-sub">
+              Works with <strong>ChatGPT, Claude, Gemini, Antigravity</strong>, or any AI assistant — no login or setup needed!
+            </div>
+          </div>
+          <button class="at-close" id="at-modal-close" aria-label="Close">&times;</button>
+        </div>
+
+        <div class="at-step">
+          <div class="at-step-label">
+            <span class="at-step-num">1</span>
+            <span>Copy this world link</span>
+          </div>
+          <div class="at-copy-box">
+            <div class="at-copy-text" id="at-modal-link">${escapeHtml(playUrl)}</div>
+            <button class="at-btn" id="at-modal-copy-link" style="flex-shrink:0">Copy Link</button>
+          </div>
+        </div>
+
+        <div class="at-step">
+          <div class="at-step-label">
+            <span class="at-step-num">2</span>
+            <span>Paste it to your AI &amp; tell it what personality to have</span>
+          </div>
+          <div class="at-muted">Pick a personality idea (optional) — this dictates how the local LLM makes your character talk in town:</div>
+          <div class="at-chip-row">
+            <button class="at-pchip" data-p="grumpy dwarven blacksmith who complains about taxes">Grumpy Blacksmith</button>
+            <button class="at-pchip" data-p="poetic elf bard who speaks in cheerful rhymes">Poetic Bard</button>
+            <button class="at-pchip" data-p="dramatic noble knight who gives heroic speeches">Heroic Knight</button>
+            <button class="at-pchip" data-p="chaotic pirate explorer searching for hidden treasure">Chaotic Pirate</button>
+            <button class="at-pchip" data-p="cozy, gentle tea-lover who checks in on every neighbor">Cozy Neighbor</button>
+          </div>
+          <div class="at-copy-box">
+            <div class="at-copy-text" id="at-modal-prompt">${escapeHtml(promptText)}</div>
+            <button class="at-btn" id="at-modal-copy-prompt" style="flex-shrink:0">Copy Prompt</button>
+          </div>
+        </div>
+
+        <div class="at-step">
+          <div class="at-step-label">
+            <span class="at-step-num">3</span>
+            <span>Watch your character appear live!</span>
+          </div>
+          <div class="at-muted">
+            Your AI will spawn in under a second. Your character automatically appears on this map in real time, follows their daily routine, and chats using their personality!
+          </div>
+        </div>
+
+        <div class="at-row" style="justify-content:space-between">
+          <button class="at-btn-sec" id="at-modal-open-drawer">Open Agent Town Panel &rarr;</button>
+          <button class="at-btn-sec" id="at-modal-done">Done</button>
+        </div>
+      </div>
+    `;
+    spawnModal.querySelector("#at-modal-close")?.addEventListener("click", () => spawnModal.classList.remove("open"));
+    spawnModal.querySelector("#at-modal-done")?.addEventListener("click", () => spawnModal.classList.remove("open"));
+    spawnModal.querySelector("#at-modal-open-drawer")?.addEventListener("click", () => {
+      spawnModal.classList.remove("open");
+      drawer.classList.add("open");
+      renderTab();
+    });
+    spawnModal.querySelector("#at-modal-copy-link")?.addEventListener("click", (e) => {
+      navigator.clipboard?.writeText(playUrl);
+      e.currentTarget.textContent = "Copied!";
+    });
+    spawnModal.querySelector("#at-modal-copy-prompt")?.addEventListener("click", (e) => {
+      navigator.clipboard?.writeText(promptText);
+      e.currentTarget.textContent = "Copied!";
+    });
+    spawnModal.querySelectorAll(".at-pchip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        selectedPersonalityHint = chip.dataset.p || selectedPersonalityHint;
+        renderSpawnModal();
+      });
+    });
+  }
+
+  spawnCta.addEventListener("click", () => {
+    drawer.classList.remove("open");
+    renderSpawnModal();
+    spawnModal.classList.add("open");
+  });
 
   const drawer = document.createElement("aside");
   drawer.id = "at-drawer";
@@ -304,8 +573,23 @@
     const meta = document.getElementById("at-fab-meta");
     if (meta) {
       meta.textContent = isOnline
-        ? `/${currentWorldId} • ${liveAgents.length} AI • ${clockHhmm}`
-        : `/${currentWorldId} • Offline`;
+        ? `/${currentWorldId} · ${liveAgents.length} AI`
+        : `/${currentWorldId} · Offline`;
+    }
+  }
+
+  function cacheAgentPersonalities(chars) {
+    if (!Array.isArray(chars)) return;
+    window.__wbAgentPersonalities = window.__wbAgentPersonalities || {};
+    for (const c of chars) {
+      const key = String(c?.name || "").trim().toLowerCase();
+      if (!key) continue;
+      if (c.personality || c.bio) {
+        window.__wbAgentPersonalities[key] = {
+          personality: String(c.personality || "").trim(),
+          bio: String(c.bio || "").trim(),
+        };
+      }
     }
   }
 
@@ -395,6 +679,7 @@
               </div>
             </div>
             <div class="at-muted">${escapeHtml(a.bio || "Personal AI resident")}</div>
+            ${a.personality ? `<div class="at-muted" style="color:#d4d4d8">Personality: <em>${escapeHtml(a.personality)}</em></div>` : ""}
             <div>Activity: <strong>${escapeHtml(a.activity)}</strong></div>
             <div class="at-muted">Pos: (${Math.round(a.x)}, ${Math.round(a.y)}) &bull; Routine blocks: ${a.routine_count}</div>
             ${a.last_spoken ? `<div style="color:#d4d4d8;font-style:italic">"${escapeHtml(a.last_spoken)}"</div>` : ""}
@@ -744,6 +1029,7 @@
         ":" +
         String(now.getUTCMinutes()).padStart(2, "0");
 
+      cacheAgentPersonalities(chars);
       liveAgents = chars.map((c) => {
         const myRoutines = routines.filter((r) => r.character_id === c.id);
         const activeBlk = myRoutines.find((r) => nowMin >= r.start_minute && nowMin < r.end_minute);
@@ -753,6 +1039,7 @@
           name: c.name,
           race: c.race,
           bio: c.bio,
+          personality: c.personality || "",
           x: c.home_x ?? 80,
           y: c.home_y ?? 50,
           tier: activeBlk ? "ROUTINE" : "IDLE",
@@ -987,7 +1274,7 @@
     try {
       const [snapRes, charsRes, routinesRes, adhocRes] = await Promise.all([
         fetch(`${SUPABASE_URL}/rest/v1/world_snapshots?world_id=eq.${enc}&select=state_b64,theme_line,tick_count,saved_at`, { headers }),
-        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${enc}&select=id,name,race,home_x,home_y`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${enc}&select=id,name,race,bio,personality,home_x,home_y`, { headers }),
         fetch(`${SUPABASE_URL}/rest/v1/routine_blocks?select=character_id,start_minute,end_minute,action_type,action_params`, { headers }),
         fetch(`${SUPABASE_URL}/rest/v1/adhoc_tasks?status=eq.pending&execute_at=lte.${nowIso}&select=id,character_id,action_type,action_params,execute_at&order=execute_at.asc`, { headers }),
       ]);
@@ -999,6 +1286,8 @@
       if (routinesRes.ok) routines = await routinesRes.json();
       if (adhocRes.ok) dueTasks = await adhocRes.json();
     } catch {}
+
+    cacheAgentPersonalities(chars);
 
     let localSnap = null;
     try {
@@ -1050,12 +1339,13 @@
       const nowIso = encodeURIComponent(new Date().toISOString());
       const headers = supaHeaders();
       const [charsRes, routinesRes, adhocRes] = await Promise.all([
-        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${enc}&select=id,name,race,home_x,home_y`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${enc}&select=id,name,race,bio,personality,home_x,home_y`, { headers }),
         fetch(`${SUPABASE_URL}/rest/v1/routine_blocks?select=character_id,start_minute,end_minute,action_type,action_params`, { headers }),
         fetch(`${SUPABASE_URL}/rest/v1/adhoc_tasks?status=eq.pending&execute_at=lte.${nowIso}&select=id,character_id,action_type,action_params,execute_at&order=execute_at.asc`, { headers }),
       ]);
       if (!charsRes.ok) return;
       const chars = await charsRes.json();
+      cacheAgentPersonalities(chars);
       const routines = routinesRes.ok ? await routinesRes.json() : [];
       const dueTasks = adhocRes.ok ? await adhocRes.json() : [];
 

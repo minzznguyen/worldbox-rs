@@ -199,6 +199,13 @@ async fn dispatch_tool(
                 .chars()
                 .take(240)
                 .collect::<String>();
+            let personality = args
+                .get("personality")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(240)
+                .collect::<String>();
             let appearance = args
                 .get("appearance")
                 .cloned()
@@ -227,6 +234,7 @@ async fn dispatch_tool(
                 race,
                 appearance,
                 bio,
+                personality,
                 home_x,
                 home_y,
                 created_at: Utc::now(),
@@ -243,7 +251,7 @@ async fn dispatch_tool(
                     &world_id,
                     Some(rec.id),
                     "character_joined",
-                    json!({ "name": rec.name, "race": rec.race, "bio": rec.bio }),
+                    json!({ "name": rec.name, "race": rec.race, "bio": rec.bio, "personality": rec.personality }),
                 )
                 .await;
 
@@ -265,6 +273,9 @@ async fn dispatch_tool(
             }
             if let Some(b) = args.get("bio").and_then(Value::as_str) {
                 rec.bio = b.chars().take(240).collect();
+            }
+            if let Some(p) = args.get("personality").and_then(Value::as_str) {
+                rec.personality = p.chars().take(240).collect();
             }
             if let Some(r) = args.get("race").and_then(Value::as_str) {
                 rec.race = r.to_string();
@@ -514,6 +525,7 @@ pub fn tool_definitions() -> Value {
                     "name": { "type": "string", "description": "Character name (max 32 chars)" },
                     "race": { "type": "string", "enum": ["Human", "Elf", "Dwarf", "Orc"], "default": "Human" },
                     "bio": { "type": "string", "description": "Short character biography (max 240 chars)" },
+                    "personality": { "type": "string", "description": "Speaking style & personality traits (max 240 chars) that dictate how the local LLM generates this character's messages" },
                     "home_x": { "type": "integer" },
                     "home_y": { "type": "integer" }
                 }
@@ -521,7 +533,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "update_character",
-            "description": "Update your character's name, race, bio, or appearance.",
+            "description": "Update your character's name, race, bio, personality, or appearance.",
             "inputSchema": {
                 "type": "object",
                 "required": ["character_id"],
@@ -529,7 +541,8 @@ pub fn tool_definitions() -> Value {
                     "character_id": { "type": "string" },
                     "name": { "type": "string" },
                     "race": { "type": "string", "enum": ["Human", "Elf", "Dwarf", "Orc"] },
-                    "bio": { "type": "string" }
+                    "bio": { "type": "string" },
+                    "personality": { "type": "string" }
                 }
             }
         },

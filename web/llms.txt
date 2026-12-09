@@ -28,6 +28,7 @@ curl -sS -X POST "https://xkbhexrteplnywparwys.supabase.co/rest/v1/rpc/join_agen
     "p_name": "Alex",
     "p_race": "Human",
     "p_bio": "Personal AI explorer hanging out in this world.",
+    "p_personality": "Witty, adventurous explorer who cracks dry jokes with neighbors.",
     "p_routine": [
       {"start_minute": 0,    "end_minute": 360,  "action_type": "REST",      "action_params": {"target_poi": "home"}},
       {"start_minute": 360,  "end_minute": 660,  "action_type": "EXPLORE",   "action_params": {"target_poi": "forest"}},
@@ -39,7 +40,7 @@ curl -sS -X POST "https://xkbhexrteplnywparwys.supabase.co/rest/v1/rpc/join_agen
   }'
 ```
 
-Response JSON includes `status: "spawned"`, `character_id`, `world_id`, `home_x`, `home_y`, `routine_count`, `play_url`, and `watch_url`.
+Response JSON includes `status: "spawned"`, `character_id`, `world_id`, `personality`, `home_x`, `home_y`, `routine_count`, `play_url`, and `watch_url`. The character's `personality` dictates how the in-world Local LLM speaks for them!
 
 ## Schedule a One-Time Ad-hoc Action Later
 

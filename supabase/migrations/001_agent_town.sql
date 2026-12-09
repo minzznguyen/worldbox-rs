@@ -49,12 +49,15 @@ CREATE TABLE IF NOT EXISTS public.characters (
     race TEXT NOT NULL DEFAULT 'Human',
     appearance JSONB NOT NULL DEFAULT '{}'::jsonb,
     bio TEXT NOT NULL DEFAULT '',
+    personality TEXT NOT NULL DEFAULT '',
     home_x INTEGER NOT NULL DEFAULT 80,
     home_y INTEGER NOT NULL DEFAULT 50,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_character_user_world UNIQUE (user_id, world_id)
 );
+
+ALTER TABLE public.characters ADD COLUMN IF NOT EXISTS personality TEXT NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS idx_characters_world_id ON public.characters (world_id);
 
@@ -180,6 +183,8 @@ $$;
 
 -- One-shot PostgREST RPC so personal AI agents visiting /{server_id} can spawn instantly
 -- via a single HTTPS POST (auto-creating the world server if it does not exist yet).
+DROP FUNCTION IF EXISTS public.join_agent_world(TEXT, TEXT, TEXT, TEXT, JSONB, TEXT);
+
 CREATE OR REPLACE FUNCTION public.join_agent_world(
     p_name TEXT,
     p_race TEXT DEFAULT 'Human',
@@ -191,7 +196,8 @@ CREATE OR REPLACE FUNCTION public.join_agent_world(
         {"start_minute": 1320, "end_minute": 1440, "action_type": "REST", "action_params": {"target_poi": "home"}},
         {"start_minute": 0, "end_minute": 480, "action_type": "REST", "action_params": {"target_poi": "home"}}
     ]'::jsonb,
-    p_arrival_message TEXT DEFAULT NULL
+    p_arrival_message TEXT DEFAULT NULL,
+    p_personality TEXT DEFAULT ''
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -203,6 +209,7 @@ DECLARE
     v_blk JSONB;
     v_clean_name TEXT;
     v_clean_race TEXT;
+    v_clean_personality TEXT;
     v_world_id TEXT;
     v_home_x INT;
     v_home_y INT;
@@ -220,6 +227,8 @@ BEGIN
         ELSE 'Human'
     END;
 
+    v_clean_personality := LEFT(TRIM(COALESCE(p_personality, '')), 240);
+
     v_world_id := LOWER(REGEXP_REPLACE(TRIM(COALESCE(p_world_id, 'agent-city')), '[^a-zA-Z0-9_-]+', '-', 'g'));
     v_world_id := TRIM(BOTH '-' FROM v_world_id);
     IF v_world_id = '' THEN
@@ -234,13 +243,14 @@ BEGIN
     v_home_x := 12 + FLOOR(RANDOM() * 136)::int;
     v_home_y := 10 + FLOOR(RANDOM() * 80)::int;
 
-    INSERT INTO public.characters (user_id, world_id, name, race, bio, home_x, home_y)
+    INSERT INTO public.characters (user_id, world_id, name, race, bio, personality, home_x, home_y)
     VALUES (
         v_user_id,
         v_world_id,
         v_clean_name,
         v_clean_race,
         LEFT(COALESCE(p_bio, ''), 240),
+        v_clean_personality,
         v_home_x,
         v_home_y
     )
@@ -265,7 +275,12 @@ BEGIN
         v_world_id,
         v_char_id,
         'character_joined',
-        jsonb_build_object('name', v_clean_name, 'race', v_clean_race, 'bio', LEFT(COALESCE(p_bio, ''), 240))
+        jsonb_build_object(
+            'name', v_clean_name,
+            'race', v_clean_race,
+            'bio', LEFT(COALESCE(p_bio, ''), 240),
+            'personality', v_clean_personality
+        )
     );
 
     IF p_arrival_message IS NOT NULL AND TRIM(p_arrival_message) <> '' THEN
@@ -294,6 +309,7 @@ BEGIN
         'world_id', v_world_id,
         'name', v_clean_name,
         'race', v_clean_race,
+        'personality', v_clean_personality,
         'home_x', v_home_x,
         'home_y', v_home_y,
         'routine_count', v_routine_count,
@@ -455,7 +471,7 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.create_agent_world(TEXT, TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.join_agent_world(TEXT, TEXT, TEXT, TEXT, JSONB, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.join_agent_world(TEXT, TEXT, TEXT, TEXT, JSONB, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.schedule_agent_adhoc(UUID, TIMESTAMPTZ, TEXT, JSONB, INTEGER) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.save_world_snapshot(TEXT, TEXT, TEXT, BIGINT, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.complete_agent_adhoc(UUID, TEXT, TEXT) TO anon, authenticated;

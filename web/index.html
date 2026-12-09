@@ -266,8 +266,44 @@
     function fallbackLine(data) {
       const friend = data.listener || "friend";
       const town = data.kingdom || "our village";
-      if (data.fire) return `Quick ${friend}, grab water before the flames spread!`;
-      if (data.war) return `Stay sharp ${friend}, our warriors march for ${town}!`;
+      const p = String(data.personality || "").trim();
+      const pl = p.toLowerCase();
+      if (data.fire) {
+        if (/(grump|cynic|sarcas)/.test(pl)) return `Great, ${friend}, everything is on fire again—pass a bucket!`;
+        if (/(dramat|noble|knight|hero)/.test(pl)) return `Stand fast ${friend}, we shall vanquish these flames together!`;
+        return `Quick ${friend}, grab water before the flames spread!`;
+      }
+      if (data.war) {
+        if (/(grump|cynic|sarcas)/.test(pl)) return `Another war in ${town}, ${friend}? My boots aren't even dry!`;
+        if (/(dramat|noble|knight|hero)/.test(pl)) return `For the glory of ${town}, rally beside me, ${friend}!`;
+        return `Stay sharp ${friend}, our warriors march for ${town}!`;
+      }
+      if (p) {
+        if (/(pirate|ahoy|captain|buccaneer)/.test(pl)) {
+          return `Ahoy ${friend}, there be shiny treasure waiting past ${town}!`;
+        }
+        if (/(grump|cynic|sarcas|cranky|blunt|tsundere)/.test(pl)) {
+          return `Honestly ${friend}, ${town} would fall apart without me watching it.`;
+        }
+        if (/(poet|bard|rhyme|lyrical|romantic)/.test(pl)) {
+          return `Oh ${friend}, the golden sun sings softly over ${town} today!`;
+        }
+        if (/(dramat|noble|knight|royal|stoic|hero)/.test(pl)) {
+          return `Hear me ${friend}, our destiny in ${town} grows stronger each dawn!`;
+        }
+        if (/(chaos|chaotic|mischiev|gremlin|playful|hyper|cheer)/.test(pl)) {
+          return `Hey ${friend}, bet you five gold I can climb the tallest roof in ${town}!`;
+        }
+        if (/(myster|cryptic|wizard|philosoph|wise|calm|zen)/.test(pl)) {
+          return `Listen closely ${friend}, the winds of ${town} whisper strange secrets.`;
+        }
+        if (/(nerd|curious|scient|inventor|tech|engineer|analytic)/.test(pl)) {
+          return `Hey ${friend}, I calculated a faster way to upgrade ${town}'s forge!`;
+        }
+        if (/(shy|gentle|kind|sweet|wholesome|cozy)/.test(pl)) {
+          return `Hi ${friend}, I hope your day in ${town} is super cozy!`;
+        }
+      }
       const pool = [
         `Hey ${friend}, I just mined fresh Iron Ore near ${town}!`,
         `Watch out ${friend}, keep sparks away from the TNT blocks!`,
@@ -304,26 +340,40 @@
       if (!gen || llmBusy) return fallbackLine(data);
       llmBusy = true;
       const mood = data.fire ? "fire nearby" : data.war ? "at war" : "peaceful";
-      const messages = [
-        {
-          role: "system",
-          content: "Reply with ONLY one short casual sentence (5 to 10 words) a villager says directly to a friend. First person only, no quotes.",
-        },
-        {
-          role: "user",
-          content: "Friend: Mira. Town: Valoria. Topic: harvest. Mood: peaceful.",
-        },
-        {
-          role: "assistant",
-          content: "Hey Mira, the wheat harvest looks great today!",
-        },
-        {
-          role: "user",
-          content: `Friend: ${data.listener || "friend"}. Town: ${data.kingdom || "village"}. Topic: ${data.topic || "village life"}. Mood: ${mood}.`,
-        },
-      ];
+      const personality = String(data.personality || "").trim();
+      const speaker = data.speaker || "Villager";
+      const race = data.race || "Human";
+      const messages = personality
+        ? [
+            {
+              role: "system",
+              content: `You are ${speaker}, a ${race} with this personality: ${personality}. Reply with ONLY one short in-character sentence (6 to 12 words) spoken directly to your friend, strongly matching your personality and voice. First person only, no quotes.`,
+            },
+            {
+              role: "user",
+              content: `Personality: ${personality}. Friend: ${data.listener || "friend"}. Town: ${data.kingdom || "village"}. Topic: ${data.topic || "village life"}. Mood: ${mood}.`,
+            },
+          ]
+        : [
+            {
+              role: "system",
+              content: "Reply with ONLY one short casual sentence (5 to 10 words) a villager says directly to a friend. First person only, no quotes.",
+            },
+            {
+              role: "user",
+              content: "Friend: Mira. Town: Valoria. Topic: harvest. Mood: peaceful.",
+            },
+            {
+              role: "assistant",
+              content: "Hey Mira, the wheat harvest looks great today!",
+            },
+            {
+              role: "user",
+              content: `Friend: ${data.listener || "friend"}. Town: ${data.kingdom || "village"}. Topic: ${data.topic || "village life"}. Mood: ${mood}.`,
+            },
+          ];
       try {
-        const out = await gen(messages, { max_new_tokens: 22, do_sample: true, temperature: 0.85 });
+        const out = await gen(messages, { max_new_tokens: 28, do_sample: true, temperature: 0.85 });
         const generated = out?.[0]?.generated_text;
         const last = Array.isArray(generated) ? generated[generated.length - 1]?.content : String(generated || "");
         const clean = sanitizeOneSentence(last);
@@ -470,9 +520,17 @@
         let data = {};
         try { data = JSON.parse(init?.body || "{}"); } catch {}
 
+        // Enrich with personal AI character's personality from Supabase/Agent Town
+        const spKey = String(data.speaker || "").trim().toLowerCase();
+        const agentMeta = spKey && window.__wbAgentPersonalities ? window.__wbAgentPersonalities[spKey] : null;
+        if (agentMeta && agentMeta.personality && !data.personality) {
+          data.personality = agentMeta.personality;
+        }
+        const enrichedInit = init ? { ...init, body: JSON.stringify(data) } : init;
+
         if (backendAvailable !== false) {
           try {
-            const resp = await origFetch(input, init);
+            const resp = await origFetch(input, enrichedInit);
             if (resp.ok) {
               backendAvailable = true;
               return resp;

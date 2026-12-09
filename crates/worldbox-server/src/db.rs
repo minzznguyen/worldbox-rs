@@ -32,6 +32,8 @@ pub struct CharacterRecord {
     pub race: String,
     pub appearance: Value,
     pub bio: String,
+    #[serde(default)]
+    pub personality: String,
     pub home_x: i32,
     pub home_y: i32,
     pub created_at: DateTime<Utc>,
@@ -281,18 +283,19 @@ impl Store {
             Self::Postgres(pool) => {
                 let row = sqlx::query(
                     "INSERT INTO public.characters \
-                     (id, user_id, world_id, unit_id, name, race, appearance, bio, home_x, home_y) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+                     (id, user_id, world_id, unit_id, name, race, appearance, bio, personality, home_x, home_y) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
                      ON CONFLICT (user_id, world_id) DO UPDATE SET \
                        name = EXCLUDED.name, \
                        race = EXCLUDED.race, \
                        appearance = EXCLUDED.appearance, \
                        bio = EXCLUDED.bio, \
+                       personality = EXCLUDED.personality, \
                        home_x = EXCLUDED.home_x, \
                        home_y = EXCLUDED.home_y, \
                        unit_id = COALESCE(EXCLUDED.unit_id, public.characters.unit_id), \
                        updated_at = NOW() \
-                     RETURNING id, user_id, world_id, unit_id, name, race, appearance, bio, home_x, home_y, created_at",
+                     RETURNING id, user_id, world_id, unit_id, name, race, appearance, bio, personality, home_x, home_y, created_at",
                 )
                 .bind(rec.id)
                 .bind(&rec.user_id)
@@ -302,6 +305,7 @@ impl Store {
                 .bind(&rec.race)
                 .bind(&rec.appearance)
                 .bind(&rec.bio)
+                .bind(&rec.personality)
                 .bind(rec.home_x)
                 .bind(rec.home_y)
                 .fetch_one(pool)
@@ -317,6 +321,7 @@ impl Store {
                     race: row.get("race"),
                     appearance: row.get("appearance"),
                     bio: row.get("bio"),
+                    personality: row.get("personality"),
                     home_x: row.get("home_x"),
                     home_y: row.get("home_y"),
                     created_at: row.get("created_at"),
@@ -346,7 +351,7 @@ impl Store {
         match self {
             Self::Postgres(pool) => {
                 let row = sqlx::query(
-                    "SELECT id, user_id, world_id, unit_id, name, race, appearance, bio, home_x, home_y, created_at \
+                    "SELECT id, user_id, world_id, unit_id, name, race, appearance, bio, personality, home_x, home_y, created_at \
                      FROM public.characters WHERE id = $1",
                 )
                 .bind(id)
@@ -362,6 +367,7 @@ impl Store {
                     race: r.get("race"),
                     appearance: r.get("appearance"),
                     bio: r.get("bio"),
+                    personality: r.get("personality"),
                     home_x: r.get("home_x"),
                     home_y: r.get("home_y"),
                     created_at: r.get("created_at"),
@@ -378,7 +384,7 @@ impl Store {
         match self {
             Self::Postgres(pool) => {
                 let rows = sqlx::query(
-                    "SELECT id, user_id, world_id, unit_id, name, race, appearance, bio, home_x, home_y, created_at \
+                    "SELECT id, user_id, world_id, unit_id, name, race, appearance, bio, personality, home_x, home_y, created_at \
                      FROM public.characters WHERE world_id = $1 ORDER BY created_at ASC",
                 )
                 .bind(world_id)
@@ -396,6 +402,7 @@ impl Store {
                         race: r.get("race"),
                         appearance: r.get("appearance"),
                         bio: r.get("bio"),
+                        personality: r.get("personality"),
                         home_x: r.get("home_x"),
                         home_y: r.get("home_y"),
                         created_at: r.get("created_at"),
