@@ -1154,10 +1154,10 @@ pub struct World {
     pub events: Vec<WorldEvent>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
-    next_unit_id: u32,
-    next_dragon_id: u32,
-    next_kingdom_id: u32,
-    rng: Rng,
+    pub(crate) next_unit_id: u32,
+    pub(crate) next_dragon_id: u32,
+    pub(crate) next_kingdom_id: u32,
+    pub(crate) rng: Rng,
 }
 
 impl World {

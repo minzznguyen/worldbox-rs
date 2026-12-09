@@ -996,6 +996,11 @@
       setTimeout(() => loader.remove(), 320);
       if (initialWorldParam) {
         applyServerIdToUrl(initialWorldParam, initialWorldParam);
+        if (typeof window.__wbLoadPersistentWorld === "function") {
+          window.__wbLoadPersistentWorld(initialWorldParam);
+        } else {
+          window.__wbPendingRestoreServerId = initialWorldParam;
+        }
         canvas.focus();
       } else {
         window.__wbOpenWorldCreator();

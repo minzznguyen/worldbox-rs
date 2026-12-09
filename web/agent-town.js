@@ -356,6 +356,9 @@
         localStorage.setItem("wb_agent_world_id", currentWorldId);
         try { history.replaceState({ worldId: currentWorldId }, "", `${pathPrefix}${currentWorldId}`); } catch {}
         setOnline(backendOnline);
+        if (typeof window.__wbLoadPersistentWorld === "function") {
+          window.__wbLoadPersistentWorld(currentWorldId);
+        }
         connectRealtime();
         renderTab();
       });
@@ -695,6 +698,245 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  // ── Persistent World Snapshots + Closed-Form Routine Math + Ad-hoc Sync ──
+  window.__wbRestoreQueue = window.__wbRestoreQueue || [];
+  window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
+  window.__wbFlushSnapshotRequested = false;
+  let latestSnap = null;
+  let knownAgentIds = new Set();
+  let completedTaskIds = new Set();
+  let lastSavedRemoteTick = -1;
+
+  function supaHeaders() {
+    return {
+      "Content-Type": "application/json",
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+    };
+  }
+
+  function sanitizeField(s) {
+    return String(s ?? "").replace(/[\t\r\n]+/g, " ").trim();
+  }
+
+  function formatAgentLines(chars, routines, dueTasks) {
+    const lines = [];
+    const charById = new Map();
+    for (const c of chars || []) {
+      charById.set(c.id, c);
+      const myRoutines = (routines || [])
+        .filter((r) => r.character_id === c.id)
+        .map((r) => {
+          const poi = sanitizeField(r.action_params?.target_poi || "");
+          return `${r.start_minute},${r.end_minute},${sanitizeField(r.action_type)},${poi}`;
+        })
+        .join(";");
+      lines.push(
+        `A\t${sanitizeField(c.name)}\t${sanitizeField(c.race || "Human")}\t${c.home_x ?? 80}\t${c.home_y ?? 50}\t${myRoutines}`
+      );
+    }
+    const matchedTasks = [];
+    for (const t of dueTasks || []) {
+      const ch = charById.get(t.character_id);
+      if (!ch || completedTaskIds.has(t.id)) continue;
+      const poi = sanitizeField(t.action_params?.target_poi || "");
+      const msg = sanitizeField(t.action_params?.message || "");
+      lines.push(
+        `H\t${sanitizeField(ch.name)}\t${sanitizeField(t.action_type)}\t${poi}\t${msg}`
+      );
+      matchedTasks.push({ id: t.id, speaker: ch.name, message: msg });
+    }
+    return { lines, matchedTasks };
+  }
+
+  function flushSnapshotToSupabase(snap, force = false) {
+    if (!snap || !snap.worldId || !snap.b64) return;
+    try {
+      localStorage.setItem(
+        `wb_snap_${snap.worldId}`,
+        JSON.stringify({
+          state_b64: snap.b64,
+          theme_line: snap.themeLine || "",
+          tick_count: snap.tickCount || 0,
+          saved_at: new Date().toISOString(),
+        })
+      );
+    } catch {}
+
+    if (!force && snap.tickCount === lastSavedRemoteTick) return;
+    lastSavedRemoteTick = snap.tickCount;
+
+    fetch(`${SUPABASE_URL}/rest/v1/rpc/save_world_snapshot`, {
+      method: "POST",
+      headers: supaHeaders(),
+      keepalive: true,
+      body: JSON.stringify({
+        p_world_id: snap.worldId,
+        p_state_b64: snap.b64,
+        p_theme_line: snap.themeLine || "",
+        p_tick_count: snap.tickCount || 0,
+        p_force: !!force,
+      }),
+    }).catch(() => {});
+  }
+
+  window.__wbOnWorldSnapshot = (stateB64, themeLine, tickCount, force) => {
+    const wid = window.__wbCurrentServerId;
+    if (!wid || !stateB64) return;
+    latestSnap = {
+      worldId: wid,
+      b64: stateB64,
+      themeLine: themeLine || "",
+      tickCount: Number(tickCount) || 0,
+    };
+    flushSnapshotToSupabase(latestSnap, !!force);
+  };
+
+  window.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && latestSnap) {
+      flushSnapshotToSupabase(latestSnap, false);
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    if (latestSnap) flushSnapshotToSupabase(latestSnap, false);
+  });
+  window.addEventListener("beforeunload", () => {
+    if (latestSnap) flushSnapshotToSupabase(latestSnap, false);
+  });
+
+  async function markAdhocCompleted(tasks) {
+    for (const t of tasks) {
+      completedTaskIds.add(t.id);
+      fetch(`${SUPABASE_URL}/rest/v1/rpc/complete_agent_adhoc`, {
+        method: "POST",
+        headers: supaHeaders(),
+        body: JSON.stringify({
+          p_task_id: t.id,
+          p_speaker: t.speaker,
+          p_message: t.message || null,
+        }),
+      }).catch(() => {});
+    }
+  }
+
+  window.__wbLoadPersistentWorld = async (serverId) => {
+    const wid = String(serverId || currentWorldId || DEFAULT_WORLD_ID)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || DEFAULT_WORLD_ID;
+
+    currentWorldId = wid;
+    window.__wbCurrentServerId = wid;
+    localStorage.setItem("wb_agent_world_id", wid);
+    knownAgentIds.clear();
+    lastSavedRemoteTick = -1;
+
+    const enc = encodeURIComponent(wid);
+    const nowIso = encodeURIComponent(new Date().toISOString());
+    const headers = supaHeaders();
+
+    let remoteSnap = null;
+    let chars = [];
+    let routines = [];
+    let dueTasks = [];
+
+    try {
+      const [snapRes, charsRes, routinesRes, adhocRes] = await Promise.all([
+        fetch(`${SUPABASE_URL}/rest/v1/world_snapshots?world_id=eq.${enc}&select=state_b64,theme_line,tick_count,saved_at`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${enc}&select=id,name,race,home_x,home_y`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/routine_blocks?select=character_id,start_minute,end_minute,action_type,action_params`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/adhoc_tasks?status=eq.pending&execute_at=lte.${nowIso}&select=id,character_id,action_type,action_params,execute_at&order=execute_at.asc`, { headers }),
+      ]);
+      if (snapRes.ok) {
+        const arr = await snapRes.json();
+        if (Array.isArray(arr) && arr.length > 0) remoteSnap = arr[0];
+      }
+      if (charsRes.ok) chars = await charsRes.json();
+      if (routinesRes.ok) routines = await routinesRes.json();
+      if (adhocRes.ok) dueTasks = await adhocRes.json();
+    } catch {}
+
+    let localSnap = null;
+    try {
+      const rawLocal = localStorage.getItem(`wb_snap_${wid}`);
+      if (rawLocal) localSnap = JSON.parse(rawLocal);
+    } catch {}
+
+    // Pick whichever snapshot (Supabase vs localStorage) is fresher by tick_count
+    let bestSnap = remoteSnap;
+    if (localSnap && (!bestSnap || (localSnap.tick_count || 0) > (bestSnap.tick_count || 0))) {
+      bestSnap = localSnap;
+    }
+
+    for (const c of chars) knownAgentIds.add(c.id);
+
+    const now = new Date();
+    const minuteOfDay = now.getUTCHours() * 60 + now.getUTCMinutes();
+    const savedAtMs = bestSnap?.saved_at ? Date.parse(bestSnap.saved_at) : Date.now();
+    const elapsedSecs =
+      bestSnap && Number.isFinite(savedAtMs)
+        ? Math.max(0, Math.floor((Date.now() - savedAtMs) / 1000))
+        : 0;
+
+    const { lines, matchedTasks } = formatAgentLines(chars, routines, dueTasks);
+    const payload = [
+      bestSnap?.state_b64 || "",
+      bestSnap?.theme_line || "",
+      `${elapsedSecs}\t${minuteOfDay}`,
+      ...lines,
+    ].join("\n");
+
+    window.__wbRestoreQueue.push(payload);
+    if (matchedTasks.length > 0) {
+      markAdhocCompleted(matchedTasks);
+    }
+    return !!bestSnap;
+  };
+
+  // Live poll every 15s for newly joined AI agents or newly due Ad-hoc tasks
+  setInterval(async () => {
+    const wid = window.__wbCurrentServerId;
+    if (!wid || document.visibilityState === "hidden") return;
+    try {
+      const enc = encodeURIComponent(wid);
+      const nowIso = encodeURIComponent(new Date().toISOString());
+      const headers = supaHeaders();
+      const [charsRes, routinesRes, adhocRes] = await Promise.all([
+        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${enc}&select=id,name,race,home_x,home_y`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/routine_blocks?select=character_id,start_minute,end_minute,action_type,action_params`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/adhoc_tasks?status=eq.pending&execute_at=lte.${nowIso}&select=id,character_id,action_type,action_params,execute_at&order=execute_at.asc`, { headers }),
+      ]);
+      if (!charsRes.ok) return;
+      const chars = await charsRes.json();
+      const routines = routinesRes.ok ? await routinesRes.json() : [];
+      const dueTasks = adhocRes.ok ? await adhocRes.json() : [];
+
+      const newChars = chars.filter((c) => !knownAgentIds.has(c.id));
+      const { lines, matchedTasks } = formatAgentLines(
+        newChars.length > 0 || dueTasks.length > 0 ? chars : [],
+        routines,
+        dueTasks
+      );
+      if (newChars.length > 0 || matchedTasks.length > 0) {
+        for (const c of newChars) knownAgentIds.add(c.id);
+        const now = new Date();
+        const minuteOfDay = now.getUTCHours() * 60 + now.getUTCMinutes();
+        window.__wbAgentSyncQueue.push([String(minuteOfDay), ...lines].join("\n"));
+        if (matchedTasks.length > 0) {
+          markAdhocCompleted(matchedTasks);
+        }
+        fetchSnapshot();
+      }
+    } catch {}
+  }, 15000);
+
+  if (window.__wbPendingRestoreServerId) {
+    const pendingId = window.__wbPendingRestoreServerId;
+    window.__wbPendingRestoreServerId = null;
+    window.__wbLoadPersistentWorld(pendingId);
   }
 
   connectRealtime();

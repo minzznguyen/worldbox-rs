@@ -1,0 +1,1166 @@
+//! Compact RLE binary world snapshots + closed-form O(1) Routine math catch-up
+//! + real simulation computation ONLY when timed Ad-hoc events fired while offline.
+
+use crate::agent::{
+    find_walkable_tile, resolve_action_target, AgentAction, AgentActionKind, RoutineBlock,
+};
+use crate::rng::Rng;
+use crate::world::{
+    BuildingKind, Dragon, DragonScale, DragonState, Inventory, ItemKind, Kingdom, Race, TileKind,
+    Traits, Unit, VictoryInfo, World, WorldEvent, TICKS_PER_YEAR, WORLD_H, WORLD_W,
+};
+
+const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
+const SNAPSHOT_VERSION: u8 = 1;
+const MAX_EVENTS_SAVED: usize = 32;
+/// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
+const TICKS_PER_REAL_SEC: u64 = 20;
+/// Cap offline analytical catch-up at 7 real days to prevent overflow on stale worlds.
+const MAX_OFFLINE_SECS: u64 = 7 * 86_400;
+/// Number of real physics ticks executed around each due Ad-hoc event.
+const REAL_TICKS_PER_ADHOC_EVENT: usize = 12;
+
+/// Declarative summary of an AI agent residing in this world for analytical catch-up.
+#[derive(Debug, Clone)]
+pub struct OfflineAgentSpec {
+    pub name: String,
+    pub race: Race,
+    pub home_x: usize,
+    pub home_y: usize,
+    pub routine: Vec<RoutineBlock>,
+}
+
+/// Due one-time Ad-hoc event that occurred while offline and requires real computation.
+#[derive(Debug, Clone)]
+pub struct OfflineAdhocSpec {
+    pub character_name: String,
+    pub action: AgentAction,
+}
+
+/// Result summary returned after applying offline catch-up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfflineCatchupReport {
+    pub elapsed_secs: u64,
+    pub analytical_work_minutes: u64,
+    pub agents_synced: usize,
+    pub adhoc_executed: usize,
+    pub real_ticks_computed: usize,
+}
+
+impl World {
+    /// Encode the complete World state into a compact RLE binary buffer (~6-18 KB).
+    pub fn to_snapshot_bytes(&self) -> Vec<u8> {
+        let mut w = BinWriter::new();
+        w.bytes(SNAPSHOT_MAGIC);
+        w.u8(SNAPSHOT_VERSION);
+        w.u16(self.width as u16);
+        w.u16(self.height as u16);
+        w.u64(self.seed);
+        w.u64(self.tick_count);
+        w.u32(self.next_unit_id);
+        w.u32(self.next_dragon_id);
+        w.u32(self.next_kingdom_id);
+        w.u64(self.rng.state());
+
+        // RLE-encoded 16,000-element map arrays (Minecraft-style compact array compression)
+        let tiles_u8: Vec<u8> = self.tiles.iter().map(|t| *t as u8).collect();
+        let bld_u8: Vec<u8> = self.buildings.iter().map(|b| *b as u8).collect();
+        w.rle_u8(&tiles_u8);
+        w.rle_u8(&bld_u8);
+        w.rle_u8(&self.building_hp);
+        w.rle_u8(&self.resource_hp);
+        w.rle_u32(&self.owner);
+        w.rle_u8(&self.fire);
+
+        // Kingdoms
+        w.u16(self.kingdoms.len().min(u16::MAX as usize) as u16);
+        for k in &self.kingdoms {
+            w.u32(k.id);
+            w.str(&k.name);
+            w.u8(race_to_u8(k.race));
+            w.u8(k.color[0]);
+            w.u8(k.color[1]);
+            w.u8(k.color[2]);
+            w.u16(k.capital.0 as u16);
+            w.u16(k.capital.1 as u16);
+            w.f32(k.food);
+            w.f32(k.wood);
+            w.f32(k.stone);
+            w.f32(k.gold);
+            w.f32(k.coal);
+            w.f32(k.iron);
+            w.f32(k.diamond);
+            w.f32(k.redstone);
+            w.f32(k.obsidian);
+            w.f32(k.clay);
+            w.f32(k.glowstone);
+            w.u32(k.items_crafted);
+            w.u32(k.tech_level);
+            w.f32(k.tech_xp);
+            w.u16(k.at_war_with.len().min(u16::MAX as usize) as u16);
+            for &enemy_id in &k.at_war_with {
+                w.u32(enemy_id);
+            }
+            w.u8(k.planned_building.map(|b| b as u8).unwrap_or(0));
+            w.str(&k.build_plan_reason);
+            w.u16(k.build_decision_age);
+            w.f32(k.expansion_budget);
+            w.u8(if k.alive { 1 } else { 0 });
+        }
+
+        // Units
+        w.u16(self.units.len().min(u16::MAX as usize) as u16);
+        for u in &self.units {
+            w.u32(u.id);
+            w.str(&u.name);
+            w.u8(race_to_u8(u.race));
+            w.u32(u.kingdom_id.unwrap_or(0));
+            w.f32(u.x);
+            w.f32(u.y);
+            w.f32(u.target_x);
+            w.f32(u.target_y);
+            w.f32(u.hp);
+            w.f32(u.max_hp);
+            w.u32(u.age_ticks);
+            w.u32(u.kills);
+            w.u16(u.traits.0);
+            w.u8(opt_item_to_u8(u.inventory.weapon));
+            w.u8(opt_item_to_u8(u.inventory.tool));
+            w.u8(opt_item_to_u8(u.inventory.armor));
+            w.u8(opt_item_to_u8(u.inventory.offhand));
+            w.u8(opt_item_to_u8(u.inventory.utility));
+            w.u8(opt_item_to_u8(u.inventory.consumable));
+            match u.inside_home {
+                Some((hx, hy)) => {
+                    w.u8(1);
+                    w.u16(hx as u16);
+                    w.u16(hy as u16);
+                }
+                None => w.u8(0),
+            }
+        }
+
+        // Dragons
+        w.u16(self.dragons.len().min(u16::MAX as usize) as u16);
+        for d in &self.dragons {
+            w.u32(d.id);
+            w.str(&d.name);
+            w.u8(dragon_scale_to_u8(d.scale));
+            w.f32(d.x);
+            w.f32(d.y);
+            w.f32(d.vx);
+            w.f32(d.vy);
+            w.f32(d.altitude);
+            w.f32(d.target_x);
+            w.f32(d.target_y);
+            w.f32(d.hp);
+            w.f32(d.max_hp);
+            w.u32(d.kills);
+            w.u32(d.age_ticks);
+            w.u8(dragon_state_to_u8(d.state));
+            w.u16(d.state_timer);
+            w.u16(d.breath_cooldown);
+        }
+
+        // Victory info
+        match &self.victory {
+            Some(v) => {
+                w.u8(1);
+                w.u32(v.kingdom_id);
+                w.str(&v.kingdom_name);
+                w.u8(race_to_u8(v.race));
+                w.u64(v.year);
+                w.f32(v.map_percent);
+                w.u32(v.population as u32);
+            }
+            None => w.u8(0),
+        }
+
+        // Recent World Events (tail up to MAX_EVENTS_SAVED)
+        let ev_start = self.events.len().saturating_sub(MAX_EVENTS_SAVED);
+        let ev_slice = &self.events[ev_start..];
+        w.u16(ev_slice.len() as u16);
+        for ev in ev_slice {
+            w.u64(ev.year);
+            w.str(&ev.text);
+        }
+
+        w.into_bytes()
+    }
+
+    /// Encode the complete World state as a compact base64 string for JSON / Supabase persistence.
+    pub fn to_snapshot_b64(&self) -> String {
+        b64_encode(&self.to_snapshot_bytes())
+    }
+
+    /// Restore a World from a base64 snapshot string.
+    pub fn from_snapshot_b64(b64: &str) -> Result<Self, String> {
+        let bytes = b64_decode(b64)?;
+        Self::from_snapshot_bytes(&bytes)
+    }
+
+    /// Restore a World from a compact RLE binary buffer.
+    pub fn from_snapshot_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let mut r = BinReader::new(bytes);
+        let magic = r.take(4)?;
+        if magic != SNAPSHOT_MAGIC {
+            return Err("Invalid WorldBox snapshot magic".to_string());
+        }
+        let ver = r.u8()?;
+        if ver != SNAPSHOT_VERSION {
+            return Err(format!("Unsupported snapshot version {}", ver));
+        }
+        let width = r.u16()? as usize;
+        let height = r.u16()? as usize;
+        if width != WORLD_W || height != WORLD_H {
+            return Err(format!(
+                "World dimensions mismatch: got {}x{}, expected {}x{}",
+                width, height, WORLD_W, WORLD_H
+            ));
+        }
+        let len = width * height;
+        let seed = r.u64()?;
+        let tick_count = r.u64()?;
+        let next_unit_id = r.u32()?;
+        let next_dragon_id = r.u32()?;
+        let next_kingdom_id = r.u32()?;
+        let rng_state = r.u64()?;
+
+        let tiles_u8 = r.rle_u8(len)?;
+        let bld_u8 = r.rle_u8(len)?;
+        let building_hp = r.rle_u8(len)?;
+        let resource_hp = r.rle_u8(len)?;
+        let owner = r.rle_u32(len)?;
+        let fire = r.rle_u8(len)?;
+
+        let tiles: Vec<TileKind> = tiles_u8.into_iter().map(tile_from_u8).collect();
+        let buildings: Vec<BuildingKind> = bld_u8.into_iter().map(building_from_u8).collect();
+
+        // Kingdoms
+        let k_count = r.u16()? as usize;
+        let mut kingdoms = Vec::with_capacity(k_count);
+        for _ in 0..k_count {
+            let id = r.u32()?;
+            let name = r.str()?;
+            let race = race_from_u8(r.u8()?);
+            let color = [r.u8()?, r.u8()?, r.u8()?];
+            let cap_x = (r.u16()? as usize).min(WORLD_W - 1);
+            let cap_y = (r.u16()? as usize).min(WORLD_H - 1);
+            let food = r.f32()?;
+            let wood = r.f32()?;
+            let stone = r.f32()?;
+            let gold = r.f32()?;
+            let coal = r.f32()?;
+            let iron = r.f32()?;
+            let diamond = r.f32()?;
+            let redstone = r.f32()?;
+            let obsidian = r.f32()?;
+            let clay = r.f32()?;
+            let glowstone = r.f32()?;
+            let items_crafted = r.u32()?;
+            let tech_level = r.u32()?;
+            let tech_xp = r.f32()?;
+            let war_len = r.u16()? as usize;
+            let mut at_war_with = Vec::with_capacity(war_len);
+            for _ in 0..war_len {
+                at_war_with.push(r.u32()?);
+            }
+            let pb = r.u8()?;
+            let planned_building = if pb == 0 {
+                None
+            } else {
+                Some(building_from_u8(pb))
+            };
+            let build_plan_reason = r.str()?;
+            let build_decision_age = r.u16()?;
+            let expansion_budget = r.f32()?;
+            let alive = r.u8()? != 0;
+
+            kingdoms.push(Kingdom {
+                id,
+                name,
+                race,
+                color,
+                capital: (cap_x, cap_y),
+                food,
+                wood,
+                stone,
+                gold,
+                coal,
+                iron,
+                diamond,
+                redstone,
+                obsidian,
+                clay,
+                glowstone,
+                items_crafted,
+                tech_level,
+                tech_xp,
+                at_war_with,
+                planned_building,
+                build_plan_reason,
+                build_decision_age,
+                expansion_budget,
+                alive,
+            });
+        }
+
+        // Units
+        let u_count = r.u16()? as usize;
+        let mut units = Vec::with_capacity(u_count);
+        for _ in 0..u_count {
+            let id = r.u32()?;
+            let name = r.str()?;
+            let race = race_from_u8(r.u8()?);
+            let kid_raw = r.u32()?;
+            let kingdom_id = if kid_raw == 0 { None } else { Some(kid_raw) };
+            let x = r.f32()?.clamp(1.0, (WORLD_W - 2) as f32);
+            let y = r.f32()?.clamp(1.0, (WORLD_H - 2) as f32);
+            let target_x = r.f32()?.clamp(1.0, (WORLD_W - 2) as f32);
+            let target_y = r.f32()?.clamp(1.0, (WORLD_H - 2) as f32);
+            let hp = r.f32()?;
+            let max_hp = r.f32()?.max(1.0);
+            let age_ticks = r.u32()?;
+            let kills = r.u32()?;
+            let traits = Traits(r.u16()?);
+            let inventory = Inventory {
+                weapon: opt_item_from_u8(r.u8()?),
+                tool: opt_item_from_u8(r.u8()?),
+                armor: opt_item_from_u8(r.u8()?),
+                offhand: opt_item_from_u8(r.u8()?),
+                utility: opt_item_from_u8(r.u8()?),
+                consumable: opt_item_from_u8(r.u8()?),
+            };
+            let inside_home = if r.u8()? != 0 {
+                let hx = (r.u16()? as usize).min(WORLD_W - 1);
+                let hy = (r.u16()? as usize).min(WORLD_H - 1);
+                Some((hx, hy))
+            } else {
+                None
+            };
+
+            units.push(Unit {
+                id,
+                name,
+                race,
+                kingdom_id,
+                x,
+                y,
+                target_x,
+                target_y,
+                hp,
+                max_hp,
+                age_ticks,
+                kills,
+                traits,
+                inventory,
+                action_cooldown: 0,
+                attack_flash: 0,
+                stuck_ticks: 0,
+                detour_ticks: 0,
+                inside_home,
+                home_room_x: 0.5,
+                home_room_y: 0.5,
+                home_target_x: 0.5,
+                home_target_y: 0.5,
+                home_timer: 30,
+                home_activity: "Resting at home",
+            });
+        }
+
+        // Dragons
+        let d_count = r.u16()? as usize;
+        let mut dragons = Vec::with_capacity(d_count);
+        for _ in 0..d_count {
+            let id = r.u32()?;
+            let name = r.str()?;
+            let scale = dragon_scale_from_u8(r.u8()?);
+            let x = r.f32()?;
+            let y = r.f32()?;
+            let vx = r.f32()?;
+            let vy = r.f32()?;
+            let altitude = r.f32()?;
+            let target_x = r.f32()?;
+            let target_y = r.f32()?;
+            let hp = r.f32()?;
+            let max_hp = r.f32()?.max(1.0);
+            let kills = r.u32()?;
+            let age_ticks = r.u32()?;
+            let state = dragon_state_from_u8(r.u8()?);
+            let state_timer = r.u16()?;
+            let breath_cooldown = r.u16()?;
+
+            dragons.push(Dragon {
+                id,
+                name,
+                scale,
+                x,
+                y,
+                vx,
+                vy,
+                altitude,
+                target_x,
+                target_y,
+                hp,
+                max_hp,
+                kills,
+                age_ticks,
+                state,
+                state_timer,
+                breath_cooldown,
+                hurt_flash: 0,
+            });
+        }
+
+        // Victory
+        let victory = if r.u8()? != 0 {
+            Some(VictoryInfo {
+                kingdom_id: r.u32()?,
+                kingdom_name: r.str()?,
+                race: race_from_u8(r.u8()?),
+                year: r.u64()?,
+                map_percent: r.f32()?,
+                population: r.u32()? as usize,
+            })
+        } else {
+            None
+        };
+
+        // Events
+        let ev_count = r.u16()? as usize;
+        let mut events = Vec::with_capacity(ev_count);
+        for _ in 0..ev_count {
+            let year = r.u64()?;
+            let text = r.str()?;
+            events.push(WorldEvent { year, text });
+        }
+
+        Ok(Self {
+            width,
+            height,
+            seed,
+            tiles,
+            buildings,
+            building_hp,
+            resource_hp,
+            owner,
+            fire,
+            units,
+            dragons,
+            kingdoms,
+            blasts: Vec::new(),
+            attack_anims: Vec::new(),
+            events,
+            victory,
+            tick_count,
+            next_unit_id,
+            next_dragon_id,
+            next_kingdom_id,
+            rng: Rng::from_state(rng_state),
+        })
+    }
+
+    /// Hybrid offline time-flow model:
+    /// 1. Closed-form O(1) math advances world clock, kingdom economies, and places each AI agent
+    ///    at their current Routine POI with ZERO physics ticks.
+    /// 2. Real array/physics ticks (`self.tick()`) are executed ONLY when timed Ad-hoc events
+    ///    actually fired while the world was closed!
+    pub fn fast_forward_offline(
+        &mut self,
+        elapsed_secs: u64,
+        now_minute_of_day: u16,
+        agents: &[OfflineAgentSpec],
+        due_adhoc: &[OfflineAdhocSpec],
+    ) -> OfflineCatchupReport {
+        let clamped_secs = elapsed_secs.min(MAX_OFFLINE_SECS);
+        let elapsed_mins = clamped_secs / 60;
+        let now_min = now_minute_of_day % 1440;
+
+        // 1. O(1) closed-form clock & economy progression (no physics loop)
+        if clamped_secs > 0 && self.victory.is_none() {
+            let delta_ticks = clamped_secs.saturating_mul(TICKS_PER_REAL_SEC);
+            self.tick_count = self.tick_count.saturating_add(delta_ticks);
+
+            // Age units softly (capped so offline time doesn't insta-wipe an entire village of old age)
+            let age_delta = delta_ticks.min(TICKS_PER_YEAR * 2) as u32;
+            for u in &mut self.units {
+                u.age_ticks = u.age_ticks.saturating_add(age_delta);
+                u.hp = (u.hp + (elapsed_mins as f32) * 0.5).min(u.max_hp);
+            }
+            for d in &mut self.dragons {
+                d.age_ticks = d.age_ticks.saturating_add(age_delta);
+            }
+
+            // Closed-form kingdom economy & tech progression
+            let mins_f = elapsed_mins as f32;
+            if mins_f > 0.0 {
+                for k in &mut self.kingdoms {
+                    if !k.alive {
+                        continue;
+                    }
+                    k.food += mins_f * 0.50;
+                    k.wood += mins_f * 0.35;
+                    k.stone += mins_f * 0.20;
+                    k.gold += mins_f * 0.40;
+                    k.tech_xp += mins_f * 0.45;
+                    while k.tech_xp >= (k.tech_level as f32 + 1.0) * 60.0 && k.tech_level < 10 {
+                        k.tech_xp -= (k.tech_level as f32 + 1.0) * 60.0;
+                        k.tech_level += 1;
+                    }
+                }
+            }
+        }
+
+        // 2. O(1) Routine math for every personal AI agent in this world
+        let mut total_work_mins: u64 = 0;
+        let mut agents_synced: usize = 0;
+
+        for (idx, spec) in agents.iter().enumerate() {
+            let work_mins = count_routine_work_minutes(&spec.routine, now_min, elapsed_mins);
+            total_work_mins = total_work_mins.saturating_add(work_mins);
+
+            let home = find_walkable_tile(self, (spec.home_x, spec.home_y))
+                .unwrap_or((WORLD_W / 2, WORLD_H / 2));
+
+            // Determine where this agent should be right now from their 24h Routine
+            let active_block = spec
+                .routine
+                .iter()
+                .find(|b| now_min >= b.start_minute && now_min < b.end_minute);
+            let target_tile = match active_block {
+                Some(b) => resolve_action_target(self, &b.action.target, home),
+                None => home,
+            };
+
+            // Deterministic small radial offset so multiple agents at the same POI stand side-by-side
+            let offset_x = ((idx % 3) as f32 - 1.0) * 0.7;
+            let offset_y = (((idx / 3) % 3) as f32 - 1.0) * 0.7;
+            let px = (target_tile.0 as f32 + 0.5 + offset_x).clamp(1.5, (WORLD_W - 2) as f32);
+            let py = (target_tile.1 as f32 + 0.5 + offset_y).clamp(1.5, (WORLD_H - 2) as f32);
+
+            let existing_idx = self
+                .units
+                .iter()
+                .position(|u| u.name.eq_ignore_ascii_case(&spec.name));
+
+            let unit_kingdom = if let Some(ui) = existing_idx {
+                let u = &mut self.units[ui];
+                u.x = px;
+                u.y = py;
+                u.target_x = px;
+                u.target_y = py;
+                u.inside_home = None;
+                u.kingdom_id
+            } else if let Some(new_id) = self.spawn_unit(spec.race, px, py, Traits(0)) {
+                if let Some(u) = self.units.iter_mut().find(|u| u.id == new_id) {
+                    u.name = spec.name.clone();
+                    u.target_x = px;
+                    u.target_y = py;
+                    u.kingdom_id
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            // Credit kingdom economy analytically from this agent's elapsed WORK routine minutes
+            if work_mins > 0 {
+                if let Some(kid) = unit_kingdom {
+                    if let Some(k) = self.kingdoms.iter_mut().find(|k| k.id == kid && k.alive) {
+                        k.gold += (work_mins as f32) * 0.25;
+                        k.tech_xp += (work_mins as f32) * 0.20;
+                    }
+                }
+            }
+            agents_synced += 1;
+        }
+
+        // 3. Real array/physics computation ONLY when due Ad-hoc events actually happened!
+        let mut real_ticks_computed = 0usize;
+        let mut adhoc_executed = 0usize;
+        let current_year = 1 + self.tick_count / TICKS_PER_YEAR;
+
+        for ev in due_adhoc {
+            let home = agents
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(&ev.character_name))
+                .and_then(|a| find_walkable_tile(self, (a.home_x, a.home_y)))
+                .unwrap_or((WORLD_W / 2, WORLD_H / 2));
+
+            let target_tile = resolve_action_target(self, &ev.action.target, home);
+
+            // Position/steer the agent to the ad-hoc target and run real world ticks
+            if let Some(u) = self
+                .units
+                .iter_mut()
+                .find(|u| u.name.eq_ignore_ascii_case(&ev.character_name))
+            {
+                u.x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
+                u.y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
+                u.target_x = u.x;
+                u.target_y = u.y;
+                u.inside_home = None;
+            }
+
+            // Compute real simulation array updates for this Ad-hoc event
+            for _ in 0..REAL_TICKS_PER_ADHOC_EVENT {
+                self.tick();
+                real_ticks_computed += 1;
+            }
+
+            let log_text = match ev.action.kind {
+                AgentActionKind::Say => format!(
+                    "{}: \"{}\"",
+                    ev.character_name,
+                    ev.action.message.as_deref().unwrap_or("")
+                ),
+                _ => format!("{} executed {}", ev.character_name, ev.action.summary()),
+            };
+            self.events.push(WorldEvent {
+                year: current_year,
+                text: log_text,
+            });
+            if self.events.len() > 64 {
+                let excess = self.events.len() - 64;
+                self.events.drain(0..excess);
+            }
+
+            adhoc_executed += 1;
+        }
+
+        OfflineCatchupReport {
+            elapsed_secs: clamped_secs,
+            analytical_work_minutes: total_work_mins,
+            agents_synced,
+            adhoc_executed,
+            real_ticks_computed,
+        }
+    }
+}
+
+/// Pure O(R) closed-form calculation of how many `WORK` routine minutes elapsed
+/// across `[now_min - elapsed_mins, now_min]` without stepping minute-by-minute.
+pub fn count_routine_work_minutes(
+    routine: &[RoutineBlock],
+    now_minute_of_day: u16,
+    elapsed_mins: u64,
+) -> u64 {
+    if elapsed_mins == 0 || routine.is_empty() {
+        return 0;
+    }
+    let work_per_day: u64 = routine
+        .iter()
+        .filter(|b| b.action.kind == AgentActionKind::Work)
+        .map(|b| (b.end_minute.saturating_sub(b.start_minute)) as u64)
+        .sum();
+    if work_per_day == 0 {
+        return 0;
+    }
+
+    let full_days = elapsed_mins / 1440;
+    let rem = (elapsed_mins % 1440) as u16;
+    let mut total = full_days * work_per_day;
+
+    if rem > 0 {
+        let now = now_minute_of_day % 1440;
+        let intervals: [(u16, u16); 2] = if now >= rem {
+            [(now - rem, now), (0, 0)]
+        } else {
+            [(1440 - (rem - now), 1440), (0, now)]
+        };
+        for b in routine.iter().filter(|b| b.action.kind == AgentActionKind::Work) {
+            for &(s, e) in &intervals {
+                if e > s {
+                    let lo = b.start_minute.max(s);
+                    let hi = b.end_minute.min(e);
+                    if hi > lo {
+                        total += (hi - lo) as u64;
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+// ── Compact Binary + RLE Helpers ─────────────────────────────────────────────
+
+struct BinWriter {
+    buf: Vec<u8>,
+}
+
+impl BinWriter {
+    fn new() -> Self {
+        Self {
+            buf: Vec::with_capacity(8192),
+        }
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        self.buf.extend_from_slice(b);
+    }
+    fn u8(&mut self, v: u8) {
+        self.buf.push(v);
+    }
+    fn u16(&mut self, v: u16) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+    fn u32(&mut self, v: u32) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+    fn u64(&mut self, v: u64) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+    fn f32(&mut self, v: f32) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
+    fn str(&mut self, s: &str) {
+        let b = s.as_bytes();
+        let len = b.len().min(u16::MAX as usize);
+        self.u16(len as u16);
+        self.bytes(&b[..len]);
+    }
+    fn rle_u8(&mut self, slice: &[u8]) {
+        let mut runs: Vec<(u16, u8)> = Vec::new();
+        let mut i = 0;
+        while i < slice.len() {
+            let val = slice[i];
+            let mut count = 1u16;
+            while i + (count as usize) < slice.len()
+                && slice[i + (count as usize)] == val
+                && count < u16::MAX
+            {
+                count += 1;
+            }
+            runs.push((count, val));
+            i += count as usize;
+        }
+        self.u32(runs.len() as u32);
+        for (c, v) in runs {
+            self.u16(c);
+            self.u8(v);
+        }
+    }
+    fn rle_u32(&mut self, slice: &[u32]) {
+        let mut runs: Vec<(u16, u32)> = Vec::new();
+        let mut i = 0;
+        while i < slice.len() {
+            let val = slice[i];
+            let mut count = 1u16;
+            while i + (count as usize) < slice.len()
+                && slice[i + (count as usize)] == val
+                && count < u16::MAX
+            {
+                count += 1;
+            }
+            runs.push((count, val));
+            i += count as usize;
+        }
+        self.u32(runs.len() as u32);
+        for (c, v) in runs {
+            self.u16(c);
+            self.u32(v);
+        }
+    }
+    fn into_bytes(self) -> Vec<u8> {
+        self.buf
+    }
+}
+
+struct BinReader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> BinReader<'a> {
+    fn new(buf: &'a [u8]) -> Self {
+        Self { buf, pos: 0 }
+    }
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        if self.pos + n > self.buf.len() {
+            return Err("Unexpected EOF decoding WorldBox snapshot".to_string());
+        }
+        let s = &self.buf[self.pos..self.pos + n];
+        self.pos += n;
+        Ok(s)
+    }
+    fn u8(&mut self) -> Result<u8, String> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16, String> {
+        let b = self.take(2)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+    fn u32(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn u64(&mut self) -> Result<u64, String> {
+        let b = self.take(8)?;
+        Ok(u64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+    fn f32(&mut self) -> Result<f32, String> {
+        let b = self.take(4)?;
+        Ok(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn str(&mut self) -> Result<String, String> {
+        let len = self.u16()? as usize;
+        let b = self.take(len)?;
+        Ok(String::from_utf8_lossy(b).into_owned())
+    }
+    fn rle_u8(&mut self, expected_len: usize) -> Result<Vec<u8>, String> {
+        let run_count = self.u32()? as usize;
+        let mut out = Vec::with_capacity(expected_len);
+        for _ in 0..run_count {
+            let count = self.u16()? as usize;
+            let val = self.u8()?;
+            if out.len() + count > expected_len {
+                return Err("RLE u8 overflow".to_string());
+            }
+            out.resize(out.len() + count, val);
+        }
+        if out.len() != expected_len {
+            return Err(format!(
+                "RLE u8 length mismatch: got {}, expected {}",
+                out.len(),
+                expected_len
+            ));
+        }
+        Ok(out)
+    }
+    fn rle_u32(&mut self, expected_len: usize) -> Result<Vec<u32>, String> {
+        let run_count = self.u32()? as usize;
+        let mut out = Vec::with_capacity(expected_len);
+        for _ in 0..run_count {
+            let count = self.u16()? as usize;
+            let val = self.u32()?;
+            if out.len() + count > expected_len {
+                return Err("RLE u32 overflow".to_string());
+            }
+            out.resize(out.len() + count, val);
+        }
+        if out.len() != expected_len {
+            return Err(format!(
+                "RLE u32 length mismatch: got {}, expected {}",
+                out.len(),
+                expected_len
+            ));
+        }
+        Ok(out)
+    }
+}
+
+// ── Enum Mapping Helpers ─────────────────────────────────────────────────────
+
+fn race_to_u8(r: Race) -> u8 {
+    match r {
+        Race::Human => 0,
+        Race::Elf => 1,
+        Race::Orc => 2,
+        Race::Dwarf => 3,
+    }
+}
+fn race_from_u8(v: u8) -> Race {
+    match v {
+        1 => Race::Elf,
+        2 => Race::Orc,
+        3 => Race::Dwarf,
+        _ => Race::Human,
+    }
+}
+
+fn tile_from_u8(v: u8) -> TileKind {
+    match v {
+        0 => TileKind::DeepOcean,
+        1 => TileKind::ShallowWater,
+        2 => TileKind::Sand,
+        3 => TileKind::Plains,
+        4 => TileKind::Forest,
+        5 => TileKind::Hills,
+        6 => TileKind::Mountain,
+        7 => TileKind::Lava,
+        8 => TileKind::Scorched,
+        9 => TileKind::Farmland,
+        10 => TileKind::CoalOre,
+        11 => TileKind::IronOre,
+        12 => TileKind::DiamondOre,
+        13 => TileKind::RedstoneOre,
+        14 => TileKind::Obsidian,
+        15 => TileKind::TNT,
+        16 => TileKind::Ice,
+        17 => TileKind::Clay,
+        18 => TileKind::Netherrack,
+        19 => TileKind::Glowstone,
+        _ => TileKind::Plains,
+    }
+}
+
+fn building_from_u8(v: u8) -> BuildingKind {
+    match v {
+        1 => BuildingKind::TownHall,
+        2 => BuildingKind::House,
+        3 => BuildingKind::Watchtower,
+        4 => BuildingKind::OreDeposit,
+        5 => BuildingKind::Forge,
+        6 => BuildingKind::Barracks,
+        7 => BuildingKind::CannonTower,
+        8 => BuildingKind::WizardTower,
+        9 => BuildingKind::Wall,
+        10 => BuildingKind::ArcherTower,
+        11 => BuildingKind::HealingShrine,
+        12 => BuildingKind::RangersHideout,
+        13 => BuildingKind::MusketeerGarrison,
+        14 => BuildingKind::HolyOrder,
+        15 => BuildingKind::BarbarianHall,
+        16 => BuildingKind::ArcaneWizard,
+        17 => BuildingKind::SorcererMage,
+        18 => BuildingKind::BigBertha,
+        19 => BuildingKind::TeslaTower,
+        _ => BuildingKind::None,
+    }
+}
+
+fn opt_item_to_u8(item: Option<ItemKind>) -> u8 {
+    match item {
+        Some(i) => (i as u8) + 1,
+        None => 0,
+    }
+}
+
+fn opt_item_from_u8(v: u8) -> Option<ItemKind> {
+    if v == 0 {
+        return None;
+    }
+    Some(match v - 1 {
+        0 => ItemKind::WoodenSword,
+        1 => ItemKind::StoneSword,
+        2 => ItemKind::IronSword,
+        3 => ItemKind::DiamondSword,
+        4 => ItemKind::Bow,
+        5 => ItemKind::WoodenPickaxe,
+        6 => ItemKind::IronPickaxe,
+        7 => ItemKind::DiamondPickaxe,
+        8 => ItemKind::IronAxe,
+        9 => ItemKind::LeatherArmor,
+        10 => ItemKind::IronArmor,
+        11 => ItemKind::DiamondArmor,
+        12 => ItemKind::Shield,
+        13 => ItemKind::Torch,
+        14 => ItemKind::WaterBucket,
+        15 => ItemKind::Compass,
+        16 => ItemKind::Bread,
+        17 => ItemKind::GoldenApple,
+        18 => ItemKind::HealingPotion,
+        19 => ItemKind::EnderPearl,
+        _ => return None,
+    })
+}
+
+fn dragon_scale_to_u8(s: DragonScale) -> u8 {
+    match s {
+        DragonScale::Crimson => 0,
+        DragonScale::Obsidian => 1,
+        DragonScale::Gold => 2,
+    }
+}
+fn dragon_scale_from_u8(v: u8) -> DragonScale {
+    match v {
+        1 => DragonScale::Obsidian,
+        2 => DragonScale::Gold,
+        _ => DragonScale::Crimson,
+    }
+}
+
+fn dragon_state_to_u8(s: DragonState) -> u8 {
+    match s {
+        DragonState::Soaring => 0,
+        DragonState::Swooping => 1,
+        DragonState::BreathingFire => 2,
+        DragonState::Sleeping => 3,
+    }
+}
+fn dragon_state_from_u8(v: u8) -> DragonState {
+    match v {
+        1 => DragonState::Swooping,
+        2 => DragonState::BreathingFire,
+        3 => DragonState::Sleeping,
+        _ => DragonState::Soaring,
+    }
+}
+
+// ── Zero-Dependency Standard Base64 Codec ────────────────────────────────────
+
+const B64_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn b64_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64_CHARS[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(B64_CHARS[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(B64_CHARS[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(B64_CHARS[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+pub fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.len() % 4 != 0 {
+        return Err("Invalid base64 length".to_string());
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks(4) {
+        let mut vals = [0u32; 4];
+        let mut pad = 0;
+        for (i, &c) in chunk.iter().enumerate() {
+            if c == b'=' {
+                pad += 1;
+                vals[i] = 0;
+            } else {
+                vals[i] = match c {
+                    b'A'..=b'Z' => (c - b'A') as u32,
+                    b'a'..=b'z' => (c - b'a' + 26) as u32,
+                    b'0'..=b'9' => (c - b'0' + 52) as u32,
+                    b'+' => 62,
+                    b'/' => 63,
+                    _ => return Err(format!("Invalid base64 char '{}'", c as char)),
+                };
+            }
+        }
+        let triple = (vals[0] << 18) | (vals[1] << 12) | (vals[2] << 6) | vals[3];
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if pad < 2 {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if pad < 1 {
+            out.push((triple & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::{parse_hhmm, validate_and_normalize_routine, ActionTarget, RoutineBlockInput};
+
+    #[test]
+    fn snapshot_roundtrip_is_lossless_and_compact() {
+        let mut w = World::generate(2026);
+        for _ in 0..80 {
+            w.tick();
+        }
+        let b64 = w.to_snapshot_b64();
+        assert!(
+            b64.len() < 40_000,
+            "Compressed base64 snapshot should be tiny (<40KB), got {} bytes",
+            b64.len()
+        );
+
+        let restored = World::from_snapshot_b64(&b64).expect("decode snapshot");
+        assert_eq!(restored.seed, w.seed);
+        assert_eq!(restored.tick_count, w.tick_count);
+        assert_eq!(restored.tiles, w.tiles);
+        assert_eq!(restored.buildings, w.buildings);
+        assert_eq!(restored.owner, w.owner);
+        assert_eq!(restored.units.len(), w.units.len());
+        assert_eq!(restored.kingdoms.len(), w.kingdoms.len());
+        assert_eq!(restored.dragons.len(), w.dragons.len());
+    }
+
+    #[test]
+    fn offline_routine_math_uses_zero_real_ticks_when_no_adhoc_events() {
+        let mut w = World::generate(2026);
+        let initial_ticks = w.tick_count;
+        let routine = validate_and_normalize_routine(vec![
+            RoutineBlockInput {
+                id: "work".into(),
+                start_minute: parse_hhmm("08:00").unwrap(),
+                end_minute: parse_hhmm("16:00").unwrap(),
+                action: AgentAction {
+                    kind: AgentActionKind::Work,
+                    target: Some(ActionTarget::Poi("forge".into())),
+                    message: None,
+                    topic: None,
+                },
+                priority: 0,
+            },
+            RoutineBlockInput {
+                id: "rest".into(),
+                start_minute: parse_hhmm("22:00").unwrap(),
+                end_minute: parse_hhmm("06:00").unwrap(),
+                action: AgentAction {
+                    kind: AgentActionKind::Rest,
+                    target: Some(ActionTarget::Poi("home".into())),
+                    message: None,
+                    topic: None,
+                },
+                priority: 0,
+            },
+        ])
+        .unwrap();
+
+        let agents = vec![OfflineAgentSpec {
+            name: "Alice".into(),
+            race: Race::Elf,
+            home_x: 80,
+            home_y: 50,
+            routine,
+        }];
+
+        // Simulate 2 hours offline ending at 12:00 UTC (minute 720) with ZERO ad-hoc tasks
+        let report = w.fast_forward_offline(7200, 720, &agents, &[]);
+        assert_eq!(report.adhoc_executed, 0);
+        assert_eq!(report.real_ticks_computed, 0);
+        assert_eq!(report.analytical_work_minutes, 120);
+        assert_eq!(report.agents_synced, 1);
+        assert!(w.tick_count > initial_ticks);
+        assert!(w.units.iter().any(|u| u.name == "Alice"));
+    }
+
+    #[test]
+    fn offline_adhoc_event_triggers_real_array_computation() {
+        let mut w = World::generate(2026);
+        let agents = vec![OfflineAgentSpec {
+            name: "Bob".into(),
+            race: Race::Dwarf,
+            home_x: 80,
+            home_y: 50,
+            routine: vec![],
+        }];
+        let adhoc = vec![OfflineAdhocSpec {
+            character_name: "Bob".into(),
+            action: AgentAction {
+                kind: AgentActionKind::Say,
+                target: Some(ActionTarget::Poi("square".into())),
+                message: Some("Fresh ale at Sunset Tavern!".into()),
+                topic: None,
+            },
+        }];
+
+        let report = w.fast_forward_offline(600, 720, &agents, &adhoc);
+        assert_eq!(report.adhoc_executed, 1);
+        assert_eq!(report.real_ticks_computed, REAL_TICKS_PER_ADHOC_EVENT);
+        assert!(w
+            .events
+            .iter()
+            .any(|e| e.text.contains("Fresh ale at Sunset Tavern!")));
+    }
+}

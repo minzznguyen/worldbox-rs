@@ -335,9 +335,112 @@ BEGIN
 END;
 $$;
 
+-- 8. Persistent World Array Snapshots (~6-18 KB RLE binary base64 per world server)
+CREATE TABLE IF NOT EXISTS public.world_snapshots (
+    world_id TEXT PRIMARY KEY REFERENCES public.worlds(id) ON DELETE CASCADE,
+    state_b64 TEXT NOT NULL,
+    theme_line TEXT NOT NULL DEFAULT '',
+    tick_count BIGINT NOT NULL DEFAULT 0,
+    saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.world_snapshots ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'public_read_world_snapshots') THEN
+        CREATE POLICY public_read_world_snapshots ON public.world_snapshots FOR SELECT USING (true);
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.save_world_snapshot(
+    p_world_id TEXT,
+    p_state_b64 TEXT,
+    p_theme_line TEXT DEFAULT '',
+    p_tick_count BIGINT DEFAULT 0,
+    p_force BOOLEAN DEFAULT FALSE
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_world_id TEXT;
+BEGIN
+    v_world_id := LOWER(REGEXP_REPLACE(TRIM(COALESCE(p_world_id, 'agent-city')), '[^a-zA-Z0-9_-]+', '-', 'g'));
+    v_world_id := TRIM(BOTH '-' FROM v_world_id);
+    IF v_world_id = '' THEN
+        v_world_id := 'agent-city';
+    END IF;
+    v_world_id := LEFT(v_world_id, 48);
+
+    IF LENGTH(COALESCE(p_state_b64, '')) = 0 OR LENGTH(p_state_b64) > 250000 THEN
+        RAISE EXCEPTION 'Invalid snapshot size';
+    END IF;
+
+    PERFORM public.create_agent_world(v_world_id, NULL, 'UTC');
+
+    INSERT INTO public.world_snapshots (world_id, state_b64, theme_line, tick_count, saved_at, updated_at)
+    VALUES (
+        v_world_id,
+        p_state_b64,
+        LEFT(COALESCE(p_theme_line, ''), 2048),
+        GREATEST(0, COALESCE(p_tick_count, 0)),
+        NOW(),
+        NOW()
+    )
+    ON CONFLICT (world_id) DO UPDATE SET
+        state_b64 = EXCLUDED.state_b64,
+        theme_line = CASE WHEN EXCLUDED.theme_line <> '' THEN EXCLUDED.theme_line ELSE public.world_snapshots.theme_line END,
+        tick_count = EXCLUDED.tick_count,
+        saved_at = NOW(),
+        updated_at = NOW()
+    WHERE p_force OR public.world_snapshots.tick_count <= EXCLUDED.tick_count;
+
+    RETURN jsonb_build_object(
+        'status', 'saved',
+        'world_id', v_world_id,
+        'tick_count', GREATEST(0, COALESCE(p_tick_count, 0)),
+        'saved_at', NOW()
+    );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.complete_agent_adhoc(
+    p_task_id UUID,
+    p_speaker TEXT DEFAULT NULL,
+    p_message TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_row RECORD;
+BEGIN
+    UPDATE public.adhoc_tasks
+    SET status = 'completed', executed_at = NOW()
+    WHERE id = p_task_id AND status = 'pending'
+    RETURNING id, character_id INTO v_row;
+
+    IF FOUND AND p_message IS NOT NULL AND TRIM(p_message) <> '' THEN
+        INSERT INTO public.world_events (world_id, actor_character_id, event_type, payload)
+        SELECT c.world_id, c.id, 'chatter',
+               jsonb_build_object('speaker', COALESCE(NULLIF(TRIM(p_speaker), ''), c.name), 'message', LEFT(TRIM(p_message), 140))
+        FROM public.characters c
+        WHERE c.id = v_row.character_id;
+    END IF;
+
+    RETURN jsonb_build_object('status', CASE WHEN FOUND THEN 'completed' ELSE 'skipped' END, 'task_id', p_task_id);
+END;
+$$;
+
 GRANT EXECUTE ON FUNCTION public.create_agent_world(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.join_agent_world(TEXT, TEXT, TEXT, TEXT, JSONB, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.schedule_agent_adhoc(UUID, TIMESTAMPTZ, TEXT, JSONB, INTEGER) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.save_world_snapshot(TEXT, TEXT, TEXT, BIGINT, BOOLEAN) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.complete_agent_adhoc(UUID, TEXT, TEXT) TO anon, authenticated;
 
 NOTIFY pgrst, 'reload schema';
 

@@ -2,6 +2,7 @@ mod buildings;
 mod chat;
 mod dragons;
 mod input;
+mod persist;
 mod pixel_art;
 mod render;
 mod sprites;
@@ -60,6 +61,7 @@ pub enum CameraCommand {
 pub struct SandboxRes {
     pub world: World,
     pub theme: WorldTheme,
+    pub theme_line: String,
     pub sim_speed: u32, // 0 = paused, 1, 3, 8
     pub tick_accum: f32,
     pub show_borders: bool,
@@ -94,6 +96,7 @@ impl Default for SandboxRes {
         Self {
             world: World::generate_with_config(2026, &theme.config),
             theme,
+            theme_line: String::new(),
             sim_speed: 1,
             tick_accum: 0.0,
             show_borders: true,
@@ -143,6 +146,7 @@ fn main() {
         )
         .init_resource::<SandboxRes>()
         .init_resource::<chat::ChatRes>()
+        .init_resource::<persist::PersistRes>()
         .add_systems(
             Startup,
             (
@@ -160,9 +164,12 @@ fn main() {
             (
                 ui::handle_ui_buttons,
                 chat::poll_world_theme,
+                persist::poll_world_restore,
+                persist::poll_live_agent_sync,
                 input::camera_controls,
                 input::map_pointer_input,
                 step_simulation,
+                persist::drive_world_autosave,
                 chat::drive_civilian_chat,
                 render::update_world_texture,
                 buildings::sync_building_sprites,

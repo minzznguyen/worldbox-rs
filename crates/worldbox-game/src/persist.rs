@@ -1,0 +1,367 @@
+use bevy::prelude::*;
+use worldbox_core::{
+    ActionTarget, AgentAction, AgentActionKind, OfflineAdhocSpec, OfflineAgentSpec, Race,
+    RoutineBlock, World, WorldGenConfig, WorldLayout, WORLD_H, WORLD_W,
+};
+
+use crate::chat::ChatRes;
+use crate::{SandboxRes, WorldTheme};
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function wb_pop_restore_payload() {
+  if (typeof window !== 'undefined' && Array.isArray(window.__wbRestoreQueue) && window.__wbRestoreQueue.length > 0) {
+    return String(window.__wbRestoreQueue.shift() || '');
+  }
+  return '';
+}
+
+export function wb_pop_agent_sync_payload() {
+  if (typeof window !== 'undefined' && Array.isArray(window.__wbAgentSyncQueue) && window.__wbAgentSyncQueue.length > 0) {
+    return String(window.__wbAgentSyncQueue.shift() || '');
+  }
+  return '';
+}
+
+export function wb_take_flush_request() {
+  if (typeof window !== 'undefined' && window.__wbFlushSnapshotRequested) {
+    window.__wbFlushSnapshotRequested = false;
+    return true;
+  }
+  return false;
+}
+
+export function wb_push_snapshot(stateB64, themeLine, tickCount, force) {
+  if (typeof window !== 'undefined' && typeof window.__wbOnWorldSnapshot === 'function') {
+    window.__wbOnWorldSnapshot(stateB64, themeLine, Math.floor(tickCount), !!force);
+  }
+}
+"#)]
+extern "C" {
+    fn wb_pop_restore_payload() -> String;
+    fn wb_pop_agent_sync_payload() -> String;
+    fn wb_take_flush_request() -> bool;
+    fn wb_push_snapshot(state_b64: &str, theme_line: &str, tick_count: f64, force: bool);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_restore_payload() -> String {
+    String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_agent_sync_payload() -> String {
+    String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_take_flush_request() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_push_snapshot(_state_b64: &str, _theme_line: &str, _tick_count: f64, _force: bool) {}
+
+#[derive(Resource)]
+pub struct PersistRes {
+    pub save_timer: f32,
+    pub last_saved_tick: u64,
+    pub force_next_save: bool,
+}
+
+impl Default for PersistRes {
+    fn default() -> Self {
+        Self {
+            save_timer: 2.0,
+            last_saved_tick: 0,
+            force_next_save: false,
+        }
+    }
+}
+
+fn parse_hex_rgb(s: &str, fallback: [u8; 3]) -> [u8; 3] {
+    let hex = s.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return fallback;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok();
+    let g = u8::from_str_radix(&hex[2..4], 16).ok();
+    let b = u8::from_str_radix(&hex[4..6], 16).ok();
+    match (r, g, b) {
+        (Some(r), Some(g), Some(b)) => [r, g, b],
+        _ => fallback,
+    }
+}
+
+pub fn parse_theme_line(raw: &str) -> Option<WorldTheme> {
+    let parts: Vec<&str> = raw.split('\t').collect();
+    if parts.len() < 18 {
+        return None;
+    }
+    let def = WorldTheme::classic();
+    let theme_name = parts[0].trim();
+    let clean_name = if theme_name.is_empty() {
+        "Custom".to_string()
+    } else {
+        theme_name.to_string()
+    };
+    let config = WorldGenConfig {
+        theme_name: clean_name,
+        layout: WorldLayout::from_key(parts[1]),
+        water_level: parts[2].parse().unwrap_or(def.config.water_level),
+        forest_density: parts[3].parse().unwrap_or(def.config.forest_density),
+        mountain_scale: parts[4].parse().unwrap_or(def.config.mountain_scale),
+        lava_chance: parts[5].parse().unwrap_or(0.0),
+        ice_chance: parts[6].parse().unwrap_or(0.0),
+        glowstone_chance: parts[7].parse().unwrap_or(0.0),
+        netherrack_chance: parts[8].parse().unwrap_or(0.0),
+    };
+    Some(WorldTheme {
+        config,
+        deep_water: parse_hex_rgb(parts[9], def.deep_water),
+        shallow_water: parse_hex_rgb(parts[10], def.shallow_water),
+        sand: parse_hex_rgb(parts[11], def.sand),
+        plains: parse_hex_rgb(parts[12], def.plains),
+        forest: parse_hex_rgb(parts[13], def.forest),
+        hills: parse_hex_rgb(parts[14], def.hills),
+        mountain: parse_hex_rgb(parts[15], def.mountain),
+        accent: parse_hex_rgb(parts[16], def.accent),
+        bg_clear: parse_hex_rgb(parts[17], def.bg_clear),
+    })
+}
+
+fn parse_race(raw: &str) -> Race {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "elf" => Race::Elf,
+        "dwarf" => Race::Dwarf,
+        "orc" => Race::Orc,
+        _ => Race::Human,
+    }
+}
+
+fn parse_agents_and_adhoc<'a, I: Iterator<Item = &'a str>>(
+    lines: I,
+) -> (Vec<OfflineAgentSpec>, Vec<OfflineAdhocSpec>) {
+    let mut agents = Vec::new();
+    let mut adhoc = Vec::new();
+
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('\t').collect();
+        match cols[0] {
+            "A" if cols.len() >= 5 => {
+                let name = cols[1].trim().to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                let race = parse_race(cols[2]);
+                let home_x = cols[3]
+                    .parse::<usize>()
+                    .unwrap_or(WORLD_W / 2)
+                    .clamp(1, WORLD_W - 2);
+                let home_y = cols[4]
+                    .parse::<usize>()
+                    .unwrap_or(WORLD_H / 2)
+                    .clamp(1, WORLD_H - 2);
+                let mut routine = Vec::new();
+                if let Some(rspec) = cols.get(5) {
+                    for (idx, item) in rspec.split(';').enumerate() {
+                        let f: Vec<&str> = item.split(',').collect();
+                        if f.len() >= 3 {
+                            let start_minute = f[0].parse::<u16>().unwrap_or(0).min(1439);
+                            let end_minute = f[1].parse::<u16>().unwrap_or(1440).clamp(1, 1440);
+                            if end_minute > start_minute {
+                                if let Ok(kind) = AgentActionKind::parse(f[2]) {
+                                    let poi = f
+                                        .get(3)
+                                        .map(|s| s.trim())
+                                        .filter(|s| !s.is_empty())
+                                        .map(|s| ActionTarget::Poi(s.to_string()));
+                                    routine.push(RoutineBlock {
+                                        id: format!("r-{}", idx),
+                                        start_minute,
+                                        end_minute,
+                                        action: AgentAction {
+                                            kind,
+                                            target: poi,
+                                            message: None,
+                                            topic: None,
+                                        },
+                                        priority: 0,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                agents.push(OfflineAgentSpec {
+                    name,
+                    race,
+                    home_x,
+                    home_y,
+                    routine,
+                });
+            }
+            "H" if cols.len() >= 3 => {
+                let character_name = cols[1].trim().to_string();
+                if character_name.is_empty() {
+                    continue;
+                }
+                if let Ok(kind) = AgentActionKind::parse(cols[2]) {
+                    let poi = cols
+                        .get(3)
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| ActionTarget::Poi(s.to_string()));
+                    let message = cols
+                        .get(4)
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string());
+                    adhoc.push(OfflineAdhocSpec {
+                        character_name,
+                        action: AgentAction {
+                            kind,
+                            target: poi,
+                            message,
+                            topic: None,
+                        },
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    (agents, adhoc)
+}
+
+/// Restores a persistent world snapshot from JS/Supabase and runs O(1) Routine math catch-up
+/// plus real array/physics ticks ONLY for due Ad-hoc events.
+pub fn poll_world_restore(
+    mut sandbox: ResMut<SandboxRes>,
+    mut chat: ResMut<ChatRes>,
+    mut clear_color: ResMut<ClearColor>,
+    mut persist: ResMut<PersistRes>,
+) {
+    let raw = wb_pop_restore_payload();
+    if raw.is_empty() {
+        return;
+    }
+
+    let mut lines = raw.lines();
+    let state_b64 = lines.next().unwrap_or("").trim();
+    let theme_line = lines.next().unwrap_or("").trim();
+    let time_line = lines.next().unwrap_or("0\t0");
+    let mut tparts = time_line.split('\t');
+    let elapsed_secs: u64 = tparts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let minute_of_day: u16 = tparts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+
+    let (agents, due_adhoc) = parse_agents_and_adhoc(lines);
+
+    let mut restored_from_snapshot = false;
+    if !state_b64.is_empty() {
+        if let Ok(world) = World::from_snapshot_b64(state_b64) {
+            sandbox.world = world;
+            restored_from_snapshot = true;
+        }
+    }
+
+    if !theme_line.is_empty() {
+        if let Some(theme) = parse_theme_line(theme_line) {
+            clear_color.0 = Color::srgb(
+                theme.bg_clear[0] as f32 / 255.0,
+                theme.bg_clear[1] as f32 / 255.0,
+                theme.bg_clear[2] as f32 / 255.0,
+            );
+            sandbox.theme = theme;
+            sandbox.theme_line = theme_line.to_string();
+        }
+    }
+
+    if restored_from_snapshot || !agents.is_empty() || !due_adhoc.is_empty() {
+        let report = sandbox.world.fast_forward_offline(
+            if restored_from_snapshot {
+                elapsed_secs
+            } else {
+                0
+            },
+            minute_of_day,
+            &agents,
+            &due_adhoc,
+        );
+        if restored_from_snapshot {
+            sandbox.selected_unit = None;
+            sandbox.selected_dragon = None;
+            sandbox.selected_kingdom = None;
+            sandbox.selected_tile = None;
+            sandbox.selected_home = None;
+            sandbox.pending_camera_focus = true;
+            chat.log.clear();
+            chat.active_bubble = None;
+        }
+
+        // Immediately push updated snapshot back to JS/Supabase after catch-up or initial agent spawn
+        if !restored_from_snapshot || report.elapsed_secs > 0 || report.adhoc_executed > 0 {
+            let b64 = sandbox.world.to_snapshot_b64();
+            wb_push_snapshot(
+                &b64,
+                &sandbox.theme_line,
+                sandbox.world.tick_count as f64,
+                !restored_from_snapshot,
+            );
+            persist.last_saved_tick = sandbox.world.tick_count;
+            persist.save_timer = 5.0;
+        }
+    }
+}
+
+/// Injects newly joined personal AI agents or newly due Ad-hoc events while the game is open.
+pub fn poll_live_agent_sync(mut sandbox: ResMut<SandboxRes>, mut persist: ResMut<PersistRes>) {
+    let raw = wb_pop_agent_sync_payload();
+    if raw.is_empty() {
+        return;
+    }
+    let mut lines = raw.lines();
+    let minute_of_day: u16 = lines
+        .next()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    let (agents, due_adhoc) = parse_agents_and_adhoc(lines);
+    if agents.is_empty() && due_adhoc.is_empty() {
+        return;
+    }
+
+    let report = sandbox
+        .world
+        .fast_forward_offline(0, minute_of_day, &agents, &due_adhoc);
+    if report.adhoc_executed > 0 || report.agents_synced > 0 {
+        persist.force_next_save = true;
+    }
+}
+
+/// Periodically exports compact RLE world snapshots (~6-18 KB) to JS -> localStorage + Supabase
+/// so closing or refreshing any /{server_id} URL never resets the world!
+pub fn drive_world_autosave(
+    time: Res<Time>,
+    sandbox: Res<SandboxRes>,
+    mut persist: ResMut<PersistRes>,
+) {
+    let dt = time.delta_secs().min(0.25);
+    persist.save_timer -= dt;
+
+    let explicit_flush = wb_take_flush_request();
+    let tick_changed = sandbox.world.tick_count != persist.last_saved_tick;
+
+    if explicit_flush || persist.force_next_save || (persist.save_timer <= 0.0 && tick_changed) {
+        let force = persist.force_next_save;
+        persist.force_next_save = false;
+        persist.save_timer = 5.0;
+        persist.last_saved_tick = sandbox.world.tick_count;
+        let b64 = sandbox.world.to_snapshot_b64();
+        wb_push_snapshot(&b64, &sandbox.theme_line, sandbox.world.tick_count as f64, force);
+    }
+}

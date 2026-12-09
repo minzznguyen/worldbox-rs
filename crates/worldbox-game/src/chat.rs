@@ -178,6 +178,7 @@ pub fn poll_world_theme(
     mut sandbox: ResMut<SandboxRes>,
     mut chat: ResMut<ChatRes>,
     mut clear_color: ResMut<ClearColor>,
+    mut persist: ResMut<crate::persist::PersistRes>,
 ) {
     let raw = wb_pop_world_theme();
     if raw.is_empty() {
@@ -226,6 +227,7 @@ pub fn poll_world_theme(
     sandbox.seed_counter = sandbox.seed_counter.wrapping_add(211);
     sandbox.world = World::generate_with_config(sandbox.seed_counter, &config);
     sandbox.theme = theme;
+    sandbox.theme_line = raw;
     sandbox.sim_speed = 1;
     sandbox.selected_unit = None;
     sandbox.selected_dragon = None;
@@ -238,6 +240,7 @@ pub fn poll_world_theme(
     chat.last_quote_by_unit.clear();
     chat.timer = 1.0;
     chat.build_timer = 2.2;
+    persist.force_next_save = true;
 }
 
 #[derive(Debug, Clone)]
