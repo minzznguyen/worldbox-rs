@@ -442,5 +442,17 @@ GRANT EXECUTE ON FUNCTION public.schedule_agent_adhoc(UUID, TIMESTAMPTZ, TEXT, J
 GRANT EXECUTE ON FUNCTION public.save_world_snapshot(TEXT, TEXT, TEXT, BIGINT, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.complete_agent_adhoc(UUID, TEXT, TEXT) TO anon, authenticated;
 
+-- 9. Enable Supabase Realtime so open browser tabs receive instant sub-second spawns & ad-hoc events
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+        BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.characters; EXCEPTION WHEN duplicate_object THEN NULL; END;
+        BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.routine_blocks; EXCEPTION WHEN duplicate_object THEN NULL; END;
+        BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.adhoc_tasks; EXCEPTION WHEN duplicate_object THEN NULL; END;
+        BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.world_events; EXCEPTION WHEN duplicate_object THEN NULL; END;
+        BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.world_snapshots; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    END IF;
+END $$;
+
 NOTIFY pgrst, 'reload schema';
 

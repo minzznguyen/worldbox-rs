@@ -908,10 +908,11 @@
     return !!bestSnap;
   };
 
-  // Live poll every 15s for newly joined AI agents or newly due Ad-hoc tasks
-  setInterval(async () => {
-    const wid = window.__wbCurrentServerId;
-    if (!wid || document.visibilityState === "hidden") return;
+  let syncInFlight = false;
+  async function syncLiveAgentsNow() {
+    const wid = window.__wbCurrentServerId || currentWorldId;
+    if (!wid || syncInFlight || document.visibilityState === "hidden") return;
+    syncInFlight = true;
     try {
       const enc = encodeURIComponent(wid);
       const nowIso = encodeURIComponent(new Date().toISOString());
@@ -943,7 +944,87 @@
         fetchSnapshot();
       }
     } catch {}
-  }, 15000);
+    finally {
+      syncInFlight = false;
+    }
+  }
+
+  // Zero-dependency Supabase Realtime WebSocket (sub-second live push for spawns, ad-hoc tasks & chatter)
+  let supaWs = null;
+  let supaHeartbeat = null;
+  function connectSupabaseRealtime() {
+    if (supaHeartbeat) {
+      clearInterval(supaHeartbeat);
+      supaHeartbeat = null;
+    }
+    if (supaWs) {
+      try { supaWs.close(); } catch {}
+      supaWs = null;
+    }
+    try {
+      const rtUrl =
+        SUPABASE_URL.replace(/^http/, "ws") +
+        `/realtime/v1/websocket?apikey=${encodeURIComponent(SUPABASE_KEY)}&vsn=1.0.0`;
+      supaWs = new WebSocket(rtUrl);
+      let ref = 1;
+      supaWs.onopen = () => {
+        const wid = window.__wbCurrentServerId || currentWorldId || DEFAULT_WORLD_ID;
+        supaWs.send(
+          JSON.stringify({
+            topic: `realtime:public:world:${wid}`,
+            event: "phx_join",
+            payload: {
+              config: {
+                postgres_changes: [
+                  { event: "*", schema: "public", table: "characters", filter: `world_id=eq.${wid}` },
+                  { event: "INSERT", schema: "public", table: "adhoc_tasks" },
+                  { event: "INSERT", schema: "public", table: "world_events", filter: `world_id=eq.${wid}` },
+                ],
+              },
+            },
+            ref: String(ref++),
+          })
+        );
+        supaHeartbeat = setInterval(() => {
+          if (supaWs && supaWs.readyState === WebSocket.OPEN) {
+            supaWs.send(
+              JSON.stringify({
+                topic: "phoenix",
+                event: "heartbeat",
+                payload: {},
+                ref: String(ref++),
+              })
+            );
+          }
+        }, 25000);
+      };
+      supaWs.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.event === "postgres_changes") {
+            syncLiveAgentsNow();
+            fetchSnapshot();
+          }
+        } catch {}
+      };
+      supaWs.onclose = () => {
+        setTimeout(() => {
+          if (document.visibilityState !== "hidden") connectSupabaseRealtime();
+        }, 5000);
+      };
+    } catch {}
+  }
+
+  // Reconnect Supabase Realtime whenever world switches
+  const origSetWorld = window.__wbSetWorldServer;
+  window.__wbSetWorldServer = async (serverId, displayName, createIfMissing = true) => {
+    await origSetWorld(serverId, displayName, createIfMissing);
+    connectSupabaseRealtime();
+    syncLiveAgentsNow();
+  };
+
+  // Snappy 3-second fallback sync so open tabs never drift even if WebSocket is blocked
+  setInterval(syncLiveAgentsNow, 3000);
 
   if (window.__wbPendingRestoreServerId) {
     const pendingId = window.__wbPendingRestoreServerId;
@@ -952,4 +1033,6 @@
   }
 
   connectRealtime();
+  connectSupabaseRealtime();
+  setTimeout(syncLiveAgentsNow, 800);
 })();
