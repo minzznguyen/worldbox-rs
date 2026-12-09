@@ -265,7 +265,7 @@ pub fn setup_ui(mut commands: Commands) {
                         ))
                         .with_children(|chat_box| {
                             chat_box.spawn((
-                                Text::new("DIALOGUE  ·  LOCAL LLM"),
+                                Text::new("DIALOGUE  /  LOCAL LLM"),
                                 TextFont {
                                     font_size: 10.5,
                                     ..default()
@@ -543,7 +543,7 @@ pub fn setup_ui(mut commands: Commands) {
                     ))
                     .with_children(|card| {
                         card.spawn((
-                            Text::new("World Conquered — Victory"),
+                            Text::new("World Conquered - Victory"),
                             TextFont {
                                 font_size: 17.5,
                                 ..default()
