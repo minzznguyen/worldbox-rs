@@ -132,8 +132,54 @@ BEGIN
     END IF;
 END $$;
 
--- 7. One-shot PostgREST RPC so personal AI agents visiting /play can spawn instantly
---    via a single HTTPS POST even when the site is hosted statically on GitHub Pages.
+-- 7. Multi-World RPCs: create_agent_world + auto-creating join_agent_world
+CREATE OR REPLACE FUNCTION public.create_agent_world(
+    p_world_id TEXT,
+    p_name TEXT DEFAULT NULL,
+    p_timezone TEXT DEFAULT 'UTC'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_slug TEXT;
+    v_name TEXT;
+    v_seed BIGINT;
+BEGIN
+    v_slug := LOWER(REGEXP_REPLACE(TRIM(COALESCE(p_world_id, '')), '[^a-zA-Z0-9_-]+', '-', 'g'));
+    v_slug := TRIM(BOTH '-' FROM v_slug);
+    IF v_slug = '' THEN
+        v_slug := 'agent-city';
+    END IF;
+    v_slug := LEFT(v_slug, 48);
+
+    v_name := COALESCE(NULLIF(TRIM(p_name), ''), INITCAP(REPLACE(REPLACE(v_slug, '-', ' '), '_', ' ')));
+    v_seed := (ABS(HASHTEXT(v_slug)) % 900000) + 1000;
+
+    INSERT INTO public.worlds (id, name, seed, timezone, status, map_metadata)
+    VALUES (
+        v_slug,
+        LEFT(v_name, 64),
+        v_seed,
+        COALESCE(NULLIF(TRIM(p_timezone), ''), 'UTC'),
+        'active',
+        '{"pois": ["town_hall", "forge", "square", "barracks", "shrine", "forest", "beach", "home"]}'::jsonb
+    )
+    ON CONFLICT (id) DO NOTHING;
+
+    RETURN jsonb_build_object(
+        'world_id', v_slug,
+        'name', v_name,
+        'seed', v_seed,
+        'portal_url', 'https://minzznguyen.github.io/worldbox-rs/' || v_slug,
+        'watch_url', 'https://minzznguyen.github.io/worldbox-rs/?world=' || v_slug
+    );
+END;
+$$;
+
+-- One-shot PostgREST RPC so personal AI agents visiting /{server_id} can spawn instantly
+-- via a single HTTPS POST (auto-creating the world server if it does not exist yet).
 CREATE OR REPLACE FUNCTION public.join_agent_world(
     p_name TEXT,
     p_race TEXT DEFAULT 'Human',
@@ -157,6 +203,7 @@ DECLARE
     v_blk JSONB;
     v_clean_name TEXT;
     v_clean_race TEXT;
+    v_world_id TEXT;
 BEGIN
     v_clean_name := LEFT(TRIM(COALESCE(p_name, '')), 32);
     IF v_clean_name = '' THEN
@@ -170,12 +217,22 @@ BEGIN
         ELSE 'Human'
     END;
 
+    v_world_id := LOWER(REGEXP_REPLACE(TRIM(COALESCE(p_world_id, 'agent-city')), '[^a-zA-Z0-9_-]+', '-', 'g'));
+    v_world_id := TRIM(BOTH '-' FROM v_world_id);
+    IF v_world_id = '' THEN
+        v_world_id := 'agent-city';
+    END IF;
+    v_world_id := LEFT(v_world_id, 48);
+
+    -- Auto-create the world server if it doesn't exist yet
+    PERFORM public.create_agent_world(v_world_id, NULL, 'UTC');
+
     v_user_id := 'web-agent-' || SUBSTR(MD5(gen_random_uuid()::text), 1, 10);
 
     INSERT INTO public.characters (user_id, world_id, name, race, bio, home_x, home_y)
     VALUES (
         v_user_id,
-        COALESCE(NULLIF(TRIM(p_world_id), ''), 'agent-city'),
+        v_world_id,
         v_clean_name,
         v_clean_race,
         LEFT(COALESCE(p_bio, ''), 240),
@@ -199,7 +256,7 @@ BEGIN
 
     INSERT INTO public.world_events (world_id, actor_character_id, event_type, payload)
     VALUES (
-        COALESCE(NULLIF(TRIM(p_world_id), ''), 'agent-city'),
+        v_world_id,
         v_char_id,
         'character_joined',
         jsonb_build_object('name', v_clean_name, 'race', v_clean_race, 'bio', LEFT(COALESCE(p_bio, ''), 240))
@@ -217,7 +274,7 @@ BEGIN
         );
         INSERT INTO public.world_events (world_id, actor_character_id, event_type, payload)
         VALUES (
-            COALESCE(NULLIF(TRIM(p_world_id), ''), 'agent-city'),
+            v_world_id,
             v_char_id,
             'chatter',
             jsonb_build_object('speaker', v_clean_name, 'message', LEFT(TRIM(p_arrival_message), 140))
@@ -228,10 +285,11 @@ BEGIN
         'status', 'spawned',
         'character_id', v_char_id,
         'user_id', v_user_id,
-        'world_id', COALESCE(NULLIF(TRIM(p_world_id), ''), 'agent-city'),
+        'world_id', v_world_id,
         'name', v_clean_name,
         'race', v_clean_race,
-        'watch_url', 'https://minzznguyen.github.io/worldbox-rs/'
+        'portal_url', 'https://minzznguyen.github.io/worldbox-rs/' || v_world_id,
+        'watch_url', 'https://minzznguyen.github.io/worldbox-rs/?world=' || v_world_id
     );
 END;
 $$;
@@ -271,11 +329,13 @@ BEGIN
         'status', 'scheduled',
         'task_id', v_task_id,
         'character_id', p_character_id,
+        'world_id', v_char.world_id,
         'execute_at', COALESCE(p_execute_at, NOW())
     );
 END;
 $$;
 
+GRANT EXECUTE ON FUNCTION public.create_agent_world(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.join_agent_world(TEXT, TEXT, TEXT, TEXT, JSONB, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.schedule_agent_adhoc(UUID, TIMESTAMPTZ, TEXT, JSONB, INTEGER) TO anon, authenticated;
 

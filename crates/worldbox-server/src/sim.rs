@@ -59,6 +59,62 @@ pub enum BroadcastMessage {
     },
 }
 
+pub struct WorldManager {
+    store: Store,
+    worlds: RwLock<std::collections::HashMap<String, Arc<WorldRuntime>>>,
+}
+
+impl WorldManager {
+    pub async fn start_all(store: Store) -> Arc<Self> {
+        let mgr = Arc::new(Self {
+            store: store.clone(),
+            worlds: RwLock::new(std::collections::HashMap::new()),
+        });
+        if let Ok(existing) = store.list_worlds().await {
+            for w in existing {
+                let _ = mgr.get_or_start(&w.id, Some(&w.name)).await;
+            }
+        }
+        let _ = mgr.get_or_start("agent-city", Some("Agent City")).await;
+        mgr
+    }
+
+    pub async fn get_or_start(
+        &self,
+        raw_world_id: &str,
+        custom_name: Option<&str>,
+    ) -> Result<Arc<WorldRuntime>, String> {
+        let id = crate::db::normalize_world_id(raw_world_id);
+        if let Some(rt) = self.worlds.read().await.get(&id).cloned() {
+            return Ok(rt);
+        }
+        let rec = self.store.ensure_world(&id, custom_name).await?;
+        let mut map = self.worlds.write().await;
+        if let Some(rt) = map.get(&rec.id).cloned() {
+            return Ok(rt);
+        }
+        let rt = WorldRuntime::start(rec.id.clone(), rec.seed.max(1) as u64, self.store.clone()).await;
+        map.insert(rec.id.clone(), Arc::clone(&rt));
+        Ok(rt)
+    }
+
+    pub async fn active_agent_counts(&self) -> std::collections::HashMap<String, usize> {
+        let entries: Vec<(String, Arc<WorldRuntime>)> = self
+            .worlds
+            .read()
+            .await
+            .iter()
+            .map(|(k, v)| (k.clone(), Arc::clone(v)))
+            .collect();
+        let mut counts = std::collections::HashMap::new();
+        for (id, rt) in entries {
+            let n = rt.scheduler.read().await.characters.len();
+            counts.insert(id, n);
+        }
+        counts
+    }
+}
+
 pub struct WorldRuntime {
     pub world_id: String,
     pub store: Store,

@@ -21,9 +21,9 @@ use serde_json::{json, Value};
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
 
-use crate::db::{Store, DEFAULT_WORLD_ID};
+use crate::db::{normalize_world_id, Store, DEFAULT_WORLD_ID};
 use crate::mcp::{handle_mcp_request, JsonRpcRequest, JsonRpcResponse};
-use crate::sim::WorldRuntime;
+use crate::sim::WorldManager;
 
 const DEFAULT_SUPABASE_URL: &str = "https://xkbhexrteplnywparwys.supabase.co";
 
@@ -34,7 +34,7 @@ struct AppState {
     supabase_url: String,
     allow_anon_mcp: bool,
     store: Store,
-    runtime: Arc<WorldRuntime>,
+    worlds: Arc<WorldManager>,
 }
 
 #[tokio::main]
@@ -62,7 +62,7 @@ async fn main() {
     });
 
     let store = Store::connect_or_memory(database_url.as_deref()).await;
-    let runtime = WorldRuntime::start(DEFAULT_WORLD_ID.to_string(), 2026, store.clone()).await;
+    let worlds = WorldManager::start_all(store.clone()).await;
 
     let state = AppState {
         root: root.clone(),
@@ -70,7 +70,7 @@ async fn main() {
         supabase_url,
         allow_anon_mcp,
         store: store.clone(),
-        runtime,
+        worlds,
     };
 
     let app = build_router(state);
@@ -84,12 +84,13 @@ async fn main() {
         });
 
     println!(
-        "WorldBox Agent Town Server listening on http://0.0.0.0:{}",
+        "WorldBox Agent Town Multi-World Server listening on http://0.0.0.0:{}",
         port
     );
     println!("  Storage backend : {}", store.backend_name());
     println!("  Remote MCP      : POST /mcp");
-    println!("  Live WebSocket  : GET  /ws/worlds/{}", DEFAULT_WORLD_ID);
+    println!("  World Portals   : GET  /{{server_id}}");
+    println!("  Live WebSocket  : GET  /ws/worlds/{{server_id}}");
     println!("  Static web root : {}", root.display());
 
     axum::serve(listener, app)
@@ -112,7 +113,10 @@ fn build_router(state: AppState) -> Router {
         .route("/mcp", post(mcp_handler))
         .route("/api/tokens", post(issue_token_handler))
         .route("/api/agents/join", post(quick_join_handler))
-        .route("/api/worlds", get(list_worlds_handler))
+        .route(
+            "/api/worlds",
+            get(list_worlds_handler).post(create_world_handler),
+        )
         .route("/api/worlds/:world_id/snapshot", get(world_snapshot_handler))
         .route(
             "/api/worlds/:world_id/characters",
@@ -132,13 +136,15 @@ fn build_router(state: AppState) -> Router {
 }
 
 async fn health_handler(State(state): State<AppState>) -> Json<Value> {
-    let snap = state.runtime.snapshot().await;
+    let counts = state.worlds.active_agent_counts().await;
+    let total_agents: usize = counts.values().sum();
     Json(json!({
         "status": "ok",
         "storage": state.store.backend_name(),
-        "world_id": snap.world_id,
-        "clock_hhmm": snap.clock_hhmm,
-        "active_agents": snap.agents.len()
+        "default_world_id": DEFAULT_WORLD_ID,
+        "active_worlds": counts.len(),
+        "active_agents": total_agents,
+        "worlds": counts
     }))
 }
 
@@ -248,7 +254,7 @@ async fn quick_join_handler(
         },
         user_id.clone(),
         &state.store,
-        &state.runtime,
+        &state.worlds,
     )
     .await;
 
@@ -292,7 +298,7 @@ async fn quick_join_handler(
         },
         user_id.clone(),
         &state.store,
-        &state.runtime,
+        &state.worlds,
     )
     .await;
 
@@ -315,7 +321,7 @@ async fn quick_join_handler(
             },
             user_id.clone(),
             &state.store,
-            &state.runtime,
+            &state.worlds,
         )
         .await;
         adhoc_result = adhoc_resp
@@ -393,7 +399,7 @@ async fn mcp_handler(
         }
     };
 
-    let resp = handle_mcp_request(req, resolved_user, &state.store, &state.runtime).await;
+    let resp = handle_mcp_request(req, resolved_user, &state.store, &state.worlds).await;
     Json(resp).into_response()
 }
 
@@ -403,29 +409,88 @@ async fn list_worlds_handler(State(state): State<AppState>) -> Result<Json<Value
         .list_worlds()
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(json!({ "worlds": worlds })))
+    let counts = state.worlds.active_agent_counts().await;
+    let enriched: Vec<Value> = worlds
+        .into_iter()
+        .map(|w| {
+            let active_agents = counts.get(&w.id).copied().unwrap_or(0);
+            json!({
+                "id": w.id,
+                "name": w.name,
+                "seed": w.seed,
+                "timezone": w.timezone,
+                "status": w.status,
+                "active_agents": active_agents,
+                "map_metadata": w.map_metadata
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "worlds": enriched })))
+}
+
+#[derive(Deserialize)]
+struct CreateWorldReq {
+    world_id: String,
+    name: Option<String>,
+}
+
+async fn create_world_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateWorldReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&body.world_id, body.name.as_deref())
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("localhost:8080");
+    let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
+        "http"
+    } else {
+        "https"
+    };
+    Ok(Json(json!({
+        "world_id": rt.world_id,
+        "portal_url": format!("{}://{}/{}", scheme, host, rt.world_id),
+        "watch_url": format!("{}://{}/?world={}", scheme, host, rt.world_id)
+    })))
 }
 
 async fn world_snapshot_handler(
     State(state): State<AppState>,
-    AxumPath(_world_id): AxumPath<String>,
-) -> Json<Value> {
-    let snap = state.runtime.snapshot().await;
-    Json(json!(snap))
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let snap = rt.snapshot().await;
+    Ok(Json(json!(snap)))
 }
 
 async fn list_characters_handler(
     State(state): State<AppState>,
     AxumPath(world_id): AxumPath<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let chars = state
-        .store
-        .list_characters_in_world(&world_id)
+    let wid = normalize_world_id(&world_id);
+    let rt = state
+        .worlds
+        .get_or_start(&wid, None)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let snap = state.runtime.snapshot().await;
+    let chars = state
+        .store
+        .list_characters_in_world(&wid)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let snap = rt.snapshot().await;
     Ok(Json(json!({
-        "world_id": world_id,
+        "world_id": wid,
         "clock_hhmm": snap.clock_hhmm,
         "characters": chars,
         "live_agents": snap.agents
@@ -444,6 +509,11 @@ async fn character_schedule_handler(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Character not found".to_string()))?;
+    let rt = state
+        .worlds
+        .get_or_start(&character.world_id, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let routine = state
         .store
         .list_routine(cid)
@@ -454,7 +524,7 @@ async fn character_schedule_handler(
         .list_adhoc_for_character(cid, None)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    let live = state.runtime.character_snapshot(cid).await;
+    let live = rt.character_snapshot(cid).await;
 
     Ok(Json(json!({
         "character": character,
@@ -474,32 +544,36 @@ async fn world_events_handler(
     AxumPath(world_id): AxumPath<String>,
     Query(q): Query<EventsQuery>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
     let limit = q.limit.unwrap_or(40).clamp(1, 200);
     let events = state
         .store
-        .recent_events(&world_id, limit)
+        .recent_events(&wid, limit)
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(json!({ "world_id": world_id, "events": events })))
+    Ok(Json(json!({ "world_id": wid, "events": events })))
 }
 
 async fn ws_world_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
-    AxumPath(_world_id): AxumPath<String>,
+    AxumPath(world_id): AxumPath<String>,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle_ws_client(socket, state))
+    let wid = normalize_world_id(&world_id);
+    ws.on_upgrade(move |socket| handle_ws_client(socket, state, wid))
 }
 
-async fn handle_ws_client(mut socket: WebSocket, state: AppState) {
-    // Send initial snapshot immediately upon connect
-    let snap = state.runtime.snapshot().await;
+async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: String) {
+    let Ok(rt) = state.worlds.get_or_start(&world_id, None).await else {
+        return;
+    };
+    let snap = rt.snapshot().await;
     let init_msg = json!({ "type": "snapshot", "data": snap }).to_string();
     if socket.send(Message::Text(init_msg)).await.is_err() {
         return;
     }
 
-    let mut rx = state.runtime.tx.subscribe();
+    let mut rx = rt.tx.subscribe();
     loop {
         tokio::select! {
             msg = rx.recv() => {
@@ -610,7 +684,38 @@ async fn static_file_handler(
             h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
             resp
         }
-        Err(_) => (StatusCode::NOT_FOUND, "Not Found").into_response(),
+        Err(_) => {
+            // Dynamic multi-world portal route: GET /{server_id}
+            let trimmed = rel.trim_matches('/');
+            if !trimmed.is_empty() && !trimmed.contains('/') && !trimmed.contains('.') {
+                let server_id = normalize_world_id(trimmed);
+                let portal_path = state.root.join("404.html");
+                if let Ok(template) = fs::read_to_string(&portal_path) {
+                    let host = headers
+                        .get(header::HOST)
+                        .and_then(|h| h.to_str().ok())
+                        .unwrap_or("localhost:8080");
+                    let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
+                        "http"
+                    } else {
+                        "https"
+                    };
+                    let origin = format!("{}://{}", scheme, host);
+                    let rendered = template
+                        .replace("__SERVER_ID__", &server_id)
+                        .replace("__SERVER_ORIGIN__", &origin);
+                    let mut resp = Response::new(axum::body::Body::from(rendered));
+                    let h = resp.headers_mut();
+                    h.insert(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("text/html; charset=utf-8"),
+                    );
+                    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+                    return resp;
+                }
+            }
+            (StatusCode::NOT_FOUND, "Not Found").into_response()
+        }
     }
 }
 
@@ -782,13 +887,13 @@ mod tests {
     #[tokio::test]
     async fn full_mcp_lifecycle_create_routine_and_adhoc() {
         let store = Store::connect_or_memory(None).await;
-        let runtime = WorldRuntime::start(DEFAULT_WORLD_ID.to_string(), 2026, store.clone()).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
 
         let token = store.issue_token("alice", "Claude Desktop").await.unwrap();
         let resolved_user = store.resolve_token(&token).await.unwrap();
         assert_eq!(resolved_user, "alice");
 
-        // 1. Create character via MCP
+        // 1. Create character via MCP in a custom world server
         let create_resp = handle_mcp_request(
             JsonRpcRequest {
                 jsonrpc: Some("2.0".into()),
@@ -797,6 +902,7 @@ mod tests {
                 params: json!({
                     "name": "create_character",
                     "arguments": {
+                        "world_id": "bakery-lane",
                         "name": "Fennel",
                         "race": "Elf",
                         "bio": "Runs the town bakery"
@@ -805,7 +911,7 @@ mod tests {
             },
             resolved_user.clone(),
             &store,
-            &runtime,
+            &worlds,
         )
         .await;
         assert!(create_resp.error.is_none());
@@ -833,7 +939,7 @@ mod tests {
             },
             resolved_user.clone(),
             &store,
-            &runtime,
+            &worlds,
         )
         .await;
         assert_eq!(routine_resp.result.as_ref().unwrap()["isError"], json!(false));
@@ -856,7 +962,7 @@ mod tests {
             },
             resolved_user.clone(),
             &store,
-            &runtime,
+            &worlds,
         )
         .await;
         assert_eq!(adhoc_resp.result.as_ref().unwrap()["isError"], json!(false));
@@ -877,7 +983,7 @@ mod tests {
             },
             resolved_user,
             &store,
-            &runtime,
+            &worlds,
         )
         .await;
         let sc = &status_resp.result.unwrap()["structuredContent"];

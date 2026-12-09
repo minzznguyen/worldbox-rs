@@ -5,6 +5,15 @@
   const DEFAULT_WORLD_ID = "agent-city";
 
   const params = new URLSearchParams(window.location.search);
+  let currentWorldId = (
+    params.get("world") ||
+    localStorage.getItem("wb_agent_world_id") ||
+    DEFAULT_WORLD_ID
+  )
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || DEFAULT_WORLD_ID;
+
   let apiBase = (
     params.get("api") ||
     localStorage.getItem("wb_agent_api_base") ||
@@ -14,6 +23,7 @@
   let agentToken = localStorage.getItem("wb_agent_token") || "";
   let myCharacterId = localStorage.getItem("wb_agent_char_id") || "";
   let ws = null;
+  let worldList = [{ id: DEFAULT_WORLD_ID, name: "Agent City" }];
   let liveAgents = [];
   let chatterLog = [];
   let clockHhmm = "--:--";
@@ -256,10 +266,33 @@
             .join("")
         : `<div class="at-muted">Waiting for live character events & chatter…</div>`;
 
+      const worldOpts = worldList
+        .map(
+          (w) =>
+            `<option value="${escapeHtml(w.id)}" ${w.id === currentWorldId ? "selected" : ""}>${escapeHtml(w.name || w.id)} (${escapeHtml(w.id)})</option>`
+        )
+        .join("");
+
+      const basePrefix = window.location.pathname.includes("/worldbox-rs/")
+        ? `${window.location.origin}/worldbox-rs/`
+        : `${window.location.origin}/`;
+      const inviteUrl = `${basePrefix}${currentWorldId}`;
+
       body.innerHTML = `
-        <div class="at-row" style="justify-content:space-between">
-          <span class="at-muted">World: <strong>Agent City</strong> (${clockHhmm} UTC)</span>
-          <button class="at-btn-sec" id="at-refresh-btn">Refresh</button>
+        <div class="at-card">
+          <div class="at-row" style="justify-content:space-between">
+            <strong style="color:#f5cc4c">World Server (${clockHhmm} UTC)</strong>
+            <button class="at-btn-sec" id="at-refresh-btn">Refresh</button>
+          </div>
+          <select class="at-select" id="at-world-select">${worldOpts}</select>
+          <div class="at-row">
+            <input class="at-input" id="at-new-world-input" placeholder="New world slug (e.g. sunset-tavern)" />
+            <button class="at-btn-sec" id="at-create-world-btn">+ Create</button>
+          </div>
+          <div class="at-row" style="justify-content:space-between">
+            <span class="at-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(inviteUrl)}</span>
+            <button class="at-btn-sec" id="at-copy-invite-btn">Copy Link</button>
+          </div>
         </div>
         ${agentsHtml}
         <div class="at-card">
@@ -268,6 +301,46 @@
         </div>
       `;
       body.querySelector("#at-refresh-btn")?.addEventListener("click", fetchSnapshot);
+      body.querySelector("#at-world-select")?.addEventListener("change", (e) => {
+        currentWorldId = e.target.value;
+        localStorage.setItem("wb_agent_world_id", currentWorldId);
+        connectRealtime();
+        renderTab();
+      });
+      body.querySelector("#at-copy-invite-btn")?.addEventListener("click", () => {
+        navigator.clipboard?.writeText(inviteUrl);
+        const btn = body.querySelector("#at-copy-invite-btn");
+        if (btn) btn.textContent = "Copied!";
+      });
+      body.querySelector("#at-create-world-btn")?.addEventListener("click", async () => {
+        const raw = body.querySelector("#at-new-world-input").value.trim();
+        if (!raw) return;
+        const slug = raw.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+        if (!slug) return;
+        try {
+          const res = await fetch(`${apiBase}/api/worlds`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ world_id: slug, name: raw }),
+          });
+          if (!res.ok) throw new Error("server unavailable");
+        } catch {
+          await fetch(`${SUPABASE_URL}/rest/v1/rpc/create_agent_world`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              apikey: SUPABASE_KEY,
+              Authorization: `Bearer ${SUPABASE_KEY}`,
+            },
+            body: JSON.stringify({ p_world_id: slug, p_name: raw }),
+          }).catch(() => {});
+        }
+        currentWorldId = slug;
+        localStorage.setItem("wb_agent_world_id", currentWorldId);
+        await fetchSnapshot();
+        connectRealtime();
+        renderTab();
+      });
       return;
     }
 
@@ -453,9 +526,16 @@
 
   async function fetchSnapshot() {
     try {
-      const res = await fetch(`${apiBase}/api/worlds/${DEFAULT_WORLD_ID}/snapshot`);
-      if (!res.ok) throw new Error("not ok");
-      const snap = await res.json();
+      const [worldsRes, snapRes] = await Promise.all([
+        fetch(`${apiBase}/api/worlds`),
+        fetch(`${apiBase}/api/worlds/${encodeURIComponent(currentWorldId)}/snapshot`),
+      ]);
+      if (!snapRes.ok) throw new Error("not ok");
+      if (worldsRes.ok) {
+        const wd = await worldsRes.json();
+        if (Array.isArray(wd.worlds) && wd.worlds.length) worldList = wd.worlds;
+      }
+      const snap = await snapRes.json();
       liveAgents = snap.agents || [];
       clockHhmm = snap.clock_hhmm || "--:--";
       setOnline(true);
@@ -471,12 +551,18 @@
         apikey: SUPABASE_KEY,
         Authorization: `Bearer ${SUPABASE_KEY}`,
       };
-      const [charsRes, routinesRes, eventsRes] = await Promise.all([
-        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${DEFAULT_WORLD_ID}&select=*`, { headers }),
+      const wid = encodeURIComponent(currentWorldId);
+      const [worldsRes, charsRes, routinesRes, eventsRes] = await Promise.all([
+        fetch(`${SUPABASE_URL}/rest/v1/worlds?select=id,name&order=created_at.asc`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${wid}&select=*`, { headers }),
         fetch(`${SUPABASE_URL}/rest/v1/routine_blocks?select=*`, { headers }),
-        fetch(`${SUPABASE_URL}/rest/v1/world_events?world_id=eq.${DEFAULT_WORLD_ID}&order=created_at.desc&limit=15`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/world_events?world_id=eq.${wid}&order=created_at.desc&limit=15`, { headers }),
       ]);
       if (!charsRes.ok) throw new Error("supabase not ready");
+      if (worldsRes.ok) {
+        const wl = await worldsRes.json();
+        if (Array.isArray(wl) && wl.length) worldList = wl;
+      }
       const chars = await charsRes.json();
       const routines = routinesRes.ok ? await routinesRes.json() : [];
       const events = eventsRes.ok ? await eventsRes.json() : [];
@@ -530,7 +616,7 @@
     }
     fetchSnapshot();
     try {
-      const wsUrl = apiBase.replace(/^http/, "ws") + `/ws/worlds/${DEFAULT_WORLD_ID}`;
+      const wsUrl = apiBase.replace(/^http/, "ws") + `/ws/worlds/${encodeURIComponent(currentWorldId)}`;
       ws = new WebSocket(wsUrl);
       ws.onmessage = (ev) => {
         try {

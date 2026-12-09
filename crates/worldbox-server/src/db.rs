@@ -213,6 +213,69 @@ impl Store {
         }
     }
 
+    pub async fn ensure_world(
+        &self,
+        raw_id: &str,
+        custom_name: Option<&str>,
+    ) -> Result<WorldRecord, String> {
+        let id = normalize_world_id(raw_id);
+        let name = custom_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(64).collect::<String>())
+            .unwrap_or_else(|| title_case_slug(&id));
+        let seed = deterministic_seed(&id);
+        let meta = json!({
+            "pois": ["town_hall", "forge", "square", "barracks", "shrine", "forest", "beach", "home"]
+        });
+
+        match self {
+            Self::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO public.worlds (id, name, seed, timezone, status, map_metadata) \
+                     VALUES ($1, $2, $3, 'UTC', 'active', $4) \
+                     ON CONFLICT (id) DO NOTHING",
+                )
+                .bind(&id)
+                .bind(&name)
+                .bind(seed)
+                .bind(&meta)
+                .execute(pool)
+                .await
+                .map_err(|e| format!("DB error creating world: {}", e))?;
+
+                let row = sqlx::query(
+                    "SELECT id, name, seed, timezone, status, map_metadata FROM public.worlds WHERE id = $1",
+                )
+                .bind(&id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| format!("DB error fetching world: {}", e))?;
+
+                Ok(WorldRecord {
+                    id: row.get("id"),
+                    name: row.get("name"),
+                    seed: row.get("seed"),
+                    timezone: row.get("timezone"),
+                    status: row.get("status"),
+                    map_metadata: row.get("map_metadata"),
+                })
+            }
+            Self::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let entry = guard.worlds.entry(id.clone()).or_insert_with(|| WorldRecord {
+                    id,
+                    name,
+                    seed,
+                    timezone: "UTC".to_string(),
+                    status: "active".to_string(),
+                    map_metadata: meta,
+                });
+                Ok(entry.clone())
+            }
+        }
+    }
+
     pub async fn upsert_character(&self, rec: CharacterRecord) -> Result<CharacterRecord, String> {
         match self {
             Self::Postgres(pool) => {
@@ -705,4 +768,47 @@ async fn run_migrations(pool: &PgPool) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn normalize_world_id(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        DEFAULT_WORLD_ID.to_string()
+    } else {
+        trimmed.chars().take(48).collect()
+    }
+}
+
+fn title_case_slug(slug: &str) -> String {
+    slug.split(['-', '_'])
+        .filter(|s| !s.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn deterministic_seed(slug: &str) -> i64 {
+    let mut h: u64 = 14695981039346656037;
+    for b in slug.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    ((h % 900_000) + 1000) as i64
 }
