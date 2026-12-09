@@ -1486,9 +1486,41 @@ impl World {
         1 + self.tick_count / TICKS_PER_YEAR
     }
 
+    /// Formats a world tick count (1 tick = 1 in-game minute, starting at 01/01/01 08:00)
+    /// as `YY/MM/DD HH:MM` (30-day months, 12-month years).
+    pub fn format_datetime(ticks: u64) -> String {
+        let total_mins = 480u64.saturating_add(ticks);
+        let minute = total_mins % 60;
+        let hour = (total_mins / 60) % 24;
+        let total_days = total_mins / 1440;
+        let day = 1 + (total_days % 30);
+        let month = 1 + ((total_days / 30) % 12);
+        let year = 1 + (total_days / 360);
+        format!(
+            "{:02}/{:02}/{:02} {:02}:{:02}",
+            year, month, day, hour, minute
+        )
+    }
+
+    /// Formats a world tick count as 24h `HH:MM` (starting at 08:00).
+    pub fn format_hhmm(ticks: u64) -> String {
+        let total_mins = 480u64.saturating_add(ticks);
+        let minute = total_mins % 60;
+        let hour = (total_mins / 60) % 24;
+        format!("{:02}:{:02}", hour, minute)
+    }
+
+    pub fn clock_datetime(&self) -> String {
+        Self::format_datetime(self.tick_count)
+    }
+
+    pub fn clock_hhmm(&self) -> String {
+        Self::format_hhmm(self.tick_count)
+    }
+
     pub fn push_event(&mut self, text: impl Into<String>) {
         let ev = WorldEvent {
-            year: self.year(),
+            year: self.tick_count,
             text: text.into(),
         };
         self.events.push(ev);
@@ -6249,12 +6281,13 @@ impl World {
         }
 
         if let Some(v) = winner {
+            let dt_str = self.clock_datetime();
             self.push_event(format!(
-                "VICTORY! {} ({}s) conquered {:.1}% of the map in Year {}!",
+                "VICTORY! {} ({}s) conquered {:.1}% of the map on {}!",
                 v.kingdom_name,
                 v.race.name(),
                 v.map_percent,
-                v.year
+                dt_str
             ));
             self.victory = Some(v);
             return;

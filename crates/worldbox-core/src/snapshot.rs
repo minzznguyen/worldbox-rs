@@ -598,9 +598,8 @@ impl World {
                     u.target_y = py;
                     kid = u.kingdom_id;
                 }
-                let yr = 1 + self.tick_count / TICKS_PER_YEAR;
                 self.events.push(WorldEvent {
-                    year: yr,
+                    year: self.tick_count,
                     text: format!(
                         "{} ({}) arrived in the world at ({}, {})!",
                         spec.name,
@@ -633,7 +632,7 @@ impl World {
         // 3. Real array/physics computation ONLY when due Ad-hoc events actually happened!
         let mut real_ticks_computed = 0usize;
         let mut adhoc_executed = 0usize;
-        let current_year = 1 + self.tick_count / TICKS_PER_YEAR;
+        let current_year = self.tick_count;
 
         for ev in due_adhoc {
             let home = agents

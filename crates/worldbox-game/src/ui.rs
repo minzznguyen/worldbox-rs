@@ -179,7 +179,7 @@ pub fn setup_ui(mut commands: Commands) {
                     ));
                     left.spawn((
                         HudStatsText,
-                        Text::new("Year 1  |  Pop 1  |  Kingdoms 0  |  Wars 0"),
+                        Text::new("01/01/01 08:00  |  Pop 1  |  Kingdoms 0  |  Wars 0"),
                         TextFont {
                             font_size: 12.5,
                             ..default()
@@ -241,7 +241,7 @@ pub fn setup_ui(mut commands: Commands) {
                         .with_children(|log| {
                             log.spawn((
                                 WorldLogText,
-                                Text::new("Year 1: World created."),
+                                Text::new("[08:00] World created."),
                                 TextFont {
                                     font_size: 11.5,
                                     ..default()
@@ -957,8 +957,8 @@ pub fn sync_hud(
             String::new()
         };
         **text = format!(
-            "Year {}  |  Pop {}  |  Kingdoms {}  |  Wars {}{}{}  |  Power: {}",
-            world.year(),
+            "{}  |  Pop {}  |  Kingdoms {}  |  Wars {}{}{}  |  Power: {}",
+            world.clock_datetime(),
             world.units.len(),
             alive_kingdoms,
             active_wars,
@@ -968,7 +968,7 @@ pub fn sync_hud(
         );
     }
 
-    // Update World Event Log (last 4 events in Undertale style)
+    // Update World Event Log (last 4 events with HH:MM timestamps)
     if let Ok(mut text) = log_q.get_single_mut() {
         let lines: Vec<String> = world
             .events
@@ -978,7 +978,7 @@ pub fn sync_hud(
             .rev()
             .map(|e| {
                 let txt = e.text.trim_start_matches("* ");
-                format!("* Y{}: {}", e.year, txt)
+                format!("[{}] {}", World::format_hhmm(e.year), txt)
             })
             .collect();
         **text = lines.join("\n");
@@ -1256,11 +1256,11 @@ pub fn sync_hud(
             v_node.display = Display::Flex;
             if let Ok(mut vtext) = victory_text_q.get_single_mut() {
                 **vtext = format!(
-                    "Kingdom of {} ({}s) conquered {:.1}% of the world!\nCompleted in Year {}  |  Final Pop: {}\n\nThe realm stands united under one banner.",
+                    "Kingdom of {} ({}s) conquered {:.1}% of the world!\nCompleted on {}  |  Final Pop: {}\n\nThe realm stands united under one banner.",
                     v.kingdom_name,
                     v.race.name(),
                     v.map_percent,
-                    v.year,
+                    world.clock_datetime(),
                     v.population
                 );
             }
