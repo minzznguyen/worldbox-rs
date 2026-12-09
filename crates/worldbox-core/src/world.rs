@@ -1743,6 +1743,131 @@ impl World {
         }
     }
 
+    /// Detects any legacy overlapping large buildings (e.g. from older saved snapshots),
+    /// keeps higher-priority structures (`TownHall`, then `House`, then specialty buildings)
+    /// in place, and relocates overlapping buildings to the nearest valid unlocked tile
+    /// (updating unit `inside_home` and kingdom `capital` references). Returns the number
+    /// of buildings relocated or cleared.
+    pub fn sanitize_overlapping_buildings(&mut self) -> usize {
+        let mut entries: Vec<(u8, usize, BuildingKind, u8, u32)> = Vec::new();
+        for (idx, &kind) in self.buildings.iter().enumerate() {
+            if kind.is_large_building() {
+                let prio = match kind {
+                    BuildingKind::TownHall => 0,
+                    BuildingKind::House => 1,
+                    _ => 2,
+                };
+                entries.push((prio, idx, kind, self.building_hp[idx], self.owner[idx]));
+            }
+        }
+        if entries.is_empty() {
+            self.rebuild_building_locks();
+            return 0;
+        }
+        entries.sort_by_key(|&(prio, idx, _, _, _)| (prio, idx));
+
+        for &(_, idx, _, _, _) in &entries {
+            self.buildings[idx] = BuildingKind::None;
+            self.building_hp[idx] = 0;
+        }
+        self.building_lock.resize(self.buildings.len(), 0);
+        self.building_lock.fill(0);
+
+        let mut fixed = 0usize;
+        for (_, old_idx, kind, hp, owner_id) in entries {
+            let old_x = old_idx % WORLD_W;
+            let old_y = old_idx / WORLD_W;
+            if self.can_place_building(old_x, old_y, kind) {
+                self.place_building(old_idx, kind);
+                self.building_hp[old_idx] = hp.max(1);
+                continue;
+            }
+
+            // Relocate to the nearest valid unlocked tile (preferring same kingdom's flat dry land)
+            fixed += 1;
+            let mut relocated: Option<(usize, usize)> = None;
+            'search: for pass in 0..3 {
+                for r in 1isize..=24 {
+                    for dy in -r..=r {
+                        for dx in -r..=r {
+                            if dx.abs() != r && dy.abs() != r {
+                                continue;
+                            }
+                            let nx = old_x as isize + dx;
+                            let ny = old_y as isize + dy;
+                            if nx < 2
+                                || ny < 4
+                                || nx >= (WORLD_W - 2) as isize
+                                || ny >= (WORLD_H - 2) as isize
+                            {
+                                continue;
+                            }
+                            let ux = nx as usize;
+                            let uy = ny as usize;
+                            let nidx = uy * WORLD_W + ux;
+                            let t = self.tiles[nidx];
+                            if !t.is_walkable() || t.is_water() {
+                                continue;
+                            }
+                            let ok_pass = match pass {
+                                0 => {
+                                    (owner_id == 0 || self.owner[nidx] == owner_id)
+                                        && matches!(t, TileKind::Plains | TileKind::Clay)
+                                }
+                                1 => owner_id == 0 || self.owner[nidx] == owner_id,
+                                _ => true,
+                            };
+                            if ok_pass && self.can_place_building(ux, uy, kind) {
+                                relocated = Some((ux, uy));
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some((nx, ny)) = relocated {
+                let nidx = ny * WORLD_W + nx;
+                if matches!(self.tiles[nidx], TileKind::Forest | TileKind::Sand) {
+                    self.tiles[nidx] = TileKind::Plains;
+                }
+                self.place_building(nidx, kind);
+                self.building_hp[nidx] = hp.max(1);
+                if owner_id != 0 && self.owner[nidx] == 0 {
+                    self.owner[nidx] = owner_id;
+                }
+                for u in &mut self.units {
+                    if u.inside_home == Some((old_x, old_y)) {
+                        u.inside_home = Some((nx, ny));
+                    }
+                }
+                if kind == BuildingKind::TownHall {
+                    for k in &mut self.kingdoms {
+                        if k.capital == (old_x, old_y) {
+                            k.capital = (nx, ny);
+                        }
+                    }
+                }
+            } else {
+                for u in &mut self.units {
+                    if u.inside_home == Some((old_x, old_y)) {
+                        u.inside_home = None;
+                    }
+                }
+            }
+        }
+
+        // Remove any walls sitting directly inside a locked large-building footprint
+        for idx in 0..self.buildings.len() {
+            if self.buildings[idx] == BuildingKind::Wall && self.is_tile_locked_by_building(idx) {
+                self.buildings[idx] = BuildingKind::None;
+                self.building_hp[idx] = 0;
+            }
+        }
+
+        fixed
+    }
+
     /// Returns true if placing a large building `kind` at `(gx, gy)` would visually overlap
     /// any existing large building in `buildings`.
     pub fn buildings_overlap_at(
@@ -8008,5 +8133,62 @@ mod tests {
             "breaching one border wall tile must open the border again"
         );
         assert!(!world.enclosed_kingdoms()[ka as usize]);
+    }
+
+    #[test]
+    fn snapshot_restore_separates_legacy_overlapping_buildings() {
+        let mut world = World::generate(3030);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 24);
+        world.buildings.fill(BuildingKind::None);
+        world.building_lock.fill(0);
+
+        let ka = world.found_kingdom(Race::Human, 80, 50);
+        world.claim_radius(ka, 80, 50, 14);
+
+        // Simulate a legacy saved world with 4 stacked overlapping buildings right on top of each other
+        for (x, y, kind) in [
+            (80, 48, BuildingKind::House),
+            (80, 49, BuildingKind::BarbarianHall),
+            (80, 51, BuildingKind::SorcererMage),
+        ] {
+            let idx = world.idx(x, y);
+            world.buildings[idx] = kind;
+            world.building_hp[idx] = kind.max_hp();
+        }
+
+        // Round-trip through snapshot serialization (what happens on page load/refresh)
+        let b64 = world.to_snapshot_b64_with_speed(1);
+        let (restored, _) = World::from_snapshot_b64_with_speed(&b64).unwrap();
+
+        let large: Vec<(usize, usize, BuildingKind)> = restored
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(|(_, &b)| b.is_large_building())
+            .map(|(idx, &b)| (idx % WORLD_W, idx / WORLD_W, b))
+            .collect();
+
+        assert_eq!(
+            large.len(),
+            4,
+            "all 4 buildings should be preserved after de-overlapping"
+        );
+        // TownHall should stay anchored at capital (80, 50)
+        assert_eq!(restored.buildings[restored.idx(80, 50)], BuildingKind::TownHall);
+
+        // Verify ZERO visual overlap between any pair of restored buildings
+        for i in 0..large.len() {
+            let (ax, ay, ak) = large[i];
+            let (ax0, ax1, ay0, ay1) = ak.visual_tile_bounds(ax, ay).unwrap();
+            for &(bx, by, bk) in &large[(i + 1)..] {
+                let (bx0, bx1, by0, by1) = bk.visual_tile_bounds(bx, by).unwrap();
+                let overlaps = ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
+                assert!(
+                    !overlaps,
+                    "restored buildings {:?} at ({},{}) and {:?} at ({},{}) must not overlap",
+                    ak, ax, ay, bk, bx, by
+                );
+            }
+        }
     }
 }

@@ -484,7 +484,7 @@ impl World {
             next_kingdom_id,
             rng: Rng::from_state(rng_state),
         };
-        world.rebuild_building_locks();
+        world.sanitize_overlapping_buildings();
         Ok((world, sim_speed))
     }
 

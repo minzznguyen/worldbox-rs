@@ -283,6 +283,7 @@ pub fn poll_world_restore(
             sandbox.world = world;
             sandbox.sim_speed = saved_speed;
             persist.last_saved_speed = saved_speed;
+            persist.force_next_save = true;
             restored_from_snapshot = true;
         }
     }
