@@ -1090,12 +1090,30 @@
         }
 
         const buildTag = new URLSearchParams(location.search).get("v") || "__BUILD_SHA__";
-        const q = `?v=${encodeURIComponent(buildTag)}`;
-        const [{ default: init }] = await Promise.all([
-          import(`./pkg/worldbox_game.js${q}`),
+        const pkgBase = `${basePathPrefix}pkg/`;
+
+        async function loadWasmModuleWithRetry() {
+          let lastErr = null;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const bust = attempt === 0 ? "" : `&r=${Date.now()}-${attempt}`;
+            const q = `?v=${encodeURIComponent(buildTag)}${bust}`;
+            try {
+              const mod = await import(`${pkgBase}worldbox_game.js${q}`);
+              return { init: mod.default, q };
+            } catch (e) {
+              lastErr = e;
+              statusEl.textContent = `Reconnecting to simulation bundle (retry ${attempt + 1}/2)…`;
+              await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+            }
+          }
+          throw lastErr;
+        }
+
+        const [{ init, q }] = await Promise.all([
+          loadWasmModuleWithRetry(),
           restorePromise,
         ]);
-        await init({ module_or_path: `./pkg/worldbox_game_bg.wasm${q}` });
+        await init({ module_or_path: `${pkgBase}worldbox_game_bg.wasm${q}` });
         onWasmReady();
       } catch (err) {
         if (err && String(err).includes("Using exceptions for control flow")) {
@@ -1105,6 +1123,16 @@
         console.error("WorldBox Bevy WASM error:", err);
         statusEl.textContent = `Error: ${err.message || err}`;
         statusEl.style.color = "#ff8585";
+        if (!document.getElementById("loader-retry-btn")) {
+          const btn = document.createElement("button");
+          btn.id = "loader-retry-btn";
+          btn.textContent = "Reload World";
+          btn.className = "wc-btn-primary";
+          btn.style.maxWidth = "180px";
+          btn.style.marginTop = "6px";
+          btn.addEventListener("click", () => location.reload());
+          loader.appendChild(btn);
+        }
       }
     }
 
