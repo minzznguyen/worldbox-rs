@@ -102,13 +102,26 @@
       backdrop-filter: blur(10px);
       transition: transform 120ms ease, background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
     }
+    @keyframes atFireFlow {
+      0%   { background-position: 0% 50%; }
+      100% { background-position: 200% 50%; }
+    }
     #at-spawn-cta span {
-      background: linear-gradient(90deg, #fff04d 0%, #ff9900 50%, #ff2e00 100%);
+      background: linear-gradient(
+        90deg,
+        #fff257 0%,
+        #ff9900 25%,
+        #ff2a00 50%,
+        #ff9900 75%,
+        #fff257 100%
+      );
+      background-size: 200% 100%;
+      animation: atFireFlow 2.4s linear infinite;
       -webkit-background-clip: text;
       background-clip: text;
       color: transparent;
       -webkit-text-fill-color: transparent;
-      filter: drop-shadow(0 0 6px rgba(255, 128, 0, 0.5));
+      filter: drop-shadow(0 0 6px rgba(255, 128, 0, 0.55));
     }
     #at-spawn-cta:hover {
       background: rgba(56, 59, 65, 0.97);
