@@ -215,7 +215,8 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.74rem;
       color: #e4e4e7;
-      word-break: break-all;
+      overflow-wrap: anywhere;
+      word-break: normal;
       line-height: 1.45;
     }
     .at-chip-row {

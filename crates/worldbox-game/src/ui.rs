@@ -100,11 +100,8 @@ pub fn setup_ui(mut commands: Commands) {
                 justify_content: JustifyContent::FlexEnd,
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(5.0),
-                margin: UiRect {
-                    right: Val::Px(430.0),
-                    bottom: Val::Px(4.0),
-                    ..default()
-                },
+                padding: UiRect::right(Val::Px(432.0)),
+                margin: UiRect::bottom(Val::Px(4.0)),
                 ..default()
             })
             .with_children(|strip| {
