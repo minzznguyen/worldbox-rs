@@ -28,6 +28,13 @@
   let chatterLog = [];
   let clockHhmm = "--:--";
   let backendOnline = false;
+  window.__wbRestoreQueue = window.__wbRestoreQueue || [];
+  window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
+  window.__wbFlushSnapshotRequested = false;
+  let latestSnap = null;
+  let knownAgentIds = new Set();
+  let completedTaskIds = new Set();
+  let lastSavedRemoteTick = -1;
 
   // Inject styles
   const style = document.createElement("style");
@@ -237,7 +244,9 @@
       .slice(0, 48);
     if (!clean) return;
     currentWorldId = clean;
+    window.__wbCurrentServerId = clean;
     localStorage.setItem("wb_agent_world_id", currentWorldId);
+    if (typeof knownAgentIds !== "undefined") knownAgentIds.clear();
     if (!worldList.some((w) => w.id === currentWorldId)) {
       worldList.push({ id: currentWorldId, name: displayName || currentWorldId });
     }
@@ -639,6 +648,16 @@
         };
       });
 
+      // Immediately spawn any characters from Supabase that aren't yet on the Bevy WASM map!
+      const unsyncedChars = chars.filter((c) => !knownAgentIds.has(c.id));
+      if (unsyncedChars.length > 0 && typeof formatAgentLines === "function") {
+        const { lines } = formatAgentLines(unsyncedChars, routines, []);
+        if (lines.length > 0) {
+          for (const c of unsyncedChars) knownAgentIds.add(c.id);
+          window.__wbAgentSyncQueue.push([String(nowMin), ...lines].join("\n"));
+        }
+      }
+
       setOnline(true);
       if (drawer.classList.contains("open") && activeTab === "live") {
         renderTab();
@@ -701,13 +720,6 @@
   }
 
   // ── Persistent World Snapshots + Closed-Form Routine Math + Ad-hoc Sync ──
-  window.__wbRestoreQueue = window.__wbRestoreQueue || [];
-  window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
-  window.__wbFlushSnapshotRequested = false;
-  let latestSnap = null;
-  let knownAgentIds = new Set();
-  let completedTaskIds = new Set();
-  let lastSavedRemoteTick = -1;
 
   function supaHeaders() {
     return {

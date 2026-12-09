@@ -867,10 +867,17 @@ fn find_nearest_tile<F: Fn(TileKind) -> bool>(
 pub fn find_walkable_tile(world: &World, near: (usize, usize)) -> Option<(usize, usize)> {
     let cx = near.0.clamp(1, WORLD_W - 2);
     let cy = near.1.clamp(1, WORLD_H - 2);
-    if world.tiles[cy * WORLD_W + cx].is_walkable() {
+    let is_dry_land = |t: TileKind| t.is_walkable() && !t.is_water();
+
+    if is_dry_land(world.tiles[cy * WORLD_W + cx]) {
         return Some((cx, cy));
     }
-    for r in 1..40isize {
+    let mut fallback_water: Option<(usize, usize)> = None;
+    if world.tiles[cy * WORLD_W + cx].is_walkable() {
+        fallback_water = Some((cx, cy));
+    }
+
+    for r in 1..80isize {
         for dy in -r..=r {
             for dx in -r..=r {
                 if dx.abs() != r && dy.abs() != r {
@@ -880,14 +887,18 @@ pub fn find_walkable_tile(world: &World, near: (usize, usize)) -> Option<(usize,
                 let ny = cy as isize + dy;
                 if nx >= 1 && ny >= 1 && nx < (WORLD_W - 1) as isize && ny < (WORLD_H - 1) as isize {
                     let (ux, uy) = (nx as usize, ny as usize);
-                    if world.tiles[uy * WORLD_W + ux].is_walkable() {
+                    let t = world.tiles[uy * WORLD_W + ux];
+                    if is_dry_land(t) {
                         return Some((ux, uy));
+                    }
+                    if fallback_water.is_none() && t.is_walkable() {
+                        fallback_water = Some((ux, uy));
                     }
                 }
             }
         }
     }
-    None
+    fallback_water
 }
 
 fn is_fire_nearby(world: &World, x: usize, y: usize) -> bool {

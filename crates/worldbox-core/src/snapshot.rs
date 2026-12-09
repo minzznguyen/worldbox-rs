@@ -532,11 +532,18 @@ impl World {
                 None => home,
             };
 
-            // Deterministic small radial offset so multiple agents at the same POI stand side-by-side
+            // Deterministic small radial offset so multiple agents at the same POI stand side-by-side,
+            // while guaranteeing the final tile is strictly walkable (never dropped on a shoreline!)
             let offset_x = ((idx % 3) as f32 - 1.0) * 0.7;
             let offset_y = (((idx / 3) % 3) as f32 - 1.0) * 0.7;
-            let px = (target_tile.0 as f32 + 0.5 + offset_x).clamp(1.5, (WORLD_W - 2) as f32);
-            let py = (target_tile.1 as f32 + 0.5 + offset_y).clamp(1.5, (WORLD_H - 2) as f32);
+            let cand_x = (target_tile.0 as f32 + 0.5 + offset_x).clamp(1.5, (WORLD_W - 2) as f32);
+            let cand_y = (target_tile.1 as f32 + 0.5 + offset_y).clamp(1.5, (WORLD_H - 2) as f32);
+            let (px, py) = if self.tiles[(cand_y as usize) * WORLD_W + (cand_x as usize)].is_walkable()
+            {
+                (cand_x, cand_y)
+            } else {
+                (target_tile.0 as f32 + 0.5, target_tile.1 as f32 + 0.5)
+            };
 
             let existing_idx = self
                 .units
@@ -552,14 +559,29 @@ impl World {
                 u.inside_home = None;
                 u.kingdom_id
             } else if let Some(new_id) = self.spawn_unit(spec.race, px, py, Traits(0)) {
+                let mut kid = None;
                 if let Some(u) = self.units.iter_mut().find(|u| u.id == new_id) {
                     u.name = spec.name.clone();
                     u.target_x = px;
                     u.target_y = py;
-                    u.kingdom_id
-                } else {
-                    None
+                    kid = u.kingdom_id;
                 }
+                let yr = 1 + self.tick_count / TICKS_PER_YEAR;
+                self.events.push(WorldEvent {
+                    year: yr,
+                    text: format!(
+                        "{} ({}) arrived in the world at ({}, {})!",
+                        spec.name,
+                        spec.race.name(),
+                        px as usize,
+                        py as usize
+                    ),
+                });
+                if self.events.len() > 64 {
+                    let excess = self.events.len() - 64;
+                    self.events.drain(0..excess);
+                }
+                kid
             } else {
                 None
             };

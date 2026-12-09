@@ -236,8 +236,8 @@ BEGIN
         v_clean_name,
         v_clean_race,
         LEFT(COALESCE(p_bio, ''), 240),
-        60 + FLOOR(RANDOM() * 40)::int,
-        35 + FLOOR(RANDOM() * 30)::int
+        12 + FLOOR(RANDOM() * 136)::int,
+        10 + FLOOR(RANDOM() * 80)::int
     )
     RETURNING id INTO v_char_id;
 

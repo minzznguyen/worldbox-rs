@@ -203,11 +203,23 @@ async fn dispatch_tool(
                 .get("appearance")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let home_x = args.get("home_x").and_then(Value::as_i64).unwrap_or(80) as i32;
-            let home_y = args.get("home_y").and_then(Value::as_i64).unwrap_or(50) as i32;
+            let char_uuid = Uuid::new_v4();
+            let ub = char_uuid.as_bytes();
+            let rand_x = 12 + (u16::from_le_bytes([ub[0], ub[1]]) as i32 % 136);
+            let rand_y = 10 + (u16::from_le_bytes([ub[2], ub[3]]) as i32 % 80);
+            let home_x = args
+                .get("home_x")
+                .and_then(Value::as_i64)
+                .map(|v| v as i32)
+                .unwrap_or(rand_x);
+            let home_y = args
+                .get("home_y")
+                .and_then(Value::as_i64)
+                .map(|v| v as i32)
+                .unwrap_or(rand_y);
 
             let mut rec = CharacterRecord {
-                id: Uuid::new_v4(),
+                id: char_uuid,
                 user_id: user_id.to_string(),
                 world_id: world_id.clone(),
                 unit_id: None,
