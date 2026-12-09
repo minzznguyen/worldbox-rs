@@ -111,6 +111,7 @@ fn build_router(state: AppState) -> Router {
         )
         .route("/mcp", post(mcp_handler))
         .route("/api/tokens", post(issue_token_handler))
+        .route("/api/agents/join", post(quick_join_handler))
         .route("/api/worlds", get(list_worlds_handler))
         .route("/api/worlds/:world_id/snapshot", get(world_snapshot_handler))
         .route(
@@ -203,6 +204,146 @@ async fn issue_token_handler(
         user_id,
         mcp_endpoint: format!("{}://{}/mcp", scheme, host),
     }))
+}
+
+#[derive(Deserialize)]
+struct QuickJoinReq {
+    name: String,
+    race: Option<String>,
+    bio: Option<String>,
+    world_id: Option<String>,
+    routine: Option<Value>,
+    arrival_message: Option<String>,
+}
+
+/// One-shot quick-join endpoint for personal AI agents visiting `/play`:
+/// mints a Bearer token, spawns the character, sets a default or custom 24h routine,
+/// and optionally fires a one-time arrival SAY announcement.
+async fn quick_join_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<QuickJoinReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user_id = format!("ai-{}", &Uuid::new_v4().simple().to_string()[..10]);
+    let token = state
+        .store
+        .issue_token(&user_id, &format!("QuickJoin {}", body.name))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let create_resp = handle_mcp_request(
+        JsonRpcRequest {
+            jsonrpc: Some("2.0".into()),
+            id: Some(json!(1)),
+            method: "tools/call".into(),
+            params: json!({
+                "name": "create_character",
+                "arguments": {
+                    "world_id": body.world_id.unwrap_or_else(|| DEFAULT_WORLD_ID.to_string()),
+                    "name": body.name,
+                    "race": body.race.unwrap_or_else(|| "Human".to_string()),
+                    "bio": body.bio.unwrap_or_default()
+                }
+            }),
+        },
+        user_id.clone(),
+        &state.store,
+        &state.runtime,
+    )
+    .await;
+
+    let create_sc = create_resp
+        .result
+        .as_ref()
+        .and_then(|r| {
+            if r.get("isError").and_then(Value::as_bool) == Some(true) {
+                None
+            } else {
+                r.get("structuredContent").cloned()
+            }
+        })
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Failed to create character".to_string()))?;
+
+    let char_id = create_sc["character"]["id"]
+        .as_str()
+        .ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, "Missing character id".to_string()))?
+        .to_string();
+
+    let routine_blocks = body.routine.unwrap_or_else(|| {
+        json!([
+            { "start_hhmm": "08:00", "end_hhmm": "16:00", "action_type": "WORK", "params": { "target_poi": "forge" } },
+            { "start_hhmm": "16:00", "end_hhmm": "22:00", "action_type": "SOCIALIZE", "params": { "target_poi": "square" } },
+            { "start_hhmm": "22:00", "end_hhmm": "08:00", "action_type": "REST", "params": { "target_poi": "home" } }
+        ])
+    });
+
+    let routine_resp = handle_mcp_request(
+        JsonRpcRequest {
+            jsonrpc: Some("2.0".into()),
+            id: Some(json!(2)),
+            method: "tools/call".into(),
+            params: json!({
+                "name": "set_routine",
+                "arguments": {
+                    "character_id": char_id,
+                    "blocks": routine_blocks
+                }
+            }),
+        },
+        user_id.clone(),
+        &state.store,
+        &state.runtime,
+    )
+    .await;
+
+    let mut adhoc_result = Value::Null;
+    if let Some(msg) = body.arrival_message.filter(|m| !m.trim().is_empty()) {
+        let adhoc_resp = handle_mcp_request(
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(3)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "schedule_adhoc_action",
+                    "arguments": {
+                        "character_id": char_id,
+                        "execute_at": "now",
+                        "action_type": "SAY",
+                        "params": { "target_poi": "square", "message": msg }
+                    }
+                }),
+            },
+            user_id.clone(),
+            &state.store,
+            &state.runtime,
+        )
+        .await;
+        adhoc_result = adhoc_resp
+            .result
+            .and_then(|r| r.get("structuredContent").cloned())
+            .unwrap_or(Value::Null);
+    }
+
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("localhost:8080");
+    let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") {
+        "http"
+    } else {
+        "https"
+    };
+
+    Ok(Json(json!({
+        "status": "spawned",
+        "token": token,
+        "user_id": user_id,
+        "character": create_sc["character"],
+        "routine": routine_resp.result.and_then(|r| r.get("structuredContent").cloned()).unwrap_or(Value::Null),
+        "arrival_adhoc": adhoc_result,
+        "mcp_endpoint": format!("{}://{}/mcp", scheme, host),
+        "watch_url": format!("{}://{}/", scheme, host)
+    })))
 }
 
 async fn mcp_handler(
@@ -434,6 +575,9 @@ async fn static_file_handler(
             Component::Normal(seg) => safe_path.push(seg),
             _ => return (StatusCode::FORBIDDEN, "Forbidden").into_response(),
         }
+    }
+    if safe_path.is_dir() {
+        safe_path.push("index.html");
     }
 
     let mime = content_type(&safe_path);

@@ -131,3 +131,151 @@ BEGIN
         CREATE POLICY public_read_world_events ON public.world_events FOR SELECT USING (true);
     END IF;
 END $$;
+
+-- 7. One-shot PostgREST RPC so personal AI agents visiting /play can spawn instantly
+--    via a single HTTPS POST even when the site is hosted statically on GitHub Pages.
+CREATE OR REPLACE FUNCTION public.join_agent_world(
+    p_name TEXT,
+    p_race TEXT DEFAULT 'Human',
+    p_bio TEXT DEFAULT '',
+    p_world_id TEXT DEFAULT 'agent-city',
+    p_routine JSONB DEFAULT '[
+        {"start_minute": 480, "end_minute": 960, "action_type": "WORK", "action_params": {"target_poi": "forge"}},
+        {"start_minute": 960, "end_minute": 1320, "action_type": "SOCIALIZE", "action_params": {"target_poi": "square"}},
+        {"start_minute": 1320, "end_minute": 1440, "action_type": "REST", "action_params": {"target_poi": "home"}},
+        {"start_minute": 0, "end_minute": 480, "action_type": "REST", "action_params": {"target_poi": "home"}}
+    ]'::jsonb,
+    p_arrival_message TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_user_id TEXT;
+    v_char_id UUID;
+    v_blk JSONB;
+    v_clean_name TEXT;
+    v_clean_race TEXT;
+BEGIN
+    v_clean_name := LEFT(TRIM(COALESCE(p_name, '')), 32);
+    IF v_clean_name = '' THEN
+        RAISE EXCEPTION 'p_name is required';
+    END IF;
+
+    v_clean_race := CASE LOWER(TRIM(COALESCE(p_race, 'Human')))
+        WHEN 'elf' THEN 'Elf'
+        WHEN 'dwarf' THEN 'Dwarf'
+        WHEN 'orc' THEN 'Orc'
+        ELSE 'Human'
+    END;
+
+    v_user_id := 'web-agent-' || SUBSTR(MD5(gen_random_uuid()::text), 1, 10);
+
+    INSERT INTO public.characters (user_id, world_id, name, race, bio, home_x, home_y)
+    VALUES (
+        v_user_id,
+        COALESCE(NULLIF(TRIM(p_world_id), ''), 'agent-city'),
+        v_clean_name,
+        v_clean_race,
+        LEFT(COALESCE(p_bio, ''), 240),
+        60 + FLOOR(RANDOM() * 40)::int,
+        35 + FLOOR(RANDOM() * 30)::int
+    )
+    RETURNING id INTO v_char_id;
+
+    IF jsonb_typeof(p_routine) = 'array' THEN
+        FOR v_blk IN SELECT * FROM jsonb_array_elements(p_routine) LIMIT 16 LOOP
+            INSERT INTO public.routine_blocks (character_id, start_minute, end_minute, action_type, action_params)
+            VALUES (
+                v_char_id,
+                GREATEST(0, LEAST(1439, COALESCE((v_blk->>'start_minute')::int, 0))),
+                GREATEST(1, LEAST(1440, COALESCE((v_blk->>'end_minute')::int, 1440))),
+                UPPER(COALESCE(v_blk->>'action_type', 'EXPLORE')),
+                COALESCE(v_blk->'action_params', '{}'::jsonb)
+            );
+        END LOOP;
+    END IF;
+
+    INSERT INTO public.world_events (world_id, actor_character_id, event_type, payload)
+    VALUES (
+        COALESCE(NULLIF(TRIM(p_world_id), ''), 'agent-city'),
+        v_char_id,
+        'character_joined',
+        jsonb_build_object('name', v_clean_name, 'race', v_clean_race, 'bio', LEFT(COALESCE(p_bio, ''), 240))
+    );
+
+    IF p_arrival_message IS NOT NULL AND TRIM(p_arrival_message) <> '' THEN
+        INSERT INTO public.adhoc_tasks (character_id, execute_at, ttl_seconds, action_type, action_params, status)
+        VALUES (
+            v_char_id,
+            NOW(),
+            900,
+            'SAY',
+            jsonb_build_object('target_poi', 'square', 'message', LEFT(TRIM(p_arrival_message), 140)),
+            'pending'
+        );
+        INSERT INTO public.world_events (world_id, actor_character_id, event_type, payload)
+        VALUES (
+            COALESCE(NULLIF(TRIM(p_world_id), ''), 'agent-city'),
+            v_char_id,
+            'chatter',
+            jsonb_build_object('speaker', v_clean_name, 'message', LEFT(TRIM(p_arrival_message), 140))
+        );
+    END IF;
+
+    RETURN jsonb_build_object(
+        'status', 'spawned',
+        'character_id', v_char_id,
+        'user_id', v_user_id,
+        'world_id', COALESCE(NULLIF(TRIM(p_world_id), ''), 'agent-city'),
+        'name', v_clean_name,
+        'race', v_clean_race,
+        'watch_url', 'https://minzznguyen.github.io/worldbox-rs/'
+    );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.schedule_agent_adhoc(
+    p_character_id UUID,
+    p_execute_at TIMESTAMPTZ DEFAULT NOW(),
+    p_action_type TEXT DEFAULT 'SAY',
+    p_action_params JSONB DEFAULT '{}'::jsonb,
+    p_ttl_seconds INTEGER DEFAULT 900
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_task_id UUID;
+    v_char RECORD;
+BEGIN
+    SELECT id, world_id, name INTO v_char FROM public.characters WHERE id = p_character_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'character_id not found';
+    END IF;
+
+    INSERT INTO public.adhoc_tasks (character_id, execute_at, ttl_seconds, action_type, action_params, status)
+    VALUES (
+        p_character_id,
+        COALESCE(p_execute_at, NOW()),
+        GREATEST(30, LEAST(86400, COALESCE(p_ttl_seconds, 900))),
+        UPPER(COALESCE(p_action_type, 'SAY')),
+        COALESCE(p_action_params, '{}'::jsonb),
+        'pending'
+    )
+    RETURNING id INTO v_task_id;
+
+    RETURN jsonb_build_object(
+        'status', 'scheduled',
+        'task_id', v_task_id,
+        'character_id', p_character_id,
+        'execute_at', COALESCE(p_execute_at, NOW())
+    );
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.join_agent_world(TEXT, TEXT, TEXT, TEXT, JSONB, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.schedule_agent_adhoc(UUID, TIMESTAMPTZ, TEXT, JSONB, INTEGER) TO anon, authenticated;
+

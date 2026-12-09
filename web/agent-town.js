@@ -1,6 +1,7 @@
 // WorldBox Agent Town — Live Spectator Drawer, Remote MCP Onboarding & Routine/Ad-hoc Playground
 (function () {
   const SUPABASE_URL = "https://xkbhexrteplnywparwys.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_-8xukKbeX7bd-47Rivv-hw_S-g0iQe-";
   const DEFAULT_WORLD_ID = "agent-city";
 
   const params = new URLSearchParams(window.location.search);
@@ -457,6 +458,62 @@
       const snap = await res.json();
       liveAgents = snap.agents || [];
       clockHhmm = snap.clock_hhmm || "--:--";
+      setOnline(true);
+      if (drawer.classList.contains("open") && activeTab === "live") {
+        renderTab();
+      }
+      return;
+    } catch {}
+
+    // Fallback: read directly from Supabase PostgREST (works on static GitHub Pages!)
+    try {
+      const headers = {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+      };
+      const [charsRes, routinesRes, eventsRes] = await Promise.all([
+        fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${DEFAULT_WORLD_ID}&select=*`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/routine_blocks?select=*`, { headers }),
+        fetch(`${SUPABASE_URL}/rest/v1/world_events?world_id=eq.${DEFAULT_WORLD_ID}&order=created_at.desc&limit=15`, { headers }),
+      ]);
+      if (!charsRes.ok) throw new Error("supabase not ready");
+      const chars = await charsRes.json();
+      const routines = routinesRes.ok ? await routinesRes.json() : [];
+      const events = eventsRes.ok ? await eventsRes.json() : [];
+
+      const now = new Date();
+      const nowMin = now.getUTCHours() * 60 + now.getUTCMinutes();
+      clockHhmm =
+        String(now.getUTCHours()).padStart(2, "0") +
+        ":" +
+        String(now.getUTCMinutes()).padStart(2, "0");
+
+      liveAgents = chars.map((c) => {
+        const myRoutines = routines.filter((r) => r.character_id === c.id);
+        const activeBlk = myRoutines.find((r) => nowMin >= r.start_minute && nowMin < r.end_minute);
+        const poi = activeBlk?.action_params?.target_poi ? ` @ ${activeBlk.action_params.target_poi}` : "";
+        return {
+          character_id: c.id,
+          name: c.name,
+          race: c.race,
+          bio: c.bio,
+          x: c.home_x ?? 80,
+          y: c.home_y ?? 50,
+          tier: activeBlk ? "ROUTINE" : "IDLE",
+          activity: activeBlk ? `Routine: ${activeBlk.action_type}${poi}` : "Idle / Autonomous",
+          routine_count: myRoutines.length,
+          last_spoken: null,
+        };
+      });
+
+      chatterLog = events.map((e) => {
+        const p = e.payload || {};
+        return {
+          speaker: p.speaker || p.name || "Town",
+          text: e.event_type === "chatter" ? `"${p.message}"` : `${e.event_type}: ${p.name || p.summary || ""}`,
+        };
+      });
+
       setOnline(true);
       if (drawer.classList.contains("open") && activeTab === "live") {
         renderTab();
