@@ -4,18 +4,18 @@ use worldbox_core::{BuildingKind, GodPower, World};
 use crate::chat::ChatRes;
 use crate::{CameraCommand, PowerTab, SandboxRes};
 
-// Unified shadcn/ui Dark Zinc design tokens (shared with HTML/CSS overlays)
-const BG_PANEL: Color = Color::srgba(0.035, 0.035, 0.043, 0.92); // zinc-950/92 (#09090b)
-const BG_BTN: Color = Color::srgba(0.094, 0.094, 0.106, 0.94); // zinc-900 (#18181b)
-const BG_BTN_HOVER: Color = Color::srgb(0.153, 0.153, 0.165); // zinc-800 (#27272a)
-const BG_ACTIVE: Color = Color::srgb(0.980, 0.980, 0.980); // zinc-50 (#fafafa)
-const BORDER_SUBTLE: Color = Color::srgba(0.24, 0.24, 0.27, 0.85); // zinc-800 hairline
-const BORDER_HOVER: Color = Color::srgba(0.45, 0.45, 0.50, 0.95); // zinc-600 ring
-const BORDER_ACTIVE: Color = Color::srgb(0.980, 0.980, 0.980); // zinc-50
-const TEXT_ACCENT: Color = Color::srgb(0.957, 0.957, 0.961); // crisp eyebrow label
-const TEXT_MAIN: Color = Color::srgb(0.980, 0.980, 0.980); // zinc-50 (#fafafa)
-const TEXT_MUTED: Color = Color::srgb(0.631, 0.631, 0.667); // zinc-400 (#a1a1aa)
-const TEXT_DARK: Color = Color::srgb(0.035, 0.035, 0.043); // zinc-950 (#09090b)
+// Unified modern Gray shadcn/ui design tokens (shared with HTML/CSS overlays)
+const BG_PANEL: Color = Color::srgba(0.165, 0.172, 0.188, 0.93); // sleek charcoal gray (#2a2c30)
+const BG_BTN: Color = Color::srgba(0.220, 0.228, 0.248, 0.95); // elevated gray (#383a3f)
+const BG_BTN_HOVER: Color = Color::srgb(0.285, 0.295, 0.318); // lighter hover gray (#494b51)
+const BG_ACTIVE: Color = Color::srgb(0.980, 0.980, 0.980); // crisp white active (#fafafa)
+const BORDER_SUBTLE: Color = Color::srgba(0.38, 0.40, 0.44, 0.88); // crisp gray hairline
+const BORDER_HOVER: Color = Color::srgba(0.58, 0.60, 0.65, 0.95); // bright gray ring
+const BORDER_ACTIVE: Color = Color::srgb(0.980, 0.980, 0.980); // white active border
+const TEXT_ACCENT: Color = Color::srgb(0.980, 0.980, 0.980); // crisp title
+const TEXT_MAIN: Color = Color::srgb(0.965, 0.968, 0.975); // bright foreground
+const TEXT_MUTED: Color = Color::srgb(0.75, 0.77, 0.80); // readable muted gray
+const TEXT_DARK: Color = Color::srgb(0.11, 0.115, 0.125); // dark text on white active buttons
 
 #[derive(Component)]
 pub struct HudStatsText;

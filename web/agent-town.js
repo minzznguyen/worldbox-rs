@@ -86,12 +86,11 @@
       z-index: 46;
       padding: 0 12px;
       border-radius: 8px;
-      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-      border: 1px solid #34d399;
-      color: #03150e;
+      background: rgba(42, 44, 48, 0.94);
+      border: 1px solid rgba(97, 102, 112, 0.88);
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 0.75rem;
-      font-weight: 700;
+      font-size: 0.76rem;
+      font-weight: 800;
       letter-spacing: -0.01em;
       white-space: nowrap;
       cursor: pointer;
@@ -99,12 +98,22 @@
       align-items: center;
       justify-content: center;
       gap: 5px;
-      box-shadow: 0 0 18px rgba(16, 185, 129, 0.38);
-      transition: transform 120ms ease, filter 140ms ease, box-shadow 140ms ease;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35), 0 0 14px rgba(255, 115, 0, 0.18);
+      backdrop-filter: blur(10px);
+      transition: transform 120ms ease, background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    #at-spawn-cta span {
+      background: linear-gradient(90deg, #fff04d 0%, #ff9900 50%, #ff2e00 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 0 6px rgba(255, 128, 0, 0.5));
     }
     #at-spawn-cta:hover {
-      filter: brightness(1.08);
-      box-shadow: 0 0 24px rgba(16, 185, 129, 0.58);
+      background: rgba(56, 59, 65, 0.97);
+      border-color: rgba(255, 153, 0, 0.8);
+      box-shadow: 0 2px 14px rgba(0, 0, 0, 0.42), 0 0 20px rgba(255, 94, 0, 0.35);
       transform: translateY(-0.5px);
     }
 
@@ -112,7 +121,7 @@
       position: fixed;
       inset: 0;
       z-index: 60;
-      background: rgba(9, 9, 11, 0.76);
+      background: rgba(24, 25, 28, 0.72);
       backdrop-filter: blur(8px);
       display: none;
       align-items: center;
@@ -124,10 +133,10 @@
     .at-modal-card {
       width: 100%;
       max-width: 440px;
-      background: #09090b;
-      border: 1px solid #27272a;
+      background: #2a2c30;
+      border: 1px solid #525660;
       border-radius: 12px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
       color: #fafafa;
       padding: 18px 20px;
       display: flex;
@@ -149,14 +158,14 @@
     }
     .at-modal-sub {
       font-size: 0.8rem;
-      color: #a1a1aa;
+      color: #c2c6ce;
       margin: -4px 0 0;
     }
     .at-close {
       background: transparent;
       border: 1px solid transparent;
       border-radius: 6px;
-      color: #a1a1aa;
+      color: #c2c6ce;
       width: 24px;
       height: 24px;
       display: inline-flex;
@@ -167,15 +176,15 @@
       cursor: pointer;
       transition: background 120ms ease, color 120ms ease;
     }
-    .at-close:hover { background: #27272a; color: #fafafa; }
+    .at-close:hover { background: #3f424a; color: #fafafa; }
     .at-copy-box {
-      background: #18181b;
-      border: 1px solid #27272a;
+      background: #1f2125;
+      border: 1px solid #454852;
       border-radius: 8px;
       padding: 11px 12px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.76rem;
-      color: #e4e4e7;
+      color: #f1f3f5;
       overflow-wrap: anywhere;
       word-break: normal;
       line-height: 1.5;
@@ -187,7 +196,7 @@
     .at-btn {
       flex: 1;
       background: #fafafa;
-      color: #09090b;
+      color: #1c1d20;
       border: 1px solid #fafafa;
       border-radius: 6px;
       padding: 8px 12px;
@@ -198,9 +207,9 @@
     }
     .at-btn:hover { background: #e4e4e7; border-color: #e4e4e7; }
     .at-btn-sec {
-      background: #18181b;
+      background: #383a3f;
       color: #fafafa;
-      border: 1px solid #27272a;
+      border: 1px solid #525660;
       border-radius: 6px;
       padding: 8px 12px;
       font-weight: 500;
@@ -208,7 +217,7 @@
       cursor: pointer;
       transition: background 120ms ease, border-color 120ms ease;
     }
-    .at-btn-sec:hover { background: #27272a; border-color: #3f3f46; }
+    .at-btn-sec:hover { background: #494b51; border-color: #6b707c; }
   `;
   document.head.appendChild(style);
 
