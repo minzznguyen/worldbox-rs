@@ -134,13 +134,20 @@ fn draw_gizmo_ring(gizmos: &mut Gizmos, center: Vec2, radius: f32, segments: usi
 fn compute_tile_sig(
     world: &worldbox_core::World,
     show_borders: bool,
+    enclosed_kingdoms: &[bool],
     x: usize,
     y: usize,
     idx: usize,
 ) -> TileSig {
     let tile = world.tiles[idx];
     let building = world.buildings[idx];
-    let owner = world.owner[idx];
+    let raw_owner = world.owner[idx];
+    let is_enclosed = raw_owner != 0
+        && enclosed_kingdoms
+            .get(raw_owner as usize)
+            .copied()
+            .unwrap_or(false);
+    let owner = if is_enclosed { raw_owner } else { 0 };
     let fire = world.fire[idx];
     let damaged = building != BuildingKind::None
         && building.max_hp() > 0
@@ -208,6 +215,8 @@ pub fn update_world_texture(
         || canvas.last_show_borders != sandbox.show_borders
         || canvas.last_theme_plains != sandbox.theme.plains;
 
+    let enclosed_kingdoms = world.enclosed_kingdoms();
+
     let mut k_colors: Vec<[u8; 3]> = vec![[220, 220, 220]; 32];
     for k in &world.kingdoms {
         if k.alive && (k.id as usize) < k_colors.len() {
@@ -235,7 +244,14 @@ pub fn update_world_texture(
                             any_dirty = true;
                             break 'scan;
                         }
-                        let sig = compute_tile_sig(world, sandbox.show_borders, x, y, idx);
+                        let sig = compute_tile_sig(
+                            world,
+                            sandbox.show_borders,
+                            &enclosed_kingdoms,
+                            x,
+                            y,
+                            idx,
+                        );
                         if sig != canvas.tile_cache[idx] {
                             any_dirty = true;
                             break 'scan;
@@ -258,7 +274,14 @@ pub fn update_world_texture(
                 for lx in 0..CHUNK_TILES_W {
                     let x = tx0 + lx;
                     let idx = y * WORLD_W + x;
-                    let sig = compute_tile_sig(world, sandbox.show_borders, x, y, idx);
+                    let sig = compute_tile_sig(
+                        world,
+                        sandbox.show_borders,
+                        &enclosed_kingdoms,
+                        x,
+                        y,
+                        idx,
+                    );
                     let fire = world.fire[idx];
 
                     if full_redraw

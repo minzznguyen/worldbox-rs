@@ -265,6 +265,60 @@ impl BuildingKind {
         !matches!(self, Self::None | Self::Wall | Self::OreDeposit)
     }
 
+    /// Closed exterior sprite dimensions in tile units (1 tile = 10 world units).
+    #[inline]
+    pub fn visual_tile_size(self) -> (f32, f32) {
+        match self {
+            Self::TownHall => (4.4, 4.4),
+            Self::House => (3.8, 3.8),
+            Self::None | Self::Wall | Self::OreDeposit => (1.0, 1.0),
+            _ => (3.4, 3.7),
+        }
+    }
+
+    /// Cutaway open interior dimensions in tile units for enterable buildings.
+    #[inline]
+    pub fn open_home_tile_size(self) -> (f32, f32) {
+        match self {
+            Self::TownHall => (4.6, 4.6),
+            Self::House => (4.2, 4.2),
+            _ => self.visual_tile_size(),
+        }
+    }
+
+    /// Visual bounding box in tile coordinates `(x_min, x_max, y_min, y_max)` covering both
+    /// closed exterior and open cutaway interior sprites (with a small outline margin).
+    #[inline]
+    pub fn visual_tile_bounds(self, gx: usize, gy: usize) -> Option<(f32, f32, f32, f32)> {
+        if !self.is_large_building() {
+            return None;
+        }
+        let (cw, ch) = self.visual_tile_size();
+        let (ow, oh) = self.open_home_tile_size();
+        let max_w = cw.max(ow);
+        let max_h = ch.max(oh);
+        let cx = gx as f32 + 0.5;
+        let cy = gy as f32 + 0.5 - ch * 0.24;
+        let pad = 0.15;
+        Some((
+            cx - max_w * 0.5 - pad,
+            cx + max_w * 0.5 + pad,
+            cy - max_h * 0.5 - pad,
+            cy + max_h * 0.5 + pad,
+        ))
+    }
+
+    /// Discrete tile footprint `(dx_min, dx_max, dy_min, dy_max)` locked when this building is built
+    /// so no other building can ever be constructed overlapping its exterior, interior, or badge.
+    #[inline]
+    pub fn footprint_offsets(self) -> Option<(isize, isize, isize, isize)> {
+        match self {
+            Self::TownHall => Some((-2, 2, -4, 1)),
+            b if b.is_large_building() => Some((-2, 2, -3, 1)),
+            _ => None,
+        }
+    }
+
     pub fn prefers_border(self) -> bool {
         matches!(
             self,
@@ -1143,6 +1197,7 @@ pub struct World {
     pub tiles: Vec<TileKind>,
     pub buildings: Vec<BuildingKind>,
     pub building_hp: Vec<u8>,
+    pub building_lock: Vec<u32>, // 0 = unlocked, else (anchor_idx + 1) of locking large building
     pub resource_hp: Vec<u8>,
     pub owner: Vec<u32>, // 0 = unclaimed, otherwise kingdom id
     pub fire: Vec<u8>,   // 0 = no fire, 1..=255 burning intensity
@@ -1314,6 +1369,7 @@ impl World {
             tiles,
             buildings,
             building_hp,
+            building_lock: vec![0; len],
             resource_hp,
             owner: vec![0; len],
             fire: vec![0; len],
@@ -1369,16 +1425,17 @@ impl World {
             ] {
                 let hx = sx as isize + ox;
                 let hy = sy as isize + oy;
-                if hx >= 2 && hy >= 2 && hx < (WORLD_W - 2) as isize && hy < (WORLD_H - 2) as isize
+                if hx >= 3 && hy >= 4 && hx < (WORLD_W - 3) as isize && hy < (WORLD_H - 3) as isize
                 {
                     let hxu = hx as usize;
                     let hyu = hy as usize;
                     let t = self.tile(hxu, hyu);
                     if t.is_walkable() && !t.is_water() {
                         let hidx = self.idx(hxu, hyu);
-                        self.tiles[hidx] = TileKind::Plains;
-                        self.place_building(hidx, BuildingKind::House);
-                        break;
+                        if self.try_place_building(hidx, BuildingKind::House) {
+                            self.tiles[hidx] = TileKind::Plains;
+                            break;
+                        }
                     }
                 }
             }
@@ -1492,15 +1549,342 @@ impl World {
     }
 
     #[inline]
+    fn lock_footprint_raw(building_lock: &mut [u32], idx: usize, kind: BuildingKind) {
+        let Some((dx0, dx1, dy0, dy1)) = kind.footprint_offsets() else {
+            return;
+        };
+        let gx = (idx % WORLD_W) as isize;
+        let gy = (idx / WORLD_W) as isize;
+        let token = (idx as u32) + 1;
+        for dy in dy0..=dy1 {
+            let ny = gy + dy;
+            if ny < 0 || ny >= WORLD_H as isize {
+                continue;
+            }
+            let row = (ny as usize) * WORLD_W;
+            for dx in dx0..=dx1 {
+                let nx = gx + dx;
+                if nx < 0 || nx >= WORLD_W as isize {
+                    continue;
+                }
+                building_lock[row + nx as usize] = token;
+            }
+        }
+    }
+
+    #[inline]
+    fn unlock_footprint_raw(building_lock: &mut [u32], idx: usize, kind: BuildingKind) {
+        let Some((dx0, dx1, dy0, dy1)) = kind.footprint_offsets() else {
+            return;
+        };
+        let gx = (idx % WORLD_W) as isize;
+        let gy = (idx / WORLD_W) as isize;
+        let token = (idx as u32) + 1;
+        for dy in dy0..=dy1 {
+            let ny = gy + dy;
+            if ny < 0 || ny >= WORLD_H as isize {
+                continue;
+            }
+            let row = (ny as usize) * WORLD_W;
+            for dx in dx0..=dx1 {
+                let nx = gx + dx;
+                if nx < 0 || nx >= WORLD_W as isize {
+                    continue;
+                }
+                let tidx = row + nx as usize;
+                if building_lock[tidx] == token {
+                    building_lock[tidx] = 0;
+                }
+            }
+        }
+    }
+
+    /// Returns the anchor tile index locking `tidx`, if a live large building currently locks it.
+    #[inline]
+    pub fn tile_lock_anchor(
+        buildings: &[BuildingKind],
+        building_lock: &[u32],
+        tidx: usize,
+    ) -> Option<usize> {
+        let raw = building_lock[tidx];
+        if raw == 0 {
+            return None;
+        }
+        let anchor = (raw - 1) as usize;
+        if anchor < buildings.len() && buildings[anchor].is_large_building() {
+            Some(anchor)
+        } else {
+            None
+        }
+    }
+
+    /// True if `tidx` is currently locked by any standing large building's footprint.
+    #[inline]
+    pub fn is_tile_locked_by_building(&self, tidx: usize) -> bool {
+        Self::tile_lock_anchor(&self.buildings, &self.building_lock, tidx).is_some()
+    }
+
+    /// Checks whether `kind` can be placed at `(gx, gy)` without colliding with any existing
+    /// building or any tile locked by another building's footprint.
+    pub fn can_place_building_at(
+        buildings: &[BuildingKind],
+        building_lock: &[u32],
+        gx: usize,
+        gy: usize,
+        kind: BuildingKind,
+    ) -> bool {
+        if gx >= WORLD_W || gy >= WORLD_H || kind == BuildingKind::None {
+            return false;
+        }
+        let idx = gy * WORLD_W + gx;
+        let occupied = if kind == BuildingKind::Wall {
+            !matches!(buildings[idx], BuildingKind::None | BuildingKind::OreDeposit)
+        } else {
+            buildings[idx] != BuildingKind::None
+        };
+        if occupied {
+            return false;
+        }
+        if Self::tile_lock_anchor(buildings, building_lock, idx).is_some() {
+            return false;
+        }
+        if let Some((dx0, dx1, dy0, dy1)) = kind.footprint_offsets() {
+            for dy in dy0..=dy1 {
+                let ny = gy as isize + dy;
+                if ny < 0 || ny >= WORLD_H as isize {
+                    return false;
+                }
+                let row = (ny as usize) * WORLD_W;
+                for dx in dx0..=dx1 {
+                    let nx = gx as isize + dx;
+                    if nx < 0 || nx >= WORLD_W as isize {
+                        return false;
+                    }
+                    let tidx = row + nx as usize;
+                    if Self::tile_lock_anchor(buildings, building_lock, tidx).is_some() {
+                        return false;
+                    }
+                    let existing = buildings[tidx];
+                    if existing.is_large_building() {
+                        return false;
+                    }
+                }
+            }
+            if Self::buildings_overlap_at(buildings, gx, gy, kind) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline]
+    pub fn can_place_building(&self, gx: usize, gy: usize, kind: BuildingKind) -> bool {
+        Self::can_place_building_at(&self.buildings, &self.building_lock, gx, gy, kind)
+    }
+
+    #[inline]
+    fn place_building_raw(
+        buildings: &mut [BuildingKind],
+        building_hp: &mut [u8],
+        building_lock: &mut [u32],
+        idx: usize,
+        kind: BuildingKind,
+    ) {
+        let prev = buildings[idx];
+        if prev.is_large_building() {
+            Self::unlock_footprint_raw(building_lock, idx, prev);
+        }
+        buildings[idx] = kind;
+        building_hp[idx] = kind.max_hp();
+        Self::lock_footprint_raw(building_lock, idx, kind);
+    }
+
+    #[inline]
     pub fn place_building(&mut self, idx: usize, kind: BuildingKind) {
-        self.buildings[idx] = kind;
-        self.building_hp[idx] = kind.max_hp();
+        Self::place_building_raw(
+            &mut self.buildings,
+            &mut self.building_hp,
+            &mut self.building_lock,
+            idx,
+            kind,
+        );
+    }
+
+    /// Places `kind` at `idx` and locks its footprint ONLY if the site and footprint are completely free.
+    #[inline]
+    pub fn try_place_building(&mut self, idx: usize, kind: BuildingKind) -> bool {
+        let gx = idx % WORLD_W;
+        let gy = idx / WORLD_W;
+        if !self.can_place_building(gx, gy, kind) {
+            return false;
+        }
+        self.place_building(idx, kind);
+        true
     }
 
     #[inline]
     pub fn clear_building(&mut self, idx: usize) {
+        let prev = self.buildings[idx];
         self.buildings[idx] = BuildingKind::None;
         self.building_hp[idx] = 0;
+        if prev.is_large_building() {
+            Self::unlock_footprint_raw(&mut self.building_lock, idx, prev);
+        }
+    }
+
+    /// Reconstructs `building_lock` from all standing large buildings (e.g. after restoring a snapshot).
+    pub fn rebuild_building_locks(&mut self) {
+        self.building_lock.resize(self.buildings.len(), 0);
+        self.building_lock.fill(0);
+        for (idx, &kind) in self.buildings.iter().enumerate() {
+            if kind.is_large_building() {
+                Self::lock_footprint_raw(&mut self.building_lock, idx, kind);
+            }
+        }
+    }
+
+    /// Returns true if placing a large building `kind` at `(gx, gy)` would visually overlap
+    /// any existing large building in `buildings`.
+    pub fn buildings_overlap_at(
+        buildings: &[BuildingKind],
+        gx: usize,
+        gy: usize,
+        kind: BuildingKind,
+    ) -> bool {
+        let Some((ax0, ax1, ay0, ay1)) = kind.visual_tile_bounds(gx, gy) else {
+            return false;
+        };
+        let search_r = 6isize;
+        let y0 = (gy as isize - search_r).max(0) as usize;
+        let y1 = (gy as isize + search_r).min(WORLD_H as isize - 1) as usize;
+        let x0 = (gx as isize - search_r).max(0) as usize;
+        let x1 = (gx as isize + search_r).min(WORLD_W as isize - 1) as usize;
+        for sy in y0..=y1 {
+            let row = sy * WORLD_W;
+            for sx in x0..=x1 {
+                if sx == gx && sy == gy {
+                    continue;
+                }
+                let other = buildings[row + sx];
+                if let Some((bx0, bx1, by0, by1)) = other.visual_tile_bounds(sx, sy) {
+                    if ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Returns true if placing `kind` at `(gx, gy)` would visually overlap any existing large building.
+    #[inline]
+    pub fn large_building_overlaps(&self, gx: usize, gy: usize, kind: BuildingKind) -> bool {
+        Self::buildings_overlap_at(&self.buildings, gx, gy, kind)
+    }
+
+    /// True if owned tile `(x, y)` lies on the 8-connected perimeter of kingdom `kid`
+    /// (at least one of its 8 cardinal/diagonal neighbors is out-of-bounds or not owned by `kid`).
+    /// Using 8-connectivity ensures perimeter walls form a continuous 4-connected closed loop
+    /// with no diagonal gaps around corners.
+    #[inline]
+    pub fn is_kingdom_border_tile(owner: &[u32], x: usize, y: usize, kid: u32) -> bool {
+        if kid == 0 || owner[y * WORLD_W + x] != kid {
+            return false;
+        }
+        if x == 0 || x + 1 >= WORLD_W || y == 0 || y + 1 >= WORLD_H {
+            return true;
+        }
+        for dy in -1isize..=1 {
+            let ny = (y as isize + dy) as usize;
+            let row = ny * WORLD_W;
+            for dx in -1isize..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let nx = (x as isize + dx) as usize;
+                if owner[row + nx] != kid {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// True when a border tile is sealed by a standing Stone Wall, a large fortified building
+    /// (including tiles locked by its footprint), or impassable natural terrain.
+    #[inline]
+    fn is_border_tile_sealed(&self, idx: usize) -> bool {
+        let b = self.buildings[idx];
+        (b == BuildingKind::Wall && self.building_hp[idx] > 0)
+            || b.is_large_building()
+            || self.is_tile_locked_by_building(idx)
+            || !self.tiles[idx].is_walkable()
+    }
+
+    /// Returns true if kingdom `kid` owns at least one tile AND every tile on its 8-connected
+    /// perimeter is sealed. Territory is highlighted in the kingdom's color only once enclosed.
+    pub fn is_kingdom_border_enclosed(&self, kid: u32) -> bool {
+        if kid == 0 {
+            return false;
+        }
+        let mut has_tiles = false;
+        for y in 0..WORLD_H {
+            let row = y * WORLD_W;
+            for x in 0..WORLD_W {
+                let idx = row + x;
+                if self.owner[idx] != kid {
+                    continue;
+                }
+                has_tiles = true;
+                if Self::is_kingdom_border_tile(&self.owner, x, y, kid)
+                    && !self.is_border_tile_sealed(idx)
+                {
+                    return false;
+                }
+            }
+        }
+        has_tiles
+    }
+
+    /// Computes for every kingdom ID (indexed by `kid as usize`) whether its border is fully
+    /// enclosed in a single pass over the map.
+    pub fn enclosed_kingdoms(&self) -> Vec<bool> {
+        let max_id = self
+            .kingdoms
+            .iter()
+            .map(|k| k.id as usize)
+            .max()
+            .unwrap_or(0)
+            .max(31);
+        let len = max_id + 1;
+        let mut has_tiles = vec![false; len];
+        let mut has_gap = vec![false; len];
+        for y in 0..WORLD_H {
+            let row = y * WORLD_W;
+            for x in 0..WORLD_W {
+                let idx = row + x;
+                let kid = self.owner[idx];
+                if kid == 0 {
+                    continue;
+                }
+                let ki = kid as usize;
+                if ki >= len {
+                    continue;
+                }
+                has_tiles[ki] = true;
+                if !has_gap[ki]
+                    && Self::is_kingdom_border_tile(&self.owner, x, y, kid)
+                    && !self.is_border_tile_sealed(idx)
+                {
+                    has_gap[ki] = true;
+                }
+            }
+        }
+        let mut enclosed = vec![false; len];
+        for i in 1..len {
+            enclosed[i] = has_tiles[i] && !has_gap[i];
+        }
+        enclosed
     }
 
     fn find_nearest_open_walkable(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
@@ -3780,7 +4164,7 @@ impl World {
                         kid = Some(local_owner);
                     }
                 } else if self.tiles[tidx].is_buildable()
-                    && self.buildings[tidx] == BuildingKind::None
+                    && self.can_place_building(gx, gy, BuildingKind::TownHall)
                     && self.kingdoms.iter().filter(|k| k.alive).count() < 10
                 {
                     // Ensure spacing from other capitals
@@ -4068,109 +4452,154 @@ impl World {
                             }
 
                             // Autonomous civilian construction driven by local LLM decision (prioritized before crafting)
-                            if self.owner[tidx] == my_k && self.buildings[tidx] == BuildingKind::None
+                            if self.owner[tidx] == my_k
+                                && matches!(
+                                    self.buildings[tidx],
+                                    BuildingKind::None | BuildingKind::OreDeposit
+                                )
                             {
-                                let on_border = gx == 0
-                                    || gx + 1 >= WORLD_W
-                                    || gy == 0
-                                    || gy + 1 >= WORLD_H
-                                    || self.owner[tidx - 1] != my_k
-                                    || self.owner[tidx + 1] != my_k
-                                    || self.owner[tidx - WORLD_W] != my_k
-                                    || self.owner[tidx + WORLD_W] != my_k;
+                                let on_border =
+                                    Self::is_kingdom_border_tile(&self.owner, gx, gy, my_k);
                                 let flat_land =
                                     matches!(self.tiles[tidx], TileKind::Plains | TileKind::Clay);
                                 let mut built_here = false;
 
                                 if flat_land {
                                     if let Some(planned) = k_mut.planned_building {
-                                        let site_chance = if planned.prefers_border() {
-                                            if on_border { 0.65 } else { 0.25 }
-                                        } else {
-                                            0.45
-                                        };
-                                        if self.rng.chance(site_chance)
-                                            && try_pay_building_cost(
-                                                planned,
-                                                k_mut,
-                                                k_mut.build_decision_age >= 3,
-                                            )
-                                        {
-                                            self.buildings[tidx] = planned;
-                                            self.building_hp[tidx] = planned.max_hp();
-                                            k_mut.planned_building = None;
-                                            k_mut.build_decision_age = 0;
-                                            built_here = true;
-                                            self.blasts.push(BlastEffect {
-                                                x: gx as f32 + 0.5,
-                                                y: gy as f32 + 0.5,
-                                                max_radius: 2.0,
-                                                age: 0.0,
-                                                duration: 0.30,
-                                                color: [255, 224, 96],
-                                            });
+                                        if Self::can_place_building_at(
+                                            &self.buildings,
+                                            &self.building_lock,
+                                            gx,
+                                            gy,
+                                            planned,
+                                        ) {
+                                            let site_chance = if planned.prefers_border() {
+                                                if on_border { 0.85 } else { 0.50 }
+                                            } else {
+                                                0.65
+                                            };
+                                            if self.rng.chance(site_chance)
+                                                && try_pay_building_cost(
+                                                    planned,
+                                                    k_mut,
+                                                    k_mut.build_decision_age >= 3,
+                                                )
+                                            {
+                                                Self::place_building_raw(
+                                                    &mut self.buildings,
+                                                    &mut self.building_hp,
+                                                    &mut self.building_lock,
+                                                    tidx,
+                                                    planned,
+                                                );
+                                                k_mut.planned_building = None;
+                                                k_mut.build_decision_age = 0;
+                                                built_here = true;
+                                                self.blasts.push(BlastEffect {
+                                                    x: gx as f32 + 0.5,
+                                                    y: gy as f32 + 0.5,
+                                                    max_radius: 2.0,
+                                                    age: 0.0,
+                                                    duration: 0.30,
+                                                    color: [255, 224, 96],
+                                                });
+                                            }
                                         }
                                     }
                                 }
 
-                                // Civilians actively fortify their kingdom's outer border with a Border Wall
+                                // Civilians actively fortify their kingdom's entire 8-connected perimeter with a continuous Stone Wall
                                 if !built_here
                                     && on_border
                                     && self.tiles[tidx].is_walkable()
-                                    && !self.tiles[tidx].is_water()
-                                    && (k_mut.stone >= 4.0
-                                        || k_mut.clay >= 4.0
-                                        || k_mut.wood >= 5.0)
+                                    && Self::can_place_building_at(
+                                        &self.buildings,
+                                        &self.building_lock,
+                                        gx,
+                                        gy,
+                                        BuildingKind::Wall,
+                                    )
+                                    && (k_mut.stone >= 1.5
+                                        || k_mut.clay >= 1.5
+                                        || k_mut.wood >= 2.0)
                                 {
                                     let wall_chance = if !k_mut.at_war_with.is_empty() {
-                                        0.70
+                                        0.85
                                     } else {
-                                        0.50
+                                        0.75
                                     };
                                     if self.rng.chance(wall_chance) {
-                                        if k_mut.stone >= 4.0 {
-                                            k_mut.stone -= 4.0;
-                                        } else if k_mut.clay >= 4.0 {
-                                            k_mut.clay -= 4.0;
+                                        if k_mut.stone >= 1.5 {
+                                            k_mut.stone -= 1.5;
+                                        } else if k_mut.clay >= 1.5 {
+                                            k_mut.clay -= 1.5;
                                         } else {
-                                            k_mut.wood -= 5.0;
+                                            k_mut.wood -= 2.0;
                                         }
-                                        self.buildings[tidx] = BuildingKind::Wall;
-                                        self.building_hp[tidx] = BuildingKind::Wall.max_hp();
+                                        Self::place_building_raw(
+                                            &mut self.buildings,
+                                            &mut self.building_hp,
+                                            &mut self.building_lock,
+                                            tidx,
+                                            BuildingKind::Wall,
+                                        );
                                         built_here = true;
-                                        // Extend wall segment onto up to 2 adjacent empty border tiles for a crisp fortified perimeter
+                                        // Extend wall segment onto up to 2 adjacent empty border tiles (including corners) for a fully enclosed perimeter
                                         let mut laid_extra = 0usize;
-                                        for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                                        for (dx, dy) in [
+                                            (-1isize, 0isize),
+                                            (1, 0),
+                                            (0, -1),
+                                            (0, 1),
+                                            (-1, -1),
+                                            (1, -1),
+                                            (-1, 1),
+                                            (1, 1),
+                                        ] {
                                             if laid_extra >= 2 {
                                                 break;
                                             }
                                             let nx = gx as isize + dx;
                                             let ny = gy as isize + dy;
-                                            if nx < 1 || ny < 1 || nx >= (WORLD_W - 1) as isize || ny >= (WORLD_H - 1) as isize {
+                                            if nx < 0 || ny < 0 || nx >= WORLD_W as isize || ny >= WORLD_H as isize {
                                                 continue;
                                             }
-                                            let nidx = (ny as usize) * WORLD_W + (nx as usize);
+                                            let ux = nx as usize;
+                                            let uy = ny as usize;
+                                            let nidx = uy * WORLD_W + ux;
                                             if self.owner[nidx] != my_k
-                                                || self.buildings[nidx] != BuildingKind::None
                                                 || !self.tiles[nidx].is_walkable()
-                                                || self.tiles[nidx].is_water()
+                                                || !Self::can_place_building_at(
+                                                    &self.buildings,
+                                                    &self.building_lock,
+                                                    ux,
+                                                    uy,
+                                                    BuildingKind::Wall,
+                                                )
                                             {
                                                 continue;
                                             }
-                                            let n_border = self.owner[nidx - 1] != my_k
-                                                || self.owner[nidx + 1] != my_k
-                                                || self.owner[nidx - WORLD_W] != my_k
-                                                || self.owner[nidx + WORLD_W] != my_k;
-                                            if n_border && (k_mut.stone >= 2.0 || k_mut.clay >= 2.0 || k_mut.wood >= 2.5) {
-                                                if k_mut.stone >= 2.0 {
-                                                    k_mut.stone -= 2.0;
-                                                } else if k_mut.clay >= 2.0 {
-                                                    k_mut.clay -= 2.0;
+                                            let n_border = Self::is_kingdom_border_tile(
+                                                &self.owner,
+                                                ux,
+                                                uy,
+                                                my_k,
+                                            );
+                                            if n_border && (k_mut.stone >= 1.0 || k_mut.clay >= 1.0 || k_mut.wood >= 1.5) {
+                                                if k_mut.stone >= 1.0 {
+                                                    k_mut.stone -= 1.0;
+                                                } else if k_mut.clay >= 1.0 {
+                                                    k_mut.clay -= 1.0;
                                                 } else {
-                                                    k_mut.wood -= 2.5;
+                                                    k_mut.wood -= 1.5;
                                                 }
-                                                self.buildings[nidx] = BuildingKind::Wall;
-                                                self.building_hp[nidx] = BuildingKind::Wall.max_hp();
+                                                Self::place_building_raw(
+                                                    &mut self.buildings,
+                                                    &mut self.building_hp,
+                                                    &mut self.building_lock,
+                                                    nidx,
+                                                    BuildingKind::Wall,
+                                                );
                                                 laid_extra += 1;
                                             }
                                         }
@@ -4190,46 +4619,58 @@ impl World {
                                     && flat_land
                                     && k_mut.planned_building.is_none()
                                 {
-                                    let mut nearby_large = false;
-                                    'space_chk: for sy in (gy as isize - 3).max(0)
-                                        ..=(gy as isize + 3).min(WORLD_H as isize - 1)
+                                    if k_mut.stone >= 12.0
+                                        && k_mut.iron >= 5.0
+                                        && Self::can_place_building_at(
+                                            &self.buildings,
+                                            &self.building_lock,
+                                            gx,
+                                            gy,
+                                            BuildingKind::Forge,
+                                        )
+                                        && self.rng.chance(0.06)
                                     {
-                                        for sx in (gx as isize - 3).max(0)
-                                            ..=(gx as isize + 3).min(WORLD_W as isize - 1)
-                                        {
-                                            let sidx = (sy as usize) * WORLD_W + (sx as usize);
-                                            if self.buildings[sidx].is_large_building() {
-                                                nearby_large = true;
-                                                break 'space_chk;
-                                            }
-                                        }
-                                    }
-                                    if !nearby_large {
-                                        if k_mut.stone >= 12.0
-                                            && k_mut.iron >= 5.0
-                                            && self.rng.chance(0.06)
-                                        {
-                                            k_mut.stone -= 12.0;
-                                            k_mut.iron -= 5.0;
-                                            self.buildings[tidx] = BuildingKind::Forge;
-                                            self.building_hp[tidx] = BuildingKind::Forge.max_hp();
-                                        } else if (k_mut.wood >= 14.0 || k_mut.clay >= 10.0)
-                                            && self.rng.chance(0.07)
-                                        {
+                                        k_mut.stone -= 12.0;
+                                        k_mut.iron -= 5.0;
+                                        Self::place_building_raw(
+                                            &mut self.buildings,
+                                            &mut self.building_hp,
+                                            &mut self.building_lock,
+                                            tidx,
+                                            BuildingKind::Forge,
+                                        );
+                                    } else if (k_mut.wood >= 14.0 || k_mut.clay >= 10.0)
+                                        && self.rng.chance(0.07)
+                                    {
+                                        let want_watchtower =
+                                            k_mut.stone >= 10.0 && self.rng.chance(0.22);
+                                        let bkind = if want_watchtower {
+                                            BuildingKind::Watchtower
+                                        } else {
+                                            BuildingKind::House
+                                        };
+                                        if Self::can_place_building_at(
+                                            &self.buildings,
+                                            &self.building_lock,
+                                            gx,
+                                            gy,
+                                            bkind,
+                                        ) {
                                             if k_mut.clay >= 10.0 {
                                                 k_mut.clay -= 10.0;
                                             } else {
                                                 k_mut.wood -= 14.0;
                                             }
-                                            let bkind =
-                                                if k_mut.stone >= 10.0 && self.rng.chance(0.22) {
-                                                    k_mut.stone -= 10.0;
-                                                    BuildingKind::Watchtower
-                                                } else {
-                                                    BuildingKind::House
-                                                };
-                                            self.buildings[tidx] = bkind;
-                                            self.building_hp[tidx] = bkind.max_hp();
+                                            if want_watchtower {
+                                                k_mut.stone -= 10.0;
+                                            }
+                                            Self::place_building_raw(
+                                                &mut self.buildings,
+                                                &mut self.building_hp,
+                                                &mut self.building_lock,
+                                                tidx,
+                                                bkind,
+                                            );
                                         } else if self.tiles[tidx] == TileKind::Plains
                                             && self.rng.chance(0.06)
                                         {
@@ -4298,39 +4739,80 @@ impl World {
                                 } else {
                                     (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 14.0)
                                 }
-                            } else if self.rng.chance(0.42)
-                                && (k_ref.stone >= 4.0 || k_ref.clay >= 4.0 || k_ref.wood >= 5.0)
-                            {
-                                // Patrol/fortify an unfortified border tile or clear an obsolete interior wall
-                                let mut found_site: Option<(f32, f32)> = None;
-                                for _ in 0..14 {
-                                    let sx = (gx as isize + self.rng.range_usize(25) as isize - 12)
-                                        .clamp(1, (WORLD_W - 2) as isize)
-                                        as usize;
-                                    let sy = (gy as isize + self.rng.range_usize(25) as isize - 12)
-                                        .clamp(1, (WORLD_H - 2) as isize)
-                                        as usize;
-                                    let sidx = sy * WORLD_W + sx;
-                                    if self.owner[sidx] != my_k
-                                        || !self.tiles[sidx].is_walkable()
-                                        || self.tiles[sidx].is_water()
-                                    {
-                                        continue;
-                                    }
-                                    let is_border = self.owner[sidx - 1] != my_k
-                                        || self.owner[sidx + 1] != my_k
-                                        || self.owner[sidx - WORLD_W] != my_k
-                                        || self.owner[sidx + WORLD_W] != my_k;
-                                    if (is_border && self.buildings[sidx] == BuildingKind::None)
-                                        || (!is_border
-                                            && self.buildings[sidx] == BuildingKind::Wall)
-                                    {
-                                        found_site = Some((sx as f32 + 0.5, sy as f32 + 0.5));
-                                        break;
+                            } else if let Some(planned) = k_ref.planned_building.filter(|_| self.rng.chance(0.55)) {
+                                // Seek an unlocked flat owned tile where the planned building fits without overlapping
+                                let ux = self.units[i].x;
+                                let uy = self.units[i].y;
+                                let mut best_build: Option<(f32, f32, f32)> = None;
+                                let r_scan = 18isize;
+                                let y0 = (gy as isize - r_scan).max(0) as usize;
+                                let y1 = (gy as isize + r_scan).min(WORLD_H as isize - 1) as usize;
+                                let x0 = (gx as isize - r_scan).max(0) as usize;
+                                let x1 = (gx as isize + r_scan).min(WORLD_W as isize - 1) as usize;
+                                for sy in y0..=y1 {
+                                    let row = sy * WORLD_W;
+                                    for sx in x0..=x1 {
+                                        let sidx = row + sx;
+                                        if self.owner[sidx] != my_k
+                                            || !matches!(
+                                                self.tiles[sidx],
+                                                TileKind::Plains | TileKind::Clay
+                                            )
+                                            || !self.can_place_building(sx, sy, planned)
+                                        {
+                                            continue;
+                                        }
+                                        let fx = sx as f32 + 0.5;
+                                        let fy = sy as f32 + 0.5;
+                                        let d2 = (fx - ux).powi(2) + (fy - uy).powi(2);
+                                        if best_build.map(|b| d2 < b.2).unwrap_or(true) {
+                                            best_build = Some((fx, fy, d2));
+                                        }
                                     }
                                 }
-                                if let Some((bx, by)) = found_site {
-                                    (bx, by, 0.4)
+                                if let Some((bx, by, _)) = best_build {
+                                    (bx, by, 0.2)
+                                } else {
+                                    (k_ref.capital.0 as f32, k_ref.capital.1 as f32, 14.0)
+                                }
+                            } else if self.rng.chance(0.55)
+                                && (k_ref.stone >= 1.5 || k_ref.clay >= 1.5 || k_ref.wood >= 2.0)
+                            {
+                                // Seek the nearest unfortified 8-connected border gap (including corners & shallow water)
+                                // or an obsolete interior wall so the border becomes fully enclosed
+                                let ux = self.units[i].x;
+                                let uy = self.units[i].y;
+                                let mut best_site: Option<(f32, f32, f32)> = None;
+                                for sy in 0..WORLD_H {
+                                    let row = sy * WORLD_W;
+                                    for sx in 0..WORLD_W {
+                                        let sidx = row + sx;
+                                        if self.owner[sidx] != my_k
+                                            || !self.tiles[sidx].is_walkable()
+                                        {
+                                            continue;
+                                        }
+                                        let is_border = Self::is_kingdom_border_tile(
+                                            &self.owner,
+                                            sx,
+                                            sy,
+                                            my_k,
+                                        );
+                                        if (is_border && !self.is_border_tile_sealed(sidx))
+                                            || (!is_border
+                                                && self.buildings[sidx] == BuildingKind::Wall)
+                                        {
+                                            let fx = sx as f32 + 0.5;
+                                            let fy = sy as f32 + 0.5;
+                                            let d2 = (fx - ux).powi(2) + (fy - uy).powi(2);
+                                            if best_site.map(|b| d2 < b.2).unwrap_or(true) {
+                                                best_site = Some((fx, fy, d2));
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some((bx, by, _)) = best_site {
+                                    (bx, by, 0.2)
                                 } else {
                                     (self.units[i].x, self.units[i].y, 16.0)
                                 }
@@ -4415,14 +4897,8 @@ impl World {
                         if self.owner[cidx] == my_k && self.buildings[cidx] == BuildingKind::Wall {
                             let cx = cidx % WORLD_W;
                             let cy = cidx / WORLD_W;
-                            let still_on_border = cx == 0
-                                || cx + 1 >= WORLD_W
-                                || cy == 0
-                                || cy + 1 >= WORLD_H
-                                || self.owner[cidx - 1] != my_k
-                                || self.owner[cidx + 1] != my_k
-                                || self.owner[cidx - WORLD_W] != my_k
-                                || self.owner[cidx + WORLD_W] != my_k;
+                            let still_on_border =
+                                Self::is_kingdom_border_tile(&self.owner, cx, cy, my_k);
                             if !still_on_border {
                                 self.building_hp[cidx] = self.building_hp[cidx].saturating_sub(45);
                                 self.units[i].action_cooldown = 10;
@@ -4535,11 +5011,8 @@ impl World {
                                         if self.buildings[nidx] == BuildingKind::Wall {
                                             self.clear_building(nidx);
                                         }
-                                        if !self.tiles[nidx].is_water()
-                                            && self.buildings[nidx] == BuildingKind::None
-                                        {
-                                            self.buildings[nidx] = BuildingKind::Wall;
-                                            self.building_hp[nidx] = BuildingKind::Wall.max_hp();
+                                        if self.tiles[nidx].is_walkable() {
+                                            self.try_place_building(nidx, BuildingKind::Wall);
                                         }
                                         if let Some(km) =
                                             self.kingdoms.iter_mut().find(|k| k.id == my_k)
@@ -4567,6 +5040,66 @@ impl World {
                                             color: [210, 214, 222],
                                         });
                                     }
+                                    did_wall_action = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // (A3) Seal any adjacent open 8-connected border tile with a Stone Wall so borders fully enclose
+                    if !did_wall_action {
+                        let planned_non_wall = self
+                            .kingdoms
+                            .iter()
+                            .find(|k| k.id == my_k && k.alive)
+                            .and_then(|k| k.planned_building)
+                            .filter(|&b| b != BuildingKind::Wall);
+                        for &cidx in &check_tiles[..check_len] {
+                            let cx = cidx % WORLD_W;
+                            let cy = cidx / WORLD_W;
+                            if self.owner[cidx] == my_k
+                                && self.tiles[cidx].is_walkable()
+                                && self.can_place_building(cx, cy, BuildingKind::Wall)
+                                && Self::is_kingdom_border_tile(&self.owner, cx, cy, my_k)
+                            {
+                                if let Some(planned) = planned_non_wall {
+                                    if matches!(self.tiles[cidx], TileKind::Plains | TileKind::Clay)
+                                        && self.can_place_building(cx, cy, planned)
+                                    {
+                                        continue;
+                                    }
+                                }
+                                let paid = if let Some(k_mut) =
+                                    self.kingdoms.iter_mut().find(|k| k.id == my_k && k.alive)
+                                {
+                                    if k_mut.stone >= 1.5 {
+                                        k_mut.stone -= 1.5;
+                                        true
+                                    } else if k_mut.clay >= 1.5 {
+                                        k_mut.clay -= 1.5;
+                                        true
+                                    } else if k_mut.wood >= 2.0 {
+                                        k_mut.wood -= 2.0;
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
+                                };
+                                if paid {
+                                    self.buildings[cidx] = BuildingKind::Wall;
+                                    self.building_hp[cidx] = BuildingKind::Wall.max_hp();
+                                    self.units[i].attack_flash = 3;
+                                    self.blasts.push(BlastEffect {
+                                        x: cx as f32 + 0.5,
+                                        y: cy as f32 + 0.5,
+                                        max_radius: 1.3,
+                                        age: 0.0,
+                                        duration: 0.22,
+                                        color: [198, 202, 210],
+                                    });
                                     did_wall_action = true;
                                     break;
                                 }
@@ -4826,6 +5359,7 @@ impl World {
                 && self.units[unit_idx].hp > 0.0
                 && self.units[unit_idx].kingdom_id.is_none()
                 && self.owner[self.idx(gx, gy)] == 0
+                && self.can_place_building(gx, gy, BuildingKind::TownHall)
             {
                 let kid = self.found_kingdom(race, gx, gy);
                 self.units[unit_idx].kingdom_id = Some(kid);
@@ -5297,19 +5831,41 @@ impl World {
 
     fn claim_radius(&mut self, kingdom_id: u32, cx: usize, cy: usize, radius: i32) {
         let r2 = radius * radius;
-        for dy in -radius..=radius {
-            for dx in -radius..=radius {
-                if dx * dx + dy * dy > r2 {
-                    continue;
-                }
-                let nx = cx as isize + dx as isize;
-                let ny = cy as isize + dy as isize;
+        let start = self.idx(cx, cy);
+        if self.owner[start] == 0 && self.tiles[start].is_walkable() {
+            self.owner[start] = kingdom_id;
+        }
+        let mut queue = std::collections::VecDeque::new();
+        let mut visited = vec![false; WORLD_W * WORLD_H];
+        visited[start] = true;
+        queue.push_back((cx, cy));
+        while let Some((x, y)) = queue.pop_front() {
+            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
                 if nx < 0 || ny < 0 || nx >= WORLD_W as isize || ny >= WORLD_H as isize {
                     continue;
                 }
-                let idx = self.idx(nx as usize, ny as usize);
-                if self.owner[idx] == 0 && self.tiles[idx].is_walkable() {
+                let rx = nx - cx as isize;
+                let ry = ny - cy as isize;
+                if (rx * rx + ry * ry) as i32 > r2 {
+                    continue;
+                }
+                let ux = nx as usize;
+                let uy = ny as usize;
+                let idx = uy * WORLD_W + ux;
+                if visited[idx] {
+                    continue;
+                }
+                visited[idx] = true;
+                if !self.tiles[idx].is_walkable() {
+                    continue;
+                }
+                if self.owner[idx] == 0 {
                     self.owner[idx] = kingdom_id;
+                }
+                if self.owner[idx] == kingdom_id {
+                    queue.push_back((ux, uy));
                 }
             }
         }
@@ -6851,9 +7407,14 @@ mod tests {
         // 3. When kingdom A expands past an existing wall (making it interior), A's own civilian dismantles it
         world.units.retain(|u| u.id == builder_id);
         world.place_building(bidx, BuildingKind::Wall);
-        for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
-            let nidx = world.idx((border_x as isize + dx) as usize, (border_y as isize + dy) as usize);
-            world.owner[nidx] = ka;
+        for dy in -1isize..=1 {
+            for dx in -1isize..=1 {
+                let nidx = world.idx(
+                    (border_x as isize + dx) as usize,
+                    (border_y as isize + dy) as usize,
+                );
+                world.owner[nidx] = ka;
+            }
         }
         for _ in 0..60 {
             if let Some(u) = world.units.iter_mut().find(|u| u.id == builder_id) {
@@ -7256,5 +7817,196 @@ mod tests {
                 .any(|e| e.text.contains("Dragon was slain!")),
             "slaying a dragon should emit a world event"
         );
+    }
+
+    #[test]
+    fn buildings_never_overlap_visually() {
+        let mut world = World::generate(2026);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 28);
+        world.buildings.fill(BuildingKind::None);
+
+        let ka = world.found_kingdom(Race::Human, 80, 50);
+        world.claim_radius(ka, 80, 50, 14);
+
+        // TownHall at (80, 50) must lock its 5x6 tile footprint [-2..=2, -4..=1]
+        for dy in -4isize..=1 {
+            for dx in -2isize..=2 {
+                let tidx = world.idx((80 + dx) as usize, (50 + dy) as usize);
+                assert!(
+                    world.is_tile_locked_by_building(tidx),
+                    "TownHall must lock tile ({}, {})",
+                    80 + dx,
+                    50 + dy
+                );
+            }
+        }
+        // Locked footprint blocks overlapping buildings AND walls on top of it
+        assert!(!world.can_place_building(82, 50, BuildingKind::Barracks));
+        assert!(!world.can_place_building(84, 50, BuildingKind::House));
+        assert!(!world.can_place_building(81, 50, BuildingKind::Wall));
+        assert!(!world.can_place_building(80, 47, BuildingKind::RangersHideout));
+        // Clear site outside locked footprint succeeds, locks its own footprint, and unlocks on clear
+        assert!(world.can_place_building(85, 50, BuildingKind::House));
+        let temp_idx = world.idx(85, 50);
+        assert!(world.try_place_building(temp_idx, BuildingKind::House));
+        assert!(world.is_tile_locked_by_building(world.idx(86, 49)));
+        assert!(!world.try_place_building(world.idx(87, 50), BuildingKind::Barracks));
+        world.clear_building(temp_idx);
+        assert!(!world.is_tile_locked_by_building(world.idx(86, 49)));
+        assert!(world.can_place_building(85, 50, BuildingKind::House));
+
+        // Spawn many builders and stock resources so both planned & autonomous buildings get built
+        for dy in [-6.0, -3.0, 0.0, 3.0, 6.0] {
+            for dx in [-6.0, -3.0, 3.0, 6.0] {
+                if let Some(uid) = world.spawn_unit(
+                    Race::Human,
+                    80.0 + dx,
+                    50.0 + dy,
+                    Traits(Traits::IMMORTAL),
+                ) {
+                    if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+                        u.kingdom_id = Some(ka);
+                        u.action_cooldown = 0;
+                    }
+                }
+            }
+        }
+
+        let plan_queue = [
+            BuildingKind::Barracks,
+            BuildingKind::HolyOrder,
+            BuildingKind::ArcherTower,
+            BuildingKind::Forge,
+            BuildingKind::House,
+            BuildingKind::WizardTower,
+            BuildingKind::HealingShrine,
+            BuildingKind::CannonTower,
+        ];
+        let mut plan_idx = 0usize;
+
+        for tick in 0..450 {
+            if let Some(k) = world.kingdoms.iter_mut().find(|k| k.id == ka) {
+                k.wood = 200.0;
+                k.stone = 200.0;
+                k.iron = 100.0;
+                k.gold = 100.0;
+                k.clay = 100.0;
+                k.redstone = 50.0;
+                k.glowstone = 50.0;
+                k.obsidian = 50.0;
+                if tick % 25 == 0 && k.planned_building.is_none() && plan_idx < plan_queue.len() {
+                    k.planned_building = Some(plan_queue[plan_idx]);
+                    plan_idx += 1;
+                }
+            }
+            world.tick();
+        }
+
+        let large_buildings: Vec<(usize, usize, BuildingKind)> = world
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(|(_, &b)| b.is_large_building())
+            .map(|(idx, &b)| (idx % WORLD_W, idx / WORLD_W, b))
+            .collect();
+
+        assert!(
+            large_buildings.len() >= 5,
+            "expected multiple large buildings to be constructed, found {}",
+            large_buildings.len()
+        );
+
+        for i in 0..large_buildings.len() {
+            let (ax, ay, ak) = large_buildings[i];
+            let (ax0, ax1, ay0, ay1) = ak.visual_tile_bounds(ax, ay).unwrap();
+            for &(bx, by, bk) in &large_buildings[(i + 1)..] {
+                let (bx0, bx1, by0, by1) = bk.visual_tile_bounds(bx, by).unwrap();
+                let overlaps = ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
+                assert!(
+                    !overlaps,
+                    "large buildings {:?} at ({}, {}) and {:?} at ({}, {}) visually overlap",
+                    ak, ax, ay, bk, bx, by
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn border_walls_enclose_kingdom_and_highlight_when_sealed() {
+        let mut world = World::generate(2027);
+        world.apply_power(GodPower::RaiseLand, 80, 50, 20);
+        world.units.clear();
+        world.kingdoms.clear();
+        world.owner.fill(0);
+        world.buildings.fill(BuildingKind::None);
+
+        let ka = world.found_kingdom(Race::Human, 80, 50);
+
+        // Freshly founded kingdom has open borders -> must NOT be enclosed/highlighted yet
+        assert!(
+            !world.is_kingdom_border_enclosed(ka),
+            "freshly founded kingdom with open borders must not be enclosed"
+        );
+        assert!(
+            !world.enclosed_kingdoms()[ka as usize],
+            "enclosed_kingdoms must report false while border is open"
+        );
+
+        // Include a shallow water patch along the border to ensure water border tiles can be sealed too
+        for wy in 48..=52 {
+            let widx = world.idx(86, wy);
+            if world.owner[widx] == ka {
+                world.tiles[widx] = TileKind::ShallowWater;
+            }
+        }
+
+        // Spawn civilians and stock stone so they autonomously wall off the entire 8-connected perimeter
+        for (ux, uy) in [(76.5, 50.5), (84.5, 50.5), (80.5, 46.5), (80.5, 54.5)] {
+            if let Some(uid) = world.spawn_unit(Race::Human, ux, uy, Traits(Traits::IMMORTAL)) {
+                if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+                    u.kingdom_id = Some(ka);
+                    u.action_cooldown = 0;
+                }
+            }
+        }
+
+        let mut enclosed_tick = None;
+        for t in 0..900 {
+            if let Some(k) = world.kingdoms.iter_mut().find(|k| k.id == ka) {
+                k.stone = 120.0;
+                k.wood = 120.0;
+                k.expansion_budget = 0.0;
+                k.planned_building = None;
+            }
+            world.tick();
+            if world.is_kingdom_border_enclosed(ka) {
+                enclosed_tick = Some(t);
+                break;
+            }
+        }
+
+        assert!(
+            enclosed_tick.is_some(),
+            "civilians must autonomously enclose the entire 8-connected border (including corners & shallow water)"
+        );
+        assert!(
+            world.enclosed_kingdoms()[ka as usize],
+            "enclosed_kingdoms must report true once the border is fully enclosed"
+        );
+
+        // Breaching a single border wall tile must immediately un-highlight (open) the border
+        let wall_idx = world
+            .buildings
+            .iter()
+            .enumerate()
+            .find(|&(idx, &b)| world.owner[idx] == ka && b == BuildingKind::Wall)
+            .map(|(idx, _)| idx)
+            .expect("enclosed kingdom should have border walls");
+        world.clear_building(wall_idx);
+        assert!(
+            !world.is_kingdom_border_enclosed(ka),
+            "breaching one border wall tile must open the border again"
+        );
+        assert!(!world.enclosed_kingdoms()[ka as usize]);
     }
 }

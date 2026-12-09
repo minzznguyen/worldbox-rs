@@ -57,20 +57,21 @@ pub fn tile_to_world_pos(tx: f32, ty: f32) -> Vec2 {
 /// World-unit dimensions (~10x–16x the area of a 9.5x12.6 person sprite).
 #[inline]
 pub fn building_world_size(kind: BuildingKind) -> Vec2 {
-    match kind {
-        BuildingKind::TownHall => Vec2::new(44.0, 44.0),
-        BuildingKind::House => Vec2::new(38.0, 38.0),
-        _ => Vec2::new(34.0, 37.0),
-    }
+    let (tw, th) = kind.visual_tile_size();
+    Vec2::new(
+        tw * (WORLD_SPRITE_W / WORLD_W as f32),
+        th * (WORLD_SPRITE_H / WORLD_H as f32),
+    )
 }
 
 /// World-unit dimensions for an open cutaway interior room.
 #[inline]
 pub fn open_home_world_size(kind: BuildingKind) -> Vec2 {
-    match kind {
-        BuildingKind::TownHall => Vec2::new(46.0, 46.0),
-        _ => Vec2::new(42.0, 42.0),
-    }
+    let (tw, th) = kind.open_home_tile_size();
+    Vec2::new(
+        tw * (WORLD_SPRITE_W / WORLD_W as f32),
+        th * (WORLD_SPRITE_H / WORLD_H as f32),
+    )
 }
 
 /// Anchor the building's front doorstep near `(gx + 0.5, gy + 0.5)` while rising upward.

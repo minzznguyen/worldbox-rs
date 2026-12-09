@@ -460,32 +460,32 @@ impl World {
             events.push(WorldEvent { year, text });
         }
 
-        Ok((
-            Self {
-                width,
-                height,
-                seed,
-                tiles,
-                buildings,
-                building_hp,
-                resource_hp,
-                owner,
-                fire,
-                units,
-                dragons,
-                kingdoms,
-                blasts: Vec::new(),
-                attack_anims: Vec::new(),
-                events,
-                victory,
-                tick_count,
-                next_unit_id,
-                next_dragon_id,
-                next_kingdom_id,
-                rng: Rng::from_state(rng_state),
-            },
-            sim_speed,
-        ))
+        let mut world = Self {
+            width,
+            height,
+            seed,
+            tiles,
+            buildings,
+            building_hp,
+            building_lock: vec![0; len],
+            resource_hp,
+            owner,
+            fire,
+            units,
+            dragons,
+            kingdoms,
+            blasts: Vec::new(),
+            attack_anims: Vec::new(),
+            events,
+            victory,
+            tick_count,
+            next_unit_id,
+            next_dragon_id,
+            next_kingdom_id,
+            rng: Rng::from_state(rng_state),
+        };
+        world.rebuild_building_locks();
+        Ok((world, sim_speed))
     }
 
     /// Hybrid offline time-flow model respecting the user's `sim_speed` pace (`0`, `1`, `3`, `8`):
