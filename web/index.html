@@ -206,6 +206,9 @@
         <div class="wc-input-row">
           <input id="world-prompt-input" type="text" placeholder="e.g. Hell, Heaven, Nature, Cyberpunk, Frozen Tundra..." autocomplete="off" />
         </div>
+        <div class="wc-input-row">
+          <input id="world-server-id-input" type="text" placeholder="Server ID (auto-generated, e.g. sunset-tavern)" autocomplete="off" style="flex:1;background:#101620;border:1px solid #39465a;border-radius:10px;padding:8px 12px;color:#fde68a;font-size:0.84rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;outline:none;" />
+        </div>
         <div class="wc-chips" id="wc-chips">
           <button type="button" class="wc-chip" data-prompt="Hell">Hell</button>
           <button type="button" class="wc-chip" data-prompt="Heaven">Heaven</button>
@@ -826,13 +829,48 @@
 
     const creatorEl = document.getElementById("world-creator");
     const promptInput = document.getElementById("world-prompt-input");
+    const serverIdInput = document.getElementById("world-server-id-input");
     const generateBtn = document.getElementById("wc-generate-btn");
     const classicBtn = document.getElementById("wc-classic-btn");
     const creatorStatus = document.getElementById("world-creator-status");
 
+    const basePathPrefix = location.pathname.includes("/worldbox-rs/")
+      ? "/worldbox-rs/"
+      : "/";
+
+    function slugifyServerId(raw) {
+      return String(raw || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48);
+    }
+
+    function makeFreshServerId(themePrompt) {
+      const base = slugifyServerId(themePrompt || "world").slice(0, 20) || "world";
+      const rand = Math.random().toString(36).slice(2, 6);
+      return `${base}-${rand}`;
+    }
+
+    function applyServerIdToUrl(serverId, displayName) {
+      const clean = slugifyServerId(serverId) || makeFreshServerId("classic");
+      try {
+        history.replaceState({ worldId: clean }, "", `${basePathPrefix}${clean}`);
+      } catch {}
+      localStorage.setItem("wb_agent_world_id", clean);
+      window.__wbCurrentServerId = clean;
+      if (typeof window.__wbSetWorldServer === "function") {
+        window.__wbSetWorldServer(clean, displayName || clean, true);
+      }
+      return clean;
+    }
+
+    const initialWorldParam = slugifyServerId(new URLSearchParams(location.search).get("world"));
+
     window.__wbOpenWorldCreator = () => {
       creatorEl.classList.remove("hidden");
       creatorStatus.textContent = "";
+      serverIdInput.value = "";
       promptInput.focus();
     };
 
@@ -840,17 +878,20 @@
       const promptText = (promptOverride !== undefined ? promptOverride : promptInput.value).trim() || "Classic";
       promptInput.value = promptText;
       generateBtn.disabled = true;
-      creatorStatus.textContent = `Local LLM deciphering "${promptText}" colors & terrain...`;
+      const chosenId = slugifyServerId(serverIdInput.value) || makeFreshServerId(promptText);
+      creatorStatus.textContent = `Creating server "${chosenId}" & deciphering "${promptText}" terrain...`;
       try {
         const theme = await decipherWorldTheme(promptText);
         pushWorldThemeToWasm(theme);
-        creatorStatus.textContent = `Generated ${theme.name} (${theme.layout})!`;
+        applyServerIdToUrl(chosenId, `${theme.name} (${chosenId})`);
+        creatorStatus.textContent = `Server /${chosenId} live (${theme.name})!`;
         setTimeout(() => {
           creatorEl.classList.add("hidden");
           generateBtn.disabled = false;
           canvas.focus();
-        }, 220);
+        }, 260);
       } catch {
+        applyServerIdToUrl(chosenId, promptText);
         generateBtn.disabled = false;
         creatorEl.classList.add("hidden");
         canvas.focus();
@@ -860,6 +901,12 @@
     generateBtn.addEventListener("click", () => handleGenerateWorld());
     classicBtn.addEventListener("click", () => handleGenerateWorld("Classic"));
     promptInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        handleGenerateWorld();
+      }
+    });
+    serverIdInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
         handleGenerateWorld();
@@ -944,20 +991,27 @@
       lastGestureScale = 1.0;
     }, { capture: true, passive: false });
 
+    function onWasmReady() {
+      loader.classList.add("fade-out");
+      setTimeout(() => loader.remove(), 320);
+      if (initialWorldParam) {
+        applyServerIdToUrl(initialWorldParam, initialWorldParam);
+        canvas.focus();
+      } else {
+        window.__wbOpenWorldCreator();
+      }
+    }
+
     async function boot() {
       try {
         const buildTag = new URLSearchParams(location.search).get("v") || "__BUILD_SHA__";
         const q = `?v=${encodeURIComponent(buildTag)}`;
         const { default: init } = await import(`./pkg/worldbox_game.js${q}`);
         await init({ module_or_path: `./pkg/worldbox_game_bg.wasm${q}` });
-        loader.classList.add("fade-out");
-        setTimeout(() => loader.remove(), 320);
-        window.__wbOpenWorldCreator();
+        onWasmReady();
       } catch (err) {
         if (err && String(err).includes("Using exceptions for control flow")) {
-          loader.classList.add("fade-out");
-          setTimeout(() => loader.remove(), 320);
-          window.__wbOpenWorldCreator();
+          onWasmReady();
           return;
         }
         console.error("WorldBox Bevy WASM error:", err);

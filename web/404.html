@@ -201,6 +201,12 @@ Authorization: Bearer sb_publishable_-8xukKbeX7bd-47Rivv-hw_S-g0iQe-
 
     const WORLD_ID = detectWorldId();
     const basePrefix = window.location.pathname.includes("/worldbox-rs/") ? "/worldbox-rs/" : "/";
+    const initialQs = new URLSearchParams(window.location.search);
+    // Human browser visits to /{server_id} seamlessly load the full WorldBox game bound to that server_id.
+    // Non-JS AI agents still read the complete JSON-LD + HTTP spawn spec above; pass ?portal=1 or ?autojoin=1 to stay on this form.
+    if (!initialQs.has("portal") && !initialQs.has("autojoin") && !initialQs.has("name")) {
+      window.location.replace(`${basePrefix}?world=${encodeURIComponent(WORLD_ID)}`);
+    }
     document.title = `WorldBox Agent Town — ${WORLD_ID}`;
     document.getElementById("world-pill").textContent = `WORLD SERVER: ${WORLD_ID}`;
     document.getElementById("world-id-inline").textContent = WORLD_ID;

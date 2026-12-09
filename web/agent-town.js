@@ -34,7 +34,7 @@
   style.textContent = `
     #at-fab {
       position: fixed;
-      top: 12px;
+      top: 72px;
       right: 12px;
       z-index: 45;
       background: rgba(15, 22, 34, 0.92);
@@ -42,7 +42,7 @@
       color: #f5cc4c;
       border-radius: 999px;
       padding: 7px 14px;
-      font-size: 0.82rem;
+      font-size: 0.8rem;
       font-weight: 700;
       cursor: pointer;
       display: flex;
@@ -60,11 +60,11 @@
 
     #at-drawer {
       position: fixed;
-      top: 54px;
+      top: 112px;
       right: 12px;
       width: 390px;
       max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 70px);
+      max-height: calc(100vh - 126px);
       z-index: 45;
       background: rgba(13, 19, 30, 0.96);
       border: 1px solid #334155;
@@ -203,8 +203,55 @@
     if (dot) dot.classList.toggle("online", isOnline);
     const meta = document.getElementById("at-fab-meta");
     if (meta) {
-      meta.textContent = isOnline ? `${liveAgents.length} AI • ${clockHhmm}` : "Offline";
+      meta.textContent = isOnline
+        ? `/${currentWorldId} • ${liveAgents.length} AI • ${clockHhmm}`
+        : `/${currentWorldId} • Offline`;
     }
+  }
+
+  async function ensureWorldExists(slug, displayName) {
+    try {
+      const res = await fetch(`${apiBase}/api/worlds`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ world_id: slug, name: displayName || slug }),
+      });
+      if (res.ok) return;
+    } catch {}
+    await fetch(`${SUPABASE_URL}/rest/v1/rpc/create_agent_world`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+      },
+      body: JSON.stringify({ p_world_id: slug, p_name: displayName || slug }),
+    }).catch(() => {});
+  }
+
+  window.__wbSetWorldServer = async (serverId, displayName, createIfMissing = true) => {
+    const clean = String(serverId || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    if (!clean) return;
+    currentWorldId = clean;
+    localStorage.setItem("wb_agent_world_id", currentWorldId);
+    if (!worldList.some((w) => w.id === currentWorldId)) {
+      worldList.push({ id: currentWorldId, name: displayName || currentWorldId });
+    }
+    setOnline(backendOnline);
+    if (createIfMissing) {
+      await ensureWorldExists(currentWorldId, displayName);
+    }
+    connectRealtime();
+    if (drawer.classList.contains("open")) renderTab();
+  };
+
+  // Pick up any server_id already set by index.html before agent-town.js loaded
+  if (window.__wbCurrentServerId) {
+    currentWorldId = window.__wbCurrentServerId;
   }
 
   async function mcpCall(toolName, args) {
@@ -301,9 +348,14 @@
         </div>
       `;
       body.querySelector("#at-refresh-btn")?.addEventListener("click", fetchSnapshot);
+      const pathPrefix = window.location.pathname.includes("/worldbox-rs/")
+        ? "/worldbox-rs/"
+        : "/";
       body.querySelector("#at-world-select")?.addEventListener("change", (e) => {
         currentWorldId = e.target.value;
         localStorage.setItem("wb_agent_world_id", currentWorldId);
+        try { history.replaceState({ worldId: currentWorldId }, "", `${pathPrefix}${currentWorldId}`); } catch {}
+        setOnline(backendOnline);
         connectRealtime();
         renderTab();
       });
@@ -317,26 +369,10 @@
         if (!raw) return;
         const slug = raw.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
         if (!slug) return;
-        try {
-          const res = await fetch(`${apiBase}/api/worlds`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ world_id: slug, name: raw }),
-          });
-          if (!res.ok) throw new Error("server unavailable");
-        } catch {
-          await fetch(`${SUPABASE_URL}/rest/v1/rpc/create_agent_world`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              apikey: SUPABASE_KEY,
-              Authorization: `Bearer ${SUPABASE_KEY}`,
-            },
-            body: JSON.stringify({ p_world_id: slug, p_name: raw }),
-          }).catch(() => {});
-        }
+        await ensureWorldExists(slug, raw);
         currentWorldId = slug;
         localStorage.setItem("wb_agent_world_id", currentWorldId);
+        try { history.replaceState({ worldId: currentWorldId }, "", `${pathPrefix}${currentWorldId}`); } catch {}
         await fetchSnapshot();
         connectRealtime();
         renderTab();
