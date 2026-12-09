@@ -41,15 +41,15 @@
   style.textContent = `
     #at-fab {
       position: fixed;
-      top: 72px;
+      top: 94px;
       right: 12px;
       z-index: 45;
       background: rgba(15, 22, 34, 0.92);
       border: 1.5px solid #f5cc4c;
       color: #f5cc4c;
       border-radius: 999px;
-      padding: 7px 14px;
-      font-size: 0.8rem;
+      padding: 6px 13px;
+      font-size: 0.78rem;
       font-weight: 700;
       cursor: pointer;
       display: flex;
@@ -67,11 +67,11 @@
 
     #at-drawer {
       position: fixed;
-      top: 112px;
+      top: 134px;
       right: 12px;
       width: 390px;
       max-width: calc(100vw - 24px);
-      max-height: calc(100vh - 126px);
+      max-height: calc(100vh - 148px);
       z-index: 45;
       background: rgba(13, 19, 30, 0.96);
       border: 1px solid #334155;
@@ -774,16 +774,22 @@
 
   function flushSnapshotToSupabase(snap, force = false) {
     if (!snap || !snap.worldId || !snap.b64) return;
+    if (window.__wbRestorePending && !force) return;
+
     try {
-      localStorage.setItem(
-        `wb_snap_${snap.worldId}`,
-        JSON.stringify({
-          state_b64: snap.b64,
-          theme_line: snap.themeLine || "",
-          tick_count: snap.tickCount || 0,
-          saved_at: new Date().toISOString(),
-        })
-      );
+      const prevRaw = localStorage.getItem(`wb_snap_${snap.worldId}`);
+      const prevTick = prevRaw ? (JSON.parse(prevRaw).tick_count || 0) : -1;
+      if (force || (snap.tickCount || 0) >= prevTick) {
+        localStorage.setItem(
+          `wb_snap_${snap.worldId}`,
+          JSON.stringify({
+            state_b64: snap.b64,
+            theme_line: snap.themeLine || "",
+            tick_count: snap.tickCount || 0,
+            saved_at: new Date().toISOString(),
+          })
+        );
+      }
     } catch {}
 
     if (!force && snap.tickCount === lastSavedRemoteTick) return;
@@ -806,6 +812,7 @@
   window.__wbOnWorldSnapshot = (stateB64, themeLine, tickCount, force) => {
     const wid = window.__wbCurrentServerId;
     if (!wid || !stateB64) return;
+    if (window.__wbRestorePending && !force) return;
     latestSnap = {
       worldId: wid,
       b64: stateB64,
@@ -911,6 +918,9 @@
     ].join("\n");
 
     window.__wbRestoreQueue.push(payload);
+    setTimeout(() => {
+      window.__wbRestorePending = false;
+    }, 350);
     if (matchedTasks.length > 0) {
       markAdhocCompleted(matchedTasks);
     }

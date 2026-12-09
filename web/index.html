@@ -996,11 +996,6 @@
       setTimeout(() => loader.remove(), 320);
       if (initialWorldParam) {
         applyServerIdToUrl(initialWorldParam, initialWorldParam);
-        if (typeof window.__wbLoadPersistentWorld === "function") {
-          window.__wbLoadPersistentWorld(initialWorldParam);
-        } else {
-          window.__wbPendingRestoreServerId = initialWorldParam;
-        }
         canvas.focus();
       } else {
         window.__wbOpenWorldCreator();
@@ -1009,9 +1004,34 @@
 
     async function boot() {
       try {
+        // Prefetch saved world snapshot & agents in parallel with downloading WASM
+        // so Frame 1 restores directly to the persisted Year/state with ZERO Year 1 flash!
+        let restorePromise = Promise.resolve();
+        if (initialWorldParam) {
+          window.__wbRestorePending = true;
+          window.__wbCurrentServerId = initialWorldParam;
+          statusEl.textContent = `Loading persistent world /${initialWorldParam}…`;
+          restorePromise = new Promise((resolve) => {
+            const tryLoad = () => {
+              if (typeof window.__wbLoadPersistentWorld === "function") {
+                Promise.race([
+                  window.__wbLoadPersistentWorld(initialWorldParam),
+                  new Promise((r) => setTimeout(r, 4000)),
+                ]).finally(resolve);
+              } else {
+                setTimeout(tryLoad, 20);
+              }
+            };
+            tryLoad();
+          });
+        }
+
         const buildTag = new URLSearchParams(location.search).get("v") || "__BUILD_SHA__";
         const q = `?v=${encodeURIComponent(buildTag)}`;
-        const { default: init } = await import(`./pkg/worldbox_game.js${q}`);
+        const [{ default: init }] = await Promise.all([
+          import(`./pkg/worldbox_game.js${q}`),
+          restorePromise,
+        ]);
         await init({ module_or_path: `./pkg/worldbox_game_bg.wasm${q}` });
         onWasmReady();
       } catch (err) {
