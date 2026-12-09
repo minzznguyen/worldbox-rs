@@ -296,7 +296,10 @@
           <div class="at-card">
             <div class="at-row" style="justify-content:space-between">
               <strong>${escapeHtml(a.name)} <span class="at-muted">(${escapeHtml(a.race)})</span></strong>
-              <span class="at-badge ${escapeHtml(a.tier)}">${escapeHtml(a.tier)}</span>
+              <div class="at-row">
+                <button class="at-btn-sec at-locate-btn" data-name="${escapeHtml(a.name)}" style="padding:2px 7px;font-size:0.7rem">Locate</button>
+                <span class="at-badge ${escapeHtml(a.tier)}">${escapeHtml(a.tier)}</span>
+              </div>
             </div>
             <div class="at-muted">${escapeHtml(a.bio || "Personal AI resident")}</div>
             <div>Activity: <strong>${escapeHtml(a.activity)}</strong></div>
@@ -357,6 +360,12 @@
         </div>
       `;
       body.querySelector("#at-refresh-btn")?.addEventListener("click", fetchSnapshot);
+      body.querySelectorAll(".at-locate-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          window.__wbFocusUnitQueue = window.__wbFocusUnitQueue || [];
+          window.__wbFocusUnitQueue.push(btn.dataset.name || "");
+        });
+      });
       const pathPrefix = window.location.pathname.includes("/worldbox-rs/")
         ? "/worldbox-rs/"
         : "/";

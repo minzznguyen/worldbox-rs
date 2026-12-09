@@ -36,12 +36,20 @@ export function wb_push_snapshot(stateB64, themeLine, tickCount, force) {
     window.__wbOnWorldSnapshot(stateB64, themeLine, Math.floor(tickCount), !!force);
   }
 }
+
+export function wb_pop_focus_unit() {
+  if (typeof window !== 'undefined' && Array.isArray(window.__wbFocusUnitQueue) && window.__wbFocusUnitQueue.length > 0) {
+    return String(window.__wbFocusUnitQueue.shift() || '');
+  }
+  return '';
+}
 "#)]
 extern "C" {
     fn wb_pop_restore_payload() -> String;
     fn wb_pop_agent_sync_payload() -> String;
     fn wb_take_flush_request() -> bool;
     fn wb_push_snapshot(state_b64: &str, theme_line: &str, tick_count: f64, force: bool);
+    fn wb_pop_focus_unit() -> String;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -62,10 +70,16 @@ fn wb_take_flush_request() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn wb_push_snapshot(_state_b64: &str, _theme_line: &str, _tick_count: f64, _force: bool) {}
 
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_focus_unit() -> String {
+    String::new()
+}
+
 #[derive(Resource)]
 pub struct PersistRes {
     pub save_timer: f32,
     pub last_saved_tick: u64,
+    pub last_saved_speed: u32,
     pub force_next_save: bool,
 }
 
@@ -74,6 +88,7 @@ impl Default for PersistRes {
         Self {
             save_timer: 2.0,
             last_saved_tick: 0,
+            last_saved_speed: 1,
             force_next_save: false,
         }
     }
@@ -264,8 +279,10 @@ pub fn poll_world_restore(
 
     let mut restored_from_snapshot = false;
     if !state_b64.is_empty() {
-        if let Ok(world) = World::from_snapshot_b64(state_b64) {
+        if let Ok((world, saved_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
             sandbox.world = world;
+            sandbox.sim_speed = saved_speed;
+            persist.last_saved_speed = saved_speed;
             restored_from_snapshot = true;
         }
     }
@@ -283,12 +300,14 @@ pub fn poll_world_restore(
     }
 
     if restored_from_snapshot || !agents.is_empty() || !due_adhoc.is_empty() {
+        let sim_speed = sandbox.sim_speed;
         let report = sandbox.world.fast_forward_offline(
             if restored_from_snapshot {
                 elapsed_secs
             } else {
                 0
             },
+            sim_speed,
             minute_of_day,
             &agents,
             &due_adhoc,
@@ -299,14 +318,22 @@ pub fn poll_world_restore(
             sandbox.selected_kingdom = None;
             sandbox.selected_tile = None;
             sandbox.selected_home = None;
-            sandbox.pending_camera_focus = true;
             chat.log.clear();
             chat.active_bubble = None;
         }
 
+        // Fit the entire world map when multiple agents inhabit the world so everyone is visible together
+        if agents.len() >= 2 {
+            sandbox.pending_camera_focus = false;
+            sandbox.pending_camera_cmd = Some(crate::CameraCommand::FitWorld);
+        } else if restored_from_snapshot {
+            sandbox.pending_camera_focus = true;
+        }
+
         // Immediately push updated snapshot back to JS/Supabase after catch-up or initial agent spawn
-        if !restored_from_snapshot || report.elapsed_secs > 0 || report.adhoc_executed > 0 {
-            let b64 = sandbox.world.to_snapshot_b64();
+        if !restored_from_snapshot || report.effective_elapsed_secs > 0 || report.adhoc_executed > 0
+        {
+            let b64 = sandbox.world.to_snapshot_b64_with_speed(sandbox.sim_speed);
             wb_push_snapshot(
                 &b64,
                 &sandbox.theme_line,
@@ -314,13 +341,20 @@ pub fn poll_world_restore(
                 !restored_from_snapshot,
             );
             persist.last_saved_tick = sandbox.world.tick_count;
+            persist.last_saved_speed = sandbox.sim_speed;
             persist.save_timer = 5.0;
         }
     }
 }
 
-/// Injects newly joined personal AI agents or newly due Ad-hoc events while the game is open.
+/// Injects newly joined personal AI agents or newly due Ad-hoc events while the game is open,
+/// and handles Locate-on-Map requests from the Agent Town drawer.
 pub fn poll_live_agent_sync(mut sandbox: ResMut<SandboxRes>, mut persist: ResMut<PersistRes>) {
+    let focus_name = wb_pop_focus_unit();
+    if !focus_name.is_empty() {
+        sandbox.pending_focus_unit = Some(focus_name);
+    }
+
     let raw = wb_pop_agent_sync_payload();
     if raw.is_empty() {
         return;
@@ -335,16 +369,18 @@ pub fn poll_live_agent_sync(mut sandbox: ResMut<SandboxRes>, mut persist: ResMut
         return;
     }
 
-    let report = sandbox
-        .world
-        .fast_forward_offline(0, minute_of_day, &agents, &due_adhoc);
+    let sim_speed = sandbox.sim_speed;
+    let report =
+        sandbox
+            .world
+            .fast_forward_offline(0, sim_speed, minute_of_day, &agents, &due_adhoc);
     if report.adhoc_executed > 0 || report.agents_synced > 0 {
         persist.force_next_save = true;
     }
 }
 
-/// Periodically exports compact RLE world snapshots (~6-18 KB) to JS -> localStorage + Supabase
-/// so closing or refreshing any /{server_id} URL never resets the world!
+/// Periodically exports compact RLE world snapshots (~6-18 KB) + user's sim_speed to JS -> localStorage + Supabase
+/// so closing or refreshing any /{server_id} URL never resets the world or loses the user's 1x/3x/8x/Pause pace!
 pub fn drive_world_autosave(
     time: Res<Time>,
     sandbox: Res<SandboxRes>,
@@ -355,13 +391,24 @@ pub fn drive_world_autosave(
 
     let explicit_flush = wb_take_flush_request();
     let tick_changed = sandbox.world.tick_count != persist.last_saved_tick;
+    let speed_changed = sandbox.sim_speed != persist.last_saved_speed;
 
-    if explicit_flush || persist.force_next_save || (persist.save_timer <= 0.0 && tick_changed) {
-        let force = persist.force_next_save;
+    if explicit_flush
+        || speed_changed
+        || persist.force_next_save
+        || (persist.save_timer <= 0.0 && tick_changed)
+    {
+        let force = persist.force_next_save || speed_changed;
         persist.force_next_save = false;
         persist.save_timer = 5.0;
         persist.last_saved_tick = sandbox.world.tick_count;
-        let b64 = sandbox.world.to_snapshot_b64();
-        wb_push_snapshot(&b64, &sandbox.theme_line, sandbox.world.tick_count as f64, force);
+        persist.last_saved_speed = sandbox.sim_speed;
+        let b64 = sandbox.world.to_snapshot_b64_with_speed(sandbox.sim_speed);
+        wb_push_snapshot(
+            &b64,
+            &sandbox.theme_line,
+            sandbox.world.tick_count as f64,
+            force,
+        );
     }
 }

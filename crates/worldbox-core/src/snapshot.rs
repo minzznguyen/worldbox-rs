@@ -11,7 +11,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 1;
+const SNAPSHOT_VERSION: u8 = 2;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -41,6 +41,8 @@ pub struct OfflineAdhocSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfflineCatchupReport {
     pub elapsed_secs: u64,
+    pub effective_elapsed_secs: u64,
+    pub sim_speed: u32,
     pub analytical_work_minutes: u64,
     pub agents_synced: usize,
     pub adhoc_executed: usize,
@@ -48,11 +50,17 @@ pub struct OfflineCatchupReport {
 }
 
 impl World {
-    /// Encode the complete World state into a compact RLE binary buffer (~6-18 KB).
+    /// Encode the complete World state into a compact RLE binary buffer (~6-18 KB) with default 1x speed.
     pub fn to_snapshot_bytes(&self) -> Vec<u8> {
+        self.to_snapshot_bytes_with_speed(1)
+    }
+
+    /// Encode the complete World state + user's simulation pace (`0` = paused, `1`, `3`, `8`).
+    pub fn to_snapshot_bytes_with_speed(&self, sim_speed: u32) -> Vec<u8> {
         let mut w = BinWriter::new();
         w.bytes(SNAPSHOT_MAGIC);
         w.u8(SNAPSHOT_VERSION);
+        w.u8(sim_speed.min(255) as u8);
         w.u16(self.width as u16);
         w.u16(self.height as u16);
         w.u64(self.seed);
@@ -188,28 +196,45 @@ impl World {
         w.into_bytes()
     }
 
-    /// Encode the complete World state as a compact base64 string for JSON / Supabase persistence.
+    /// Encode the complete World state as a compact base64 string (1x default).
     pub fn to_snapshot_b64(&self) -> String {
-        b64_encode(&self.to_snapshot_bytes())
+        self.to_snapshot_b64_with_speed(1)
+    }
+
+    /// Encode the complete World state + user's simulation speed as compact base64.
+    pub fn to_snapshot_b64_with_speed(&self, sim_speed: u32) -> String {
+        b64_encode(&self.to_snapshot_bytes_with_speed(sim_speed))
     }
 
     /// Restore a World from a base64 snapshot string.
     pub fn from_snapshot_b64(b64: &str) -> Result<Self, String> {
+        Self::from_snapshot_b64_with_speed(b64).map(|(w, _)| w)
+    }
+
+    /// Restore a World and its saved `sim_speed` from a base64 snapshot string.
+    pub fn from_snapshot_b64_with_speed(b64: &str) -> Result<(Self, u32), String> {
         let bytes = b64_decode(b64)?;
-        Self::from_snapshot_bytes(&bytes)
+        Self::from_snapshot_bytes_with_speed(&bytes)
     }
 
     /// Restore a World from a compact RLE binary buffer.
     pub fn from_snapshot_bytes(bytes: &[u8]) -> Result<Self, String> {
+        Self::from_snapshot_bytes_with_speed(bytes).map(|(w, _)| w)
+    }
+
+    /// Restore a World and its saved `sim_speed` from a compact RLE binary buffer (v1 or v2).
+    pub fn from_snapshot_bytes_with_speed(bytes: &[u8]) -> Result<(Self, u32), String> {
         let mut r = BinReader::new(bytes);
         let magic = r.take(4)?;
         if magic != SNAPSHOT_MAGIC {
             return Err("Invalid WorldBox snapshot magic".to_string());
         }
         let ver = r.u8()?;
-        if ver != SNAPSHOT_VERSION {
-            return Err(format!("Unsupported snapshot version {}", ver));
-        }
+        let sim_speed: u32 = match ver {
+            1 => 1,
+            2 => r.u8()? as u32,
+            other => return Err(format!("Unsupported snapshot version {}", other)),
+        };
         let width = r.u16()? as usize;
         let height = r.u16()? as usize;
         if width != WORLD_W || height != WORLD_H {
@@ -435,54 +460,61 @@ impl World {
             events.push(WorldEvent { year, text });
         }
 
-        Ok(Self {
-            width,
-            height,
-            seed,
-            tiles,
-            buildings,
-            building_hp,
-            resource_hp,
-            owner,
-            fire,
-            units,
-            dragons,
-            kingdoms,
-            blasts: Vec::new(),
-            attack_anims: Vec::new(),
-            events,
-            victory,
-            tick_count,
-            next_unit_id,
-            next_dragon_id,
-            next_kingdom_id,
-            rng: Rng::from_state(rng_state),
-        })
+        Ok((
+            Self {
+                width,
+                height,
+                seed,
+                tiles,
+                buildings,
+                building_hp,
+                resource_hp,
+                owner,
+                fire,
+                units,
+                dragons,
+                kingdoms,
+                blasts: Vec::new(),
+                attack_anims: Vec::new(),
+                events,
+                victory,
+                tick_count,
+                next_unit_id,
+                next_dragon_id,
+                next_kingdom_id,
+                rng: Rng::from_state(rng_state),
+            },
+            sim_speed,
+        ))
     }
 
-    /// Hybrid offline time-flow model:
+    /// Hybrid offline time-flow model respecting the user's `sim_speed` pace (`0`, `1`, `3`, `8`):
     /// 1. Closed-form O(1) math advances world clock, kingdom economies, and places each AI agent
-    ///    at their current Routine POI with ZERO physics ticks.
+    ///    at their current Routine POI with ZERO physics ticks, scaled by `sim_speed`!
+    ///    (If `sim_speed == 0` / paused, offline time stays frozen; if `8x`, time flows 8x faster!)
     /// 2. Real array/physics ticks (`self.tick()`) are executed ONLY when timed Ad-hoc events
     ///    actually fired while the world was closed!
     pub fn fast_forward_offline(
         &mut self,
         elapsed_secs: u64,
+        sim_speed: u32,
         now_minute_of_day: u16,
         agents: &[OfflineAgentSpec],
         due_adhoc: &[OfflineAdhocSpec],
     ) -> OfflineCatchupReport {
         let clamped_secs = elapsed_secs.min(MAX_OFFLINE_SECS);
-        let elapsed_mins = clamped_secs / 60;
+        let speed = sim_speed.min(16);
+        let effective_secs = clamped_secs.saturating_mul(speed as u64);
+        let elapsed_mins = effective_secs / 60;
         let now_min = now_minute_of_day % 1440;
 
-        // 1. O(1) closed-form clock & economy progression (no physics loop)
-        if clamped_secs > 0 && self.victory.is_none() {
-            let delta_ticks = clamped_secs.saturating_mul(TICKS_PER_REAL_SEC);
+        // 1. O(1) closed-form clock & economy progression scaled by user's sim_speed (no physics loop)
+        if effective_secs > 0 && self.victory.is_none() {
+            let delta_ticks = effective_secs.saturating_mul(TICKS_PER_REAL_SEC);
             self.tick_count = self.tick_count.saturating_add(delta_ticks);
 
             // Age units softly (capped so offline time doesn't insta-wipe an entire village of old age)
-            let age_delta = delta_ticks.min(TICKS_PER_YEAR * 2) as u32;
+            let age_delta = delta_ticks.min(TICKS_PER_YEAR * 4) as u32;
             for u in &mut self.units {
                 u.age_ticks = u.age_ticks.saturating_add(age_delta);
                 u.hp = (u.hp + (elapsed_mins as f32) * 0.5).min(u.max_hp);
@@ -653,6 +685,8 @@ impl World {
 
         OfflineCatchupReport {
             elapsed_secs: clamped_secs,
+            effective_elapsed_secs: effective_secs,
+            sim_speed: speed,
             analytical_work_minutes: total_work_mins,
             agents_synced,
             adhoc_executed,
@@ -1147,14 +1181,37 @@ mod tests {
             routine,
         }];
 
-        // Simulate 2 hours offline ending at 12:00 UTC (minute 720) with ZERO ad-hoc tasks
-        let report = w.fast_forward_offline(7200, 720, &agents, &[]);
+        // Simulate 2 hours offline at 1x ending at 12:00 UTC (minute 720) with ZERO ad-hoc tasks
+        let report = w.fast_forward_offline(7200, 1, 720, &agents, &[]);
         assert_eq!(report.adhoc_executed, 0);
         assert_eq!(report.real_ticks_computed, 0);
         assert_eq!(report.analytical_work_minutes, 120);
         assert_eq!(report.agents_synced, 1);
         assert!(w.tick_count > initial_ticks);
         assert!(w.units.iter().any(|u| u.name == "Alice"));
+    }
+
+    #[test]
+    fn sim_speed_persists_and_scales_offline_time_flow() {
+        let w8 = World::generate(2026);
+        let mut w1 = World::generate(2026);
+        let mut wp = World::generate(2026);
+
+        // Save at 8x speed and verify lossless speed roundtrip
+        let b64 = w8.to_snapshot_b64_with_speed(8);
+        let (mut restored, speed) = World::from_snapshot_b64_with_speed(&b64).expect("decode v2");
+        assert_eq!(speed, 8);
+
+        // 10 real minutes offline: 8x should flow 8x faster than 1x, and 0x (paused) should stay frozen
+        let r8 = restored.fast_forward_offline(600, speed, 720, &[], &[]);
+        let r1 = w1.fast_forward_offline(600, 1, 720, &[], &[]);
+        let rp = wp.fast_forward_offline(600, 0, 720, &[], &[]);
+
+        assert_eq!(r8.effective_elapsed_secs, 4800);
+        assert_eq!(r1.effective_elapsed_secs, 600);
+        assert_eq!(rp.effective_elapsed_secs, 0);
+        assert_eq!(restored.tick_count, w1.tick_count * 8);
+        assert_eq!(wp.tick_count, 0);
     }
 
     #[test]
@@ -1177,7 +1234,7 @@ mod tests {
             },
         }];
 
-        let report = w.fast_forward_offline(600, 720, &agents, &adhoc);
+        let report = w.fast_forward_offline(600, 1, 720, &agents, &adhoc);
         assert_eq!(report.adhoc_executed, 1);
         assert_eq!(report.real_ticks_computed, REAL_TICKS_PER_ADHOC_EVENT);
         assert!(w

@@ -109,6 +109,26 @@ pub fn camera_controls(
         }
     }
 
+    // Locate-on-Map camera focus for any AI agent clicked in the Agent Town drawer
+    if let Some(target_name) = sandbox.pending_focus_unit.take() {
+        let found = sandbox
+            .world
+            .units
+            .iter()
+            .find(|u| u.name.eq_ignore_ascii_case(&target_name))
+            .map(|u| (u.x, u.y, u.id, u.kingdom_id));
+        if let Some((ux, uy, uid, kid)) = found {
+            let pos = tile_to_world_vec(ux, uy);
+            cam_tf.translation.x = pos.x;
+            cam_tf.translation.y = pos.y;
+            proj.scale = 0.45;
+            sandbox.selected_unit = Some(uid);
+            sandbox.selected_dragon = None;
+            sandbox.selected_kingdom = kid;
+            sandbox.show_inspector = true;
+        }
+    }
+
     // Keyboard shortcuts
     if keys.just_pressed(KeyCode::KeyH) {
         sandbox.pan_mode = !sandbox.pan_mode;
