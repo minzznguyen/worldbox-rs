@@ -94,13 +94,13 @@ pub fn setup_ui(mut commands: Commands) {
             ..default()
         })
         .with_children(|root| {
-            // ---- COMPACT UI COLLAPSE TOGGLE STRIP (sits flush left of merged Agent Town + Spawn CTA on top row) ----
+            // ---- COMPACT UI COLLAPSE TOGGLE STRIP (sits flush left of 'Spawn your agent here' CTA on top row) ----
             root.spawn(Node {
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::FlexEnd,
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(5.0),
-                padding: UiRect::right(Val::Px(432.0)),
+                padding: UiRect::right(Val::Px(182.0)),
                 margin: UiRect::bottom(Val::Px(4.0)),
                 ..default()
             })
