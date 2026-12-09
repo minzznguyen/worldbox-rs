@@ -685,10 +685,16 @@ async fn static_file_handler(
             resp
         }
         Err(_) => {
-            // Dynamic multi-world portal route: GET /{server_id}
+            // Dynamic multi-world portal routes: GET /{server_id} and GET /{server_id}/play
             let trimmed = rel.trim_matches('/');
-            if !trimmed.is_empty() && !trimmed.contains('/') && !trimmed.contains('.') {
-                let server_id = normalize_world_id(trimmed);
+            let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+            let world_seg = match segments.as_slice() {
+                [slug] if !slug.contains('.') => Some(*slug),
+                [slug, "play"] if !slug.contains('.') => Some(*slug),
+                _ => None,
+            };
+            if let Some(slug) = world_seg {
+                let server_id = normalize_world_id(slug);
                 let portal_path = state.root.join("404.html");
                 if let Ok(template) = fs::read_to_string(&portal_path) {
                     let host = headers

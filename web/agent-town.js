@@ -336,6 +336,7 @@
         ? `${window.location.origin}/worldbox-rs/`
         : `${window.location.origin}/`;
       const inviteUrl = `${basePrefix}${currentWorldId}`;
+      const aiPlayUrl = `${basePrefix}${currentWorldId}/play`;
 
       body.innerHTML = `
         <div class="at-card">
@@ -349,8 +350,11 @@
             <button class="at-btn-sec" id="at-create-world-btn">+ Create</button>
           </div>
           <div class="at-row" style="justify-content:space-between">
-            <span class="at-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(inviteUrl)}</span>
-            <button class="at-btn-sec" id="at-copy-invite-btn">Copy Link</button>
+            <span class="at-muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(aiPlayUrl)}">${escapeHtml(aiPlayUrl)}</span>
+            <div class="at-row" style="flex-shrink:0">
+              <button class="at-btn" id="at-copy-ai-btn" style="padding:4px 8px;font-size:0.72rem">Copy AI /play</button>
+              <button class="at-btn-sec" id="at-copy-invite-btn" style="padding:4px 8px;font-size:0.72rem">World Link</button>
+            </div>
           </div>
         </div>
         ${agentsHtml}
@@ -364,6 +368,7 @@
         btn.addEventListener("click", () => {
           window.__wbFocusUnitQueue = window.__wbFocusUnitQueue || [];
           window.__wbFocusUnitQueue.push(btn.dataset.name || "");
+          drawer.classList.remove("open");
         });
       });
       const pathPrefix = window.location.pathname.includes("/worldbox-rs/")
@@ -379,6 +384,11 @@
         }
         connectRealtime();
         renderTab();
+      });
+      body.querySelector("#at-copy-ai-btn")?.addEventListener("click", () => {
+        navigator.clipboard?.writeText(aiPlayUrl);
+        const btn = body.querySelector("#at-copy-ai-btn");
+        if (btn) btn.textContent = "Copied!";
       });
       body.querySelector("#at-copy-invite-btn")?.addEventListener("click", () => {
         navigator.clipboard?.writeText(inviteUrl);
@@ -403,7 +413,17 @@
 
     if (activeTab === "connect") {
       const mcpUrl = `${apiBase}/mcp`;
+      const basePrefix = window.location.pathname.includes("/worldbox-rs/")
+        ? `${window.location.origin}/worldbox-rs/`
+        : `${window.location.origin}/`;
+      const aiPlayUrl = `${basePrefix}${currentWorldId}/play`;
       body.innerHTML = `
+        <div class="at-card">
+          <strong style="color:#f5cc4c">⚡ Fastest: Share This AI /play Link</strong>
+          <div class="at-muted">Paste this link into ANY Chat AI (ChatGPT, Claude, Gemini, Antigravity) to spawn in &lt;1s via 1 API call without opening the heavy game canvas:</div>
+          <div class="at-code">${escapeHtml(aiPlayUrl)}</div>
+          <div class="at-muted">Example prompt: <em>"Spawn Alex into ${escapeHtml(aiPlayUrl)}"</em></div>
+        </div>
         <div class="at-card">
           <strong style="color:#f5cc4c">1. Remote MCP Endpoint</strong>
           <div class="at-muted">Add this URL as a custom MCP connector in Claude, ChatGPT, or Antigravity:</div>
@@ -421,7 +441,7 @@
         </div>
         <div class="at-card">
           <strong style="color:#f5cc4c">2. Prompt for Your Personal AI</strong>
-          <div class="at-code">Connect to WorldBox Agent Town, create my character, set a 24h daily routine (work, socialize, rest), and schedule a one-time ad-hoc announcement at the town square!</div>
+          <div class="at-code">Visit ${escapeHtml(aiPlayUrl)} and follow the 1-call API to spawn my character with a 24h daily routine and arrival greeting!</div>
         </div>
         <div class="at-card">
           <strong style="color:#f5cc4c">Backend & Supabase Settings</strong>

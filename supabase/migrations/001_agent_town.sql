@@ -204,6 +204,9 @@ DECLARE
     v_clean_name TEXT;
     v_clean_race TEXT;
     v_world_id TEXT;
+    v_home_x INT;
+    v_home_y INT;
+    v_routine_count INT := 0;
 BEGIN
     v_clean_name := LEFT(TRIM(COALESCE(p_name, '')), 32);
     IF v_clean_name = '' THEN
@@ -228,6 +231,8 @@ BEGIN
     PERFORM public.create_agent_world(v_world_id, NULL, 'UTC');
 
     v_user_id := 'web-agent-' || SUBSTR(MD5(gen_random_uuid()::text), 1, 10);
+    v_home_x := 12 + FLOOR(RANDOM() * 136)::int;
+    v_home_y := 10 + FLOOR(RANDOM() * 80)::int;
 
     INSERT INTO public.characters (user_id, world_id, name, race, bio, home_x, home_y)
     VALUES (
@@ -236,8 +241,8 @@ BEGIN
         v_clean_name,
         v_clean_race,
         LEFT(COALESCE(p_bio, ''), 240),
-        12 + FLOOR(RANDOM() * 136)::int,
-        10 + FLOOR(RANDOM() * 80)::int
+        v_home_x,
+        v_home_y
     )
     RETURNING id INTO v_char_id;
 
@@ -251,6 +256,7 @@ BEGIN
                 UPPER(COALESCE(v_blk->>'action_type', 'EXPLORE')),
                 COALESCE(v_blk->'action_params', '{}'::jsonb)
             );
+            v_routine_count := v_routine_count + 1;
         END LOOP;
     END IF;
 
@@ -288,6 +294,10 @@ BEGIN
         'world_id', v_world_id,
         'name', v_clean_name,
         'race', v_clean_race,
+        'home_x', v_home_x,
+        'home_y', v_home_y,
+        'routine_count', v_routine_count,
+        'play_url', 'https://minzznguyen.github.io/worldbox-rs/' || v_world_id || '/play',
         'portal_url', 'https://minzznguyen.github.io/worldbox-rs/' || v_world_id,
         'watch_url', 'https://minzznguyen.github.io/worldbox-rs/?world=' || v_world_id
     );
@@ -429,7 +439,15 @@ BEGIN
         SELECT c.world_id, c.id, 'chatter',
                jsonb_build_object('speaker', COALESCE(NULLIF(TRIM(p_speaker), ''), c.name), 'message', LEFT(TRIM(p_message), 140))
         FROM public.characters c
-        WHERE c.id = v_row.character_id;
+        WHERE c.id = v_row.character_id
+          AND NOT EXISTS (
+              SELECT 1
+              FROM public.world_events we
+              WHERE we.actor_character_id = c.id
+                AND we.event_type = 'chatter'
+                AND we.payload->>'message' = LEFT(TRIM(p_message), 140)
+                AND we.created_at > NOW() - INTERVAL '30 seconds'
+          );
     END IF;
 
     RETURN jsonb_build_object('status', CASE WHEN FOUND THEN 'completed' ELSE 'skipped' END, 'task_id', p_task_id);
