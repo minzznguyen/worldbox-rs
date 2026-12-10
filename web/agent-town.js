@@ -260,7 +260,7 @@
         <div class="at-modal-sub">Paste this into ChatGPT, Claude, Gemini, or any AI:</div>
         <div class="at-copy-box" id="at-modal-prompt">${escapeHtml(promptText)}</div>
         <div class="at-btn-row">
-          <button class="at-btn" id="at-modal-copy-prompt">Copy</button>
+          <button class="at-btn" id="at-modal-copy-prompt">Copy and paste to your AI</button>
         </div>
       </div>
     `;
