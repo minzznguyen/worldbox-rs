@@ -5,6 +5,7 @@ pub const WORLD_H: usize = 100;
 pub const MAX_UNITS: usize = 550;
 pub const MAX_DRAGONS: usize = 8;
 pub const TICKS_PER_YEAR: u64 = 60;
+pub const BOAT_WOOD_COST: u8 = 5;
 
 const DRAGON_NAMES: &[&str] = &[
     "Ignis",
@@ -73,6 +74,11 @@ impl TileKind {
 
     pub fn is_walkable(self) -> bool {
         !matches!(self, Self::DeepOcean | Self::Mountain | Self::Lava)
+    }
+
+    /// Dry land tile that characters can walk on without needing a boat.
+    pub fn is_land_walkable(self) -> bool {
+        self.is_walkable() && !self.is_water()
     }
 
     pub fn is_buildable(self) -> bool {
@@ -750,6 +756,8 @@ pub struct Unit {
     pub home_target_y: f32,
     pub home_timer: u16,
     pub home_activity: &'static str,
+    pub wood: u8,
+    pub has_boat: bool,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -763,6 +771,15 @@ const HOME_SPOTS: [(f32, f32, &str); 5] = [
 impl Unit {
     pub fn age_years(&self) -> u32 {
         16 + self.age_ticks / (TICKS_PER_YEAR as u32)
+    }
+
+    /// Characters without a boat can only walk on dry land. With a boat they can also sail across water.
+    pub fn can_traverse(&self, tile: TileKind) -> bool {
+        if self.has_boat {
+            tile.is_walkable() || tile.is_water()
+        } else {
+            tile.is_land_walkable()
+        }
     }
 
     pub fn move_speed(&self) -> f32 {
@@ -2044,7 +2061,7 @@ impl World {
         enclosed
     }
 
-    fn find_nearest_open_walkable(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
+    fn find_nearest_open_land(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
         for r in 1..=max_r {
             for dy in -r..=r {
                 for dx in -r..=r {
@@ -2060,7 +2077,33 @@ impl World {
                     {
                         let ux = nx as usize;
                         let uy = ny as usize;
-                        if self.tile(ux, uy).is_walkable() {
+                        if self.tile(ux, uy).is_land_walkable() {
+                            return Some((ux, uy));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn find_nearest_forest(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
+        for r in 1..=max_r {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx >= 1
+                        && ny >= 1
+                        && (nx as usize) < WORLD_W - 1
+                        && (ny as usize) < WORLD_H - 1
+                    {
+                        let ux = nx as usize;
+                        let uy = ny as usize;
+                        if self.tile(ux, uy) == TileKind::Forest {
                             return Some((ux, uy));
                         }
                     }
@@ -2074,8 +2117,8 @@ impl World {
         for i in 0..self.units.len() {
             let gx = (self.units[i].x as usize).clamp(0, WORLD_W - 1);
             let gy = (self.units[i].y as usize).clamp(0, WORLD_H - 1);
-            if !self.tile(gx, gy).is_walkable() {
-                if let Some((wx, wy)) = self.find_nearest_open_walkable(gx, gy, 10) {
+            if !self.units[i].can_traverse(self.tile(gx, gy)) {
+                if let Some((wx, wy)) = self.find_nearest_open_land(gx, gy, 12) {
                     self.units[i].x = wx as f32 + 0.5;
                     self.units[i].y = wy as f32 + 0.5;
                     self.units[i].target_x = wx as f32 + 0.5;
@@ -2093,7 +2136,7 @@ impl World {
         }
         let gx = x.clamp(1.0, (WORLD_W - 2) as f32) as usize;
         let gy = y.clamp(1.0, (WORLD_H - 2) as f32) as usize;
-        if !self.tile(gx, gy).is_walkable() {
+        if !self.tile(gx, gy).is_land_walkable() {
             return None;
         }
 
@@ -2167,6 +2210,8 @@ impl World {
             home_target_y: 0.56,
             home_timer: 140,
             home_activity: "",
+            wood: 0,
+            has_boat: false,
         });
         Some(id)
     }
@@ -4109,8 +4154,8 @@ impl World {
                     } else if t_left == 0 {
                         let px = hx as f32 + 0.5;
                         let py_porch = (hy as f32 + 1.5).min(WORLD_H as f32 - 2.0);
-                        let porch_ok =
-                            self.tile(hx, (hy + 1).min(WORLD_H - 1)).is_walkable();
+                        let porch_ok = self.units[i]
+                            .can_traverse(self.tile(hx, (hy + 1).min(WORLD_H - 1)));
                         let py = if porch_ok { py_porch } else { hy as f32 + 0.5 };
                         self.units[i].inside_home = None;
                         self.units[i].home_activity = "";
@@ -4218,7 +4263,7 @@ impl World {
                         .clamp(2.0, (WORLD_W - 3) as f32);
                     let ty = (self.units[i].y + (self.rng.next_f32() - 0.5) * 14.0)
                         .clamp(2.0, (WORLD_H - 3) as f32);
-                    if self.tile(tx as usize, ty as usize).is_walkable() {
+                    if self.units[i].can_traverse(self.tile(tx as usize, ty as usize)) {
                         self.units[i].target_x = tx;
                         self.units[i].target_y = ty;
                     }
@@ -4242,7 +4287,7 @@ impl World {
                 self.units[i].hp -= fire_dmg;
                 self.units[i].attack_flash = 4;
             }
-            if self.tiles[tidx] == TileKind::DeepOcean {
+            if self.tiles[tidx] == TileKind::DeepOcean && !self.units[i].has_boat {
                 self.units[i].hp -= 3.5;
             }
             if self.units[i].hp <= 0.0 {
@@ -4391,7 +4436,7 @@ impl World {
                                 Some((tx, ty))
                             };
                             if let Some((tx, ty)) = dest {
-                                if self.tile(tx as usize, ty as usize).is_walkable() {
+                                if self.units[i].can_traverse(self.tile(tx as usize, ty as usize)) {
                                     self.units[i].x = tx;
                                     self.units[i].y = ty;
                                     self.units[i].inventory.consumable = None;
@@ -4464,6 +4509,98 @@ impl World {
                     }
                 }
             } else {
+                // Universal woodcutting: characters without a boat chop down trees to gather wood and build a boat
+                if !self.units[i].has_boat
+                    && ((self.tick_count + u_id as u64) % 4 == 0
+                        || self.units[i].action_cooldown == 0)
+                {
+                    let mut forest_tile: Option<usize> = None;
+                    if self.tiles[tidx] == TileKind::Forest {
+                        forest_tile = Some(tidx);
+                    } else {
+                        for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                            let nx = gx as isize + dx;
+                            let ny = gy as isize + dy;
+                            if nx >= 0
+                                && ny >= 0
+                                && (nx as usize) < WORLD_W
+                                && (ny as usize) < WORLD_H
+                            {
+                                let nidx = (ny as usize) * WORLD_W + (nx as usize);
+                                if self.tiles[nidx] == TileKind::Forest {
+                                    forest_tile = Some(nidx);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some(fidx) = forest_tile {
+                        let fx = fidx % WORLD_W;
+                        let fy = fidx / WORLD_W;
+                        let has_axe = self.units[i].inventory.tool == Some(ItemKind::IronAxe);
+                        let chop_dmg = if has_axe { 3u8 } else { 2u8 };
+                        if self.resource_hp[fidx] == 0 {
+                            self.resource_hp[fidx] = 2;
+                        }
+                        self.resource_hp[fidx] = self.resource_hp[fidx].saturating_sub(chop_dmg);
+                        self.push_attack_anim(AttackAnim {
+                            from_x: self.units[i].x,
+                            from_y: self.units[i].y,
+                            to_x: fx as f32 + 0.5,
+                            to_y: fy as f32 + 0.5,
+                            age: 0.0,
+                            duration: 0.18,
+                            color: [196, 152, 92],
+                            kind: AttackAnimKind::SwordSlash,
+                        });
+                        if self.resource_hp[fidx] == 0 {
+                            self.tiles[fidx] = TileKind::Plains;
+                            let wood_gain = if has_axe { 3u8 } else { 2u8 };
+                            self.units[i].wood = self.units[i].wood.saturating_add(wood_gain);
+                            if let Some(my_k) = kid {
+                                if let Some(k_mut) =
+                                    self.kingdoms.iter_mut().find(|kd| kd.id == my_k && kd.alive)
+                                {
+                                    k_mut.wood += wood_gain as f32;
+                                }
+                            }
+                            self.blasts.push(BlastEffect {
+                                x: fx as f32 + 0.5,
+                                y: fy as f32 + 0.5,
+                                max_radius: 1.2,
+                                age: 0.0,
+                                duration: 0.22,
+                                color: [164, 118, 66],
+                            });
+                            if self.units[i].wood >= BOAT_WOOD_COST {
+                                self.units[i].wood -= BOAT_WOOD_COST;
+                                self.units[i].has_boat = true;
+                                self.units[i].detour_ticks = 0;
+                                let uname = self.units[i].name.clone();
+                                self.push_event(format!(
+                                    "* {} felled trees and built a Wooden Boat!",
+                                    uname
+                                ));
+                                self.blasts.push(BlastEffect {
+                                    x: self.units[i].x,
+                                    y: self.units[i].y,
+                                    max_radius: 2.0,
+                                    age: 0.0,
+                                    duration: 0.30,
+                                    color: [212, 162, 86],
+                                });
+                            } else if self.units[i].detour_ticks > 0 {
+                                if let Some((nfx, nfy)) = self.find_nearest_forest(gx, gy, 24) {
+                                    self.units[i].target_x = nfx as f32 + 0.5;
+                                    self.units[i].target_y = nfy as f32 + 0.5;
+                                    self.units[i].detour_ticks = 45;
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Peaceful work: mine Minecraft ores, gather resources, craft items, farm, build, or patrol
                 if self.units[i].action_cooldown == 0 {
                     if let Some(my_k) = kid {
@@ -5012,10 +5149,27 @@ impl World {
                         (self.units[i].x, self.units[i].y, 12.0)
                     };
 
-                    self.units[i].target_x = (anchor_x + (self.rng.next_f32() - 0.5) * 2.0 * spread)
-                        .clamp(2.0, (WORLD_W - 3) as f32);
-                    self.units[i].target_y = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * spread)
-                        .clamp(2.0, (WORLD_H - 3) as f32);
+                    if self.units[i].detour_ticks == 0 {
+                        let mut picked_x = (anchor_x + (self.rng.next_f32() - 0.5) * 2.0 * spread)
+                            .clamp(2.0, (WORLD_W - 3) as f32);
+                        let mut picked_y = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * spread)
+                            .clamp(2.0, (WORLD_H - 3) as f32);
+                        if !self.units[i].can_traverse(self.tile(picked_x as usize, picked_y as usize)) {
+                            for _ in 0..6 {
+                                let cx = (anchor_x + (self.rng.next_f32() - 0.5) * 2.0 * spread)
+                                    .clamp(2.0, (WORLD_W - 3) as f32);
+                                let cy = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * spread)
+                                    .clamp(2.0, (WORLD_H - 3) as f32);
+                                if self.units[i].can_traverse(self.tile(cx as usize, cy as usize)) {
+                                    picked_x = cx;
+                                    picked_y = cy;
+                                    break;
+                                }
+                            }
+                        }
+                        self.units[i].target_x = picked_x;
+                        self.units[i].target_y = picked_y;
+                    }
                     self.units[i].action_cooldown = 28 + self.rng.range_usize(26) as u16;
                 }
             }
@@ -5338,9 +5492,9 @@ impl World {
                 }
             }
 
-            // Movement step with unwalkable-tile ejection, axis-sliding, and stuck-detour escape
-            if !self.tile(gx, gy).is_walkable() {
-                if let Some((wx, wy)) = self.find_nearest_open_walkable(gx, gy, 8) {
+            // Movement step with unwalkable-tile ejection, axis-sliding, water/boat rules, and stuck-detour escape
+            if !self.units[i].can_traverse(self.tile(gx, gy)) {
+                if let Some((wx, wy)) = self.find_nearest_open_land(gx, gy, 12) {
                     let tx = wx as f32 + 0.5;
                     let ty = wy as f32 + 0.5;
                     let edx = tx - self.units[i].x;
@@ -5368,8 +5522,8 @@ impl World {
                 let dist = (dx * dx + dy * dy).sqrt();
                 if dist > 0.35 {
                     let mut sp = self.units[i].move_speed();
-                    if self.tiles[tidx] == TileKind::ShallowWater {
-                        sp *= 0.45;
+                    if self.tiles[tidx].is_water() && self.units[i].has_boat {
+                        sp *= 1.15;
                     } else if self.tiles[tidx] == TileKind::Ice {
                         sp *= 1.45;
                     }
@@ -5390,6 +5544,11 @@ impl World {
                         -1.0f32
                     };
 
+                    let direct_nx = (prev_x + sx).clamp(1.0, (WORLD_W - 2) as f32);
+                    let direct_ny = (prev_y + sy).clamp(1.0, (WORLD_H - 2) as f32);
+                    let blocked_by_water = !self.units[i].has_boat
+                        && self.tile(direct_nx as usize, direct_ny as usize).is_water();
+
                     let candidates = [
                         (prev_x + sx, prev_y + sy),
                         (prev_x + sx, prev_y),
@@ -5402,7 +5561,7 @@ impl World {
                     for (cx_try, cy_try) in candidates {
                         let nx = cx_try.clamp(1.0, (WORLD_W - 2) as f32);
                         let ny = cy_try.clamp(1.0, (WORLD_H - 2) as f32);
-                        if self.tile(nx as usize, ny as usize).is_walkable() {
+                        if self.units[i].can_traverse(self.tile(nx as usize, ny as usize)) {
                             let step_d2 = (nx - prev_x).powi(2) + (ny - prev_y).powi(2);
                             if step_d2 >= 0.002 {
                                 self.units[i].x = nx;
@@ -5441,8 +5600,35 @@ impl World {
                         self.units[i].stuck_ticks = self.units[i].stuck_ticks.saturating_add(1);
                     }
 
+                    // If blocked by water without a boat, either craft a boat or seek nearby trees to chop wood!
+                    if blocked_by_water && (self.units[i].stuck_ticks >= 2 || self.units[i].detour_ticks == 0) {
+                        if self.units[i].wood >= BOAT_WOOD_COST {
+                            self.units[i].wood -= BOAT_WOOD_COST;
+                            self.units[i].has_boat = true;
+                            self.units[i].stuck_ticks = 0;
+                            self.units[i].detour_ticks = 0;
+                            let uname = self.units[i].name.clone();
+                            self.push_event(format!("* {} built a Wooden Boat at the shore!", uname));
+                            self.blasts.push(BlastEffect {
+                                x: self.units[i].x,
+                                y: self.units[i].y,
+                                max_radius: 2.0,
+                                age: 0.0,
+                                duration: 0.30,
+                                color: [212, 162, 86],
+                            });
+                        } else if self.units[i].detour_ticks == 0 {
+                            if let Some((fx, fy)) = self.find_nearest_forest(gx, gy, 28) {
+                                self.units[i].target_x = fx as f32 + 0.5;
+                                self.units[i].target_y = fy as f32 + 0.5;
+                                self.units[i].detour_ticks = 50;
+                                self.units[i].stuck_ticks = 0;
+                            }
+                        }
+                    }
+
                     if self.units[i].stuck_ticks >= 5 {
-                        // Sample walkable detour targets around the obstacle (avoiding blocked vector)
+                        // Sample traversable detour targets around the obstacle (avoiding blocked vector)
                         let mut found_detour = false;
                         for attempt in 0..10 {
                             let angle = (attempt as f32 / 10.0) * std::f32::consts::TAU
@@ -5452,7 +5638,7 @@ impl World {
                                 (prev_x + angle.cos() * rad).clamp(2.0, (WORLD_W - 3) as f32);
                             let ty =
                                 (prev_y + angle.sin() * rad).clamp(2.0, (WORLD_H - 3) as f32);
-                            if self.tile(tx as usize, ty as usize).is_walkable() {
+                            if self.units[i].can_traverse(self.tile(tx as usize, ty as usize)) {
                                 self.units[i].target_x = tx;
                                 self.units[i].target_y = ty;
                                 self.units[i].detour_ticks = 28;
@@ -5462,7 +5648,7 @@ impl World {
                             }
                         }
                         if !found_detour {
-                            if let Some((wx, wy)) = self.find_nearest_open_walkable(gx, gy, 12) {
+                            if let Some((wx, wy)) = self.find_nearest_open_land(gx, gy, 12) {
                                 self.units[i].x = wx as f32 + 0.5;
                                 self.units[i].y = wy as f32 + 0.5;
                                 self.units[i].target_x = wx as f32 + 0.5;
@@ -8223,5 +8409,132 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn boatless_character_cannot_enter_water() {
+        let mut world = World::generate(77);
+        world.units.clear();
+        world.kingdoms.clear();
+        world.dragons.clear();
+        world.tiles.fill(TileKind::Plains);
+        world.buildings.fill(BuildingKind::None);
+        world.owner.fill(0);
+
+        // Make eastern half water (ShallowWater shoreline + DeepOcean beyond)
+        for y in 0..WORLD_H {
+            for x in 80..WORLD_W {
+                let idx = y * WORLD_W + x;
+                world.tiles[idx] = if x < 84 {
+                    TileKind::ShallowWater
+                } else {
+                    TileKind::DeepOcean
+                };
+            }
+        }
+
+        // Spawning directly on water must fail
+        assert!(world.spawn_unit(Race::Human, 81.5, 50.5, Traits(0)).is_none());
+
+        // Spawn on dry land near shoreline and steer across the water
+        let uid = world
+            .spawn_unit(Race::Human, 78.5, 50.5, Traits(Traits::IMMORTAL))
+            .expect("should spawn on dry land");
+
+        for _ in 0..50 {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+                u.target_x = 92.5;
+                u.target_y = 50.5;
+            }
+            world.tick();
+            let u = world.units.iter().find(|u| u.id == uid).unwrap();
+            assert!(!u.has_boat, "character with no trees should not have a boat");
+            assert!(
+                !world.tile(u.x as usize, u.y as usize).is_water(),
+                "boatless character must never enter water (was at {}, {})",
+                u.x,
+                u.y
+            );
+        }
+    }
+
+    #[test]
+    fn character_chops_trees_for_wood_builds_boat_and_sails_water() {
+        let mut world = World::generate(88);
+        world.units.clear();
+        world.kingdoms.clear();
+        world.dragons.clear();
+        world.tiles.fill(TileKind::Plains);
+        world.buildings.fill(BuildingKind::None);
+        world.owner.fill(0);
+        world.resource_hp.fill(0);
+
+        // Forest grove just west of shoreline
+        let mut initial_trees = 0usize;
+        for y in 47..=53 {
+            for x in 72..=77 {
+                let idx = y * WORLD_W + x;
+                world.tiles[idx] = TileKind::Forest;
+                world.resource_hp[idx] = TileKind::Forest.initial_resource_charges();
+                initial_trees += 1;
+            }
+        }
+        // Water to the east
+        for y in 0..WORLD_H {
+            for x in 80..WORLD_W {
+                let idx = y * WORLD_W + x;
+                world.tiles[idx] = if x < 84 {
+                    TileKind::ShallowWater
+                } else {
+                    TileKind::DeepOcean
+                };
+            }
+        }
+
+        let uid = world
+            .spawn_unit(Race::Human, 78.5, 50.5, Traits(Traits::IMMORTAL))
+            .expect("should spawn on dry land");
+
+        // Initially steer toward water so the character gets blocked, seeks forest, chops trees, builds a boat, then sails
+        let mut built_boat = false;
+        let mut sailed_on_water = false;
+        for _ in 0..320 {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+                if u.has_boat {
+                    built_boat = true;
+                    u.target_x = 92.5;
+                    u.target_y = 50.5;
+                } else if u.detour_ticks == 0 {
+                    u.target_x = 92.5;
+                    u.target_y = 50.5;
+                }
+            }
+            world.tick();
+            let u = world.units.iter().find(|u| u.id == uid).unwrap();
+            let on_water = world.tile(u.x as usize, u.y as usize).is_water();
+            if on_water {
+                assert!(u.has_boat, "character must have a boat whenever on water");
+                sailed_on_water = true;
+                break;
+            }
+        }
+
+        let remaining_trees = world
+            .tiles
+            .iter()
+            .filter(|&&t| t == TileKind::Forest)
+            .count();
+        assert!(
+            remaining_trees < initial_trees,
+            "character must take down trees to gather wood"
+        );
+        assert!(built_boat, "character should build a Wooden Boat after chopping trees");
+        assert!(sailed_on_water, "character should sail onto water once boat is built");
+
+        // Verify snapshot v3 round-trips wood & has_boat
+        let b64 = world.to_snapshot_b64_with_speed(1);
+        let (restored, _) = World::from_snapshot_b64_with_speed(&b64).unwrap();
+        let ru = restored.units.iter().find(|u| u.id == uid).unwrap();
+        assert!(ru.has_boat, "snapshot v3 must preserve has_boat");
     }
 }

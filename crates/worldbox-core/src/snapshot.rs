@@ -11,7 +11,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 2;
+const SNAPSHOT_VERSION: u8 = 3;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -146,6 +146,8 @@ impl World {
                 }
                 None => w.u8(0),
             }
+            w.u8(u.wood);
+            w.u8(if u.has_boat { 1 } else { 0 });
         }
 
         // Dragons
@@ -232,7 +234,7 @@ impl World {
         let ver = r.u8()?;
         let sim_speed: u32 = match ver {
             1 => 1,
-            2 => r.u8()? as u32,
+            2 | 3 => r.u8()? as u32,
             other => return Err(format!("Unsupported snapshot version {}", other)),
         };
         let width = r.u16()? as usize;
@@ -363,6 +365,11 @@ impl World {
             } else {
                 None
             };
+            let (wood, has_boat) = if ver >= 3 {
+                (r.u8()?, r.u8()? != 0)
+            } else {
+                (0, false)
+            };
 
             units.push(Unit {
                 id,
@@ -390,6 +397,8 @@ impl World {
                 home_target_y: 0.5,
                 home_timer: 30,
                 home_activity: "Resting at home",
+                wood,
+                has_boat,
             });
         }
 

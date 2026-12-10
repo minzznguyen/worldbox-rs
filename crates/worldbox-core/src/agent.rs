@@ -923,7 +923,7 @@ fn find_safe_tile_away_from_fire(world: &World, x: usize, y: usize) -> Option<(u
             let ny = y as isize + dy;
             if nx >= 1 && ny >= 1 && nx < (WORLD_W - 1) as isize && ny < (WORLD_H - 1) as isize {
                 let (ux, uy) = (nx as usize, ny as usize);
-                if world.tiles[uy * WORLD_W + ux].is_walkable() && !is_fire_nearby(world, ux, uy) {
+                if world.tiles[uy * WORLD_W + ux].is_land_walkable() && !is_fire_nearby(world, ux, uy) {
                     return Some((ux, uy));
                 }
             }

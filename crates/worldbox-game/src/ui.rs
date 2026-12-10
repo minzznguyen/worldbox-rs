@@ -1049,6 +1049,8 @@ pub fn sync_hud(
             }
             if let Some(uid) = sandbox.selected_unit {
                 if let Some(u) = world.units.iter().find(|u| u.id == uid) {
+                    let ugx = (u.x as usize).clamp(0, worldbox_core::WORLD_W - 1);
+                    let ugy = (u.y as usize).clamp(0, worldbox_core::WORLD_H - 1);
                     let loc = if let Some((hx, hy)) = u.inside_home {
                         let bname = world.buildings[hy * worldbox_core::WORLD_W + hx].name();
                         if u.home_activity.is_empty() {
@@ -1056,11 +1058,18 @@ pub fn sync_hud(
                         } else {
                             format!("Inside {} - {}", bname, u.home_activity)
                         }
+                    } else if u.has_boat && world.tile(ugx, ugy).is_water() {
+                        "Sailing on water (Boat)".to_string()
                     } else {
                         "Exploring outside".to_string()
                     };
+                    let boat_status = if u.has_boat {
+                        "Ready".to_string()
+                    } else {
+                        format!("Need {}/{} wood", u.wood, worldbox_core::BOAT_WOOD_COST)
+                    };
                     out.push_str(&format!(
-                        "* {} ({})\nLocation: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nTraits: {}\nItems ({}): {}\n",
+                        "* {} ({})\nLocation: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nBoat: {}  |  Traits: {}\nItems ({}): {}\n",
                         u.name,
                         u.race.name(),
                         loc,
@@ -1068,6 +1077,7 @@ pub fn sync_hud(
                         u.hp,
                         u.max_hp,
                         u.kills,
+                        boat_status,
                         u.traits.summary(),
                         u.inventory.item_count(),
                         u.inventory.summary()

@@ -31,10 +31,13 @@ pub struct UnitSpriteBank {
     pub halo_cursed: Handle<Image>,
     pub chat_dot: Handle<Image>,
     pub shadow: Handle<Image>,
+    pub boat: Handle<Image>,
 }
 
 pub struct UnitVisual {
     pub root: Entity,
+    pub shadow: Entity,
+    pub boat: Entity,
     pub body: Entity,
     pub tunic: Entity,
     pub weapon: Entity,
@@ -430,6 +433,41 @@ fn build_shadow() -> Vec<[u8; 4]> {
     px
 }
 
+fn build_boat() -> Vec<[u8; 4]> {
+    let w = 18usize;
+    let h = 10usize;
+    let mut px = vec![[0u8; 4]; w * h];
+    let rim = [184, 130, 74, 255];
+    let hull_mid = [148, 96, 48, 255];
+    let hull_dk = [104, 64, 30, 255];
+    let inner = [116, 74, 36, 255];
+    let foam = [226, 244, 255, 195];
+
+    // Inner deck
+    srect(&mut px, w, h, 3, 2, 12, 2, inner);
+    // Upper wooden rim (slightly tapered bow & stern)
+    srect(&mut px, w, h, 2, 3, 14, 1, rim);
+    spx(&mut px, w, h, 1, 2, rim);
+    spx(&mut px, w, h, 16, 2, rim);
+    // Mid hull planks
+    srect(&mut px, w, h, 2, 4, 14, 2, hull_mid);
+    // Lower tapered hull
+    srect(&mut px, w, h, 3, 6, 12, 1, hull_dk);
+    srect(&mut px, w, h, 5, 7, 8, 1, hull_dk);
+    // Plank seam highlights
+    spx(&mut px, w, h, 6, 4, hull_dk);
+    spx(&mut px, w, h, 11, 4, hull_dk);
+    spx(&mut px, w, h, 8, 5, rim);
+
+    outline_opaque(&mut px, w, h);
+
+    // Gentle white water wake ripples beneath the hull
+    srect(&mut px, w, h, 3, 8, 4, 1, foam);
+    srect(&mut px, w, h, 9, 8, 5, 1, foam);
+    srect(&mut px, w, h, 6, 9, 6, 1, [200, 232, 255, 130]);
+    px
+}
+
 pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let races = [Race::Human, Race::Elf, Race::Orc, Race::Dwarf];
     let bodies: [[Handle<Image>; 3]; 4] = std::array::from_fn(|ri| {
@@ -458,6 +496,7 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
         halo_cursed: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("cursed")),
         chat_dot: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("chat")),
         shadow: make_rgba_image(&mut images, 12, 6, build_shadow()),
+        boat: make_rgba_image(&mut images, 18, 10, build_boat()),
     };
 
     commands.insert_resource(bank);
@@ -501,6 +540,14 @@ pub fn sync_unit_sprites(
     }
 
     for u in &world.units {
+        let gx = (u.x as usize).clamp(0, WORLD_W - 1);
+        let gy = (u.y as usize).clamp(0, WORLD_H - 1);
+        let on_boat = u.inside_home.is_none() && u.has_boat && world.tile(gx, gy).is_water();
+        let wave_bob = if on_boat {
+            (time.elapsed_secs() * 3.6 + u.id as f32 * 1.3).sin() * 0.65
+        } else {
+            0.0
+        };
         let (target_wx, target_wy, target_wz, root_visible, anim_x, anim_y) =
             if let Some((hx, hy)) = u.inside_home {
                 let bkind = world.buildings[hy * WORLD_W + hx];
@@ -524,7 +571,7 @@ pub fn sync_unit_sprites(
                 let wx = (u.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
                 let wy = (0.5 - u.y / WORLD_H as f32) * WORLD_SPRITE_H;
                 let wz = 2.0 + (u.y / WORLD_H as f32) * 0.5;
-                (wx, wy + 2.0, wz, true, u.x, u.y)
+                (wx, wy + 2.0 + wave_bob, wz, true, u.x, u.y)
             };
         let r_idx = match u.race {
             Race::Human => 0,
@@ -597,7 +644,7 @@ pub fn sync_unit_sprites(
             if dx.abs() > 0.015 {
                 vis.facing_left = dx < 0.0;
             }
-            if moved {
+            if moved && !on_boat {
                 vis.walk_phase = (vis.walk_phase + dt * 11.0 * (sandbox.sim_speed.max(1) as f32).sqrt())
                     % std::f32::consts::TAU;
             } else {
@@ -606,7 +653,7 @@ pub fn sync_unit_sprites(
             vis.last_x = anim_x;
             vis.last_y = anim_y;
 
-            let frame_idx = if moved {
+            let frame_idx = if moved && !on_boat {
                 if vis.walk_phase.sin() >= 0.0 {
                     1
                 } else {
@@ -626,6 +673,23 @@ pub fn sync_unit_sprites(
                 } else {
                     Visibility::Hidden
                 };
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.shadow) {
+                *v = if on_boat {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.boat) {
+                *v = if on_boat {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            if let Ok(mut sp) = sp_q.get_mut(vis.boat) {
+                sp.flip_x = flip;
             }
             if let Ok(mut sp) = sp_q.get_mut(vis.body) {
                 sp.image = if u.race == Race::Human {
@@ -695,6 +759,8 @@ pub fn sync_unit_sprites(
                 };
             }
         } else {
+            let mut shadow_e = Entity::PLACEHOLDER;
+            let mut boat_e = Entity::PLACEHOLDER;
             let mut body_e = Entity::PLACEHOLDER;
             let mut tunic_e = Entity::PLACEHOLDER;
             let mut weapon_e = Entity::PLACEHOLDER;
@@ -713,14 +779,36 @@ pub fn sync_unit_sprites(
                     },
                 ))
                 .with_children(|parent| {
-                    parent.spawn((
-                        Sprite {
-                            image: bank.shadow.clone(),
-                            custom_size: Some(Vec2::new(8.5, 4.0)),
-                            ..default()
-                        },
-                        Transform::from_xyz(0.0, -5.2, -0.05),
-                    ));
+                    shadow_e = parent
+                        .spawn((
+                            Sprite {
+                                image: bank.shadow.clone(),
+                                custom_size: Some(Vec2::new(8.5, 4.0)),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, -5.2, -0.05),
+                            if on_boat {
+                                Visibility::Hidden
+                            } else {
+                                Visibility::Inherited
+                            },
+                        ))
+                        .id();
+                    boat_e = parent
+                        .spawn((
+                            Sprite {
+                                image: bank.boat.clone(),
+                                custom_size: Some(Vec2::new(15.0, 8.5)),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, -3.8, -0.02),
+                            if on_boat {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ))
+                        .id();
                     body_e = parent
                         .spawn((
                             Sprite {
@@ -829,6 +917,8 @@ pub fn sync_unit_sprites(
                 u.id,
                 UnitVisual {
                     root,
+                    shadow: shadow_e,
+                    boat: boat_e,
                     body: body_e,
                     tunic: tunic_e,
                     weapon: weapon_e,
