@@ -2,12 +2,14 @@
 //! + real simulation computation ONLY when timed Ad-hoc events fired while offline.
 
 use crate::agent::{
-    find_walkable_tile, resolve_action_target, AgentAction, AgentActionKind, RoutineBlock,
+    find_walkable_tile, resolve_action_target, ActionTarget, AgentAction, AgentActionKind,
+    RoutineBlock,
 };
 use crate::rng::Rng;
 use crate::world::{
-    BuildingKind, Dragon, DragonScale, DragonState, Inventory, ItemKind, Kingdom, Race, TileKind,
-    Traits, Unit, VictoryInfo, World, WorldEvent, TICKS_PER_YEAR, WORLD_H, WORLD_W,
+    BlastEffect, BuildingKind, Dragon, DragonScale, DragonState, Inventory, ItemKind, Kingdom,
+    Race, TileKind, Traits, Unit, VictoryInfo, World, WorldEvent, BOAT_WOOD_COST, TICKS_PER_YEAR,
+    WORLD_H, WORLD_W,
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
@@ -399,6 +401,8 @@ impl World {
                 home_activity: "Resting at home",
                 wood,
                 has_boat,
+                hold_ticks: 0,
+                chill_mode: false,
             });
         }
 
@@ -593,11 +597,13 @@ impl World {
 
             let unit_kingdom = if let Some(ui) = existing_idx {
                 let u = &mut self.units[ui];
-                u.x = px;
-                u.y = py;
-                u.target_x = px;
-                u.target_y = py;
-                u.inside_home = None;
+                if clamped_secs > 0 && !spec.routine.is_empty() {
+                    u.x = px;
+                    u.y = py;
+                    u.target_x = px;
+                    u.target_y = py;
+                    u.inside_home = None;
+                }
                 u.kingdom_id
             } else if let Some(new_id) = self.spawn_unit(spec.race, px, py, Traits(0)) {
                 let mut kid = None;
@@ -642,6 +648,7 @@ impl World {
         let mut real_ticks_computed = 0usize;
         let mut adhoc_executed = 0usize;
         let current_year = self.tick_count;
+        let is_live = clamped_secs == 0;
 
         for ev in due_adhoc {
             let home = agents
@@ -650,35 +657,260 @@ impl World {
                 .and_then(|a| find_walkable_tile(self, (a.home_x, a.home_y)))
                 .unwrap_or((WORLD_W / 2, WORLD_H / 2));
 
-            let target_tile = resolve_action_target(self, &ev.action.target, home);
-
-            // Position/steer the agent to the ad-hoc target and run real world ticks
-            if let Some(u) = self
+            let unit_idx = self
                 .units
-                .iter_mut()
-                .find(|u| u.name.eq_ignore_ascii_case(&ev.character_name))
-            {
-                u.x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
-                u.y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
-                u.target_x = u.x;
-                u.target_y = u.y;
-                u.inside_home = None;
+                .iter()
+                .position(|u| u.name.eq_ignore_ascii_case(&ev.character_name));
+
+            let mut custom_log: Option<String> = None;
+
+            if let Some(ui) = unit_idx {
+                let ux = (self.units[ui].x as usize).clamp(1, WORLD_W - 2);
+                let uy = (self.units[ui].y as usize).clamp(1, WORLD_H - 2);
+
+                match ev.action.kind {
+                    AgentActionKind::Stop => {
+                        let u = &mut self.units[ui];
+                        u.hold_ticks = 1800;
+                        u.detour_ticks = 0;
+                        u.target_x = u.x;
+                        u.target_y = u.y;
+                        custom_log = Some(format!("{} stopped and is holding position.", ev.character_name));
+                    }
+                    AgentActionKind::Chill => {
+                        let u = &mut self.units[ui];
+                        u.chill_mode = true;
+                        u.hold_ticks = 0;
+                        u.detour_ticks = 0;
+                        u.action_cooldown = 120;
+                        u.target_x = u.x;
+                        u.target_y = u.y;
+                        custom_log = Some(format!("{} is chilling and taking it easy.", ev.character_name));
+                    }
+                    AgentActionKind::ChopWood => {
+                        self.units[ui].hold_ticks = 0;
+                        self.units[ui].inside_home = None;
+                        if let Some((fx, fy)) = self.find_nearest_forest(ux, uy, 40) {
+                            let u = &mut self.units[ui];
+                            u.target_x = fx as f32 + 0.5;
+                            u.target_y = fy as f32 + 0.5;
+                            u.detour_ticks = 140;
+                            custom_log = Some(format!(
+                                "{} headed to the forest ({},{}) to chop wood.",
+                                ev.character_name, fx, fy
+                            ));
+                        } else {
+                            custom_log = Some(format!("{} looked for trees to chop.", ev.character_name));
+                        }
+                    }
+                    AgentActionKind::BuildBoat => {
+                        self.units[ui].hold_ticks = 0;
+                        self.units[ui].inside_home = None;
+                        if self.units[ui].has_boat {
+                            custom_log = Some(format!("{} already has a Wooden Boat ready.", ev.character_name));
+                        } else if self.units[ui].wood >= BOAT_WOOD_COST {
+                            self.units[ui].wood -= BOAT_WOOD_COST;
+                            self.units[ui].has_boat = true;
+                            let bx = self.units[ui].x;
+                            let by = self.units[ui].y;
+                            self.blasts.push(BlastEffect {
+                                x: bx,
+                                y: by,
+                                max_radius: 2.0,
+                                age: 0.0,
+                                duration: 0.30,
+                                color: [212, 162, 86],
+                            });
+                            custom_log = Some(format!("{} built a Wooden Boat!", ev.character_name));
+                        } else if let Some((fx, fy)) = self.find_nearest_forest(ux, uy, 40) {
+                            let u = &mut self.units[ui];
+                            u.target_x = fx as f32 + 0.5;
+                            u.target_y = fy as f32 + 0.5;
+                            u.detour_ticks = 180;
+                            custom_log = Some(format!(
+                                "{} is chopping trees at ({},{}) for wood to build a boat ({}/{} wood).",
+                                ev.character_name, fx, fy, u.wood, BOAT_WOOD_COST
+                            ));
+                        }
+                    }
+                    AgentActionKind::BuildHome => {
+                        self.units[ui].hold_ticks = 0;
+                        self.units[ui].inside_home = None;
+                        let bkind = match &ev.action.target {
+                            Some(ActionTarget::Poi(p)) if p.eq_ignore_ascii_case("forge") => {
+                                BuildingKind::Forge
+                            }
+                            _ => BuildingKind::House,
+                        };
+                        let mut placed = None;
+                        'search_site: for r in 0..=10isize {
+                            for dy in -r..=r {
+                                for dx in -r..=r {
+                                    if dx.abs() != r && dy.abs() != r {
+                                        continue;
+                                    }
+                                    let nx = ux as isize + dx;
+                                    let ny = uy as isize + dy;
+                                    if nx >= 2
+                                        && ny >= 2
+                                        && (nx as usize) < WORLD_W - 2
+                                        && (ny as usize) < WORLD_H - 2
+                                    {
+                                        let bx = nx as usize;
+                                        let by = ny as usize;
+                                        let bidx = by * WORLD_W + bx;
+                                        if self.tiles[bidx].is_buildable()
+                                            && self.can_place_building(bx, by, bkind)
+                                        {
+                                            if self.try_place_building(bidx, bkind) {
+                                                placed = Some((bx, by));
+                                                break 'search_site;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if let Some((bx, by)) = placed {
+                            self.blasts.push(BlastEffect {
+                                x: bx as f32 + 0.5,
+                                y: by as f32 + 0.5,
+                                max_radius: 2.0,
+                                age: 0.0,
+                                duration: 0.30,
+                                color: [255, 224, 96],
+                            });
+                            self.units[ui].target_x = bx as f32 + 0.5;
+                            self.units[ui].target_y = (by as f32 + 1.5).min((WORLD_H - 2) as f32);
+                            self.units[ui].detour_ticks = 60;
+                            custom_log = Some(format!(
+                                "{} built a {} at ({},{})!",
+                                ev.character_name,
+                                bkind.name(),
+                                bx,
+                                by
+                            ));
+                        } else {
+                            custom_log = Some(format!(
+                                "{} could not find open land to build a {} nearby.",
+                                ev.character_name,
+                                bkind.name()
+                            ));
+                        }
+                    }
+                    AgentActionKind::Follow => {
+                        self.units[ui].hold_ticks = 0;
+                        self.units[ui].inside_home = None;
+                        let target_name = match &ev.action.target {
+                            Some(ActionTarget::Poi(name)) => Some(name.as_str()),
+                            _ => None,
+                        };
+                        let found_pos = target_name.and_then(|tn| {
+                            self.units
+                                .iter()
+                                .find(|other| {
+                                    other.name.eq_ignore_ascii_case(tn)
+                                        && !other.name.eq_ignore_ascii_case(&ev.character_name)
+                                })
+                                .map(|other| (other.name.clone(), other.x, other.y))
+                        });
+                        if let Some((other_name, ox, oy)) = found_pos {
+                            let u = &mut self.units[ui];
+                            u.target_x = ox;
+                            u.target_y = oy;
+                            u.detour_ticks = 140;
+                            custom_log = Some(format!(
+                                "{} is heading over to meet {}.",
+                                ev.character_name, other_name
+                            ));
+                        } else {
+                            let target_tile = resolve_action_target(self, &ev.action.target, home);
+                            let u = &mut self.units[ui];
+                            u.target_x = target_tile.0 as f32 + 0.5;
+                            u.target_y = target_tile.1 as f32 + 0.5;
+                            u.detour_ticks = 100;
+                        }
+                    }
+                    AgentActionKind::Explore => {
+                        let resolved = ev
+                            .action
+                            .target
+                            .as_ref()
+                            .map(|t| resolve_action_target(self, &Some(t.clone()), home));
+                        let u = &mut self.units[ui];
+                        u.hold_ticks = 0;
+                        u.chill_mode = false;
+                        u.inside_home = None;
+                        if let Some(target_tile) = resolved {
+                            u.target_x = target_tile.0 as f32 + 0.5;
+                            u.target_y = target_tile.1 as f32 + 0.5;
+                            u.detour_ticks = 120;
+                        } else {
+                            u.detour_ticks = 0;
+                            u.action_cooldown = 0;
+                        }
+                    }
+                    AgentActionKind::Rest => {
+                        let target_tile = resolve_action_target(self, &ev.action.target, home);
+                        let u = &mut self.units[ui];
+                        u.hold_ticks = 0;
+                        u.home_timer = 0;
+                        u.target_x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
+                        u.target_y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
+                        u.detour_ticks = 100;
+                    }
+                    AgentActionKind::Say => {
+                        if ev.action.target.is_some() {
+                            let target_tile = resolve_action_target(self, &ev.action.target, home);
+                            let u = &mut self.units[ui];
+                            u.hold_ticks = 0;
+                            u.inside_home = None;
+                            if !is_live {
+                                u.x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
+                                u.y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
+                            }
+                            u.target_x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
+                            u.target_y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
+                            u.detour_ticks = 120;
+                        }
+                    }
+                    AgentActionKind::MoveTo | AgentActionKind::Work | AgentActionKind::Socialize => {
+                        let target_tile = match &ev.action.target {
+                            Some(ActionTarget::Coords(cx, cy)) => (
+                                (*cx).clamp(1, WORLD_W - 2),
+                                (*cy).clamp(1, WORLD_H - 2),
+                            ),
+                            _ => resolve_action_target(self, &ev.action.target, home),
+                        };
+                        let u = &mut self.units[ui];
+                        u.hold_ticks = 0;
+                        u.inside_home = None;
+                        if !is_live && u.can_traverse(self.tiles[target_tile.1 * WORLD_W + target_tile.0]) {
+                            u.x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
+                            u.y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
+                        }
+                        u.target_x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
+                        u.target_y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
+                        u.detour_ticks = 180;
+                    }
+                }
             }
 
             // Compute real simulation array updates for this Ad-hoc event
-            for _ in 0..REAL_TICKS_PER_ADHOC_EVENT {
+            let ticks_to_run = if is_live { 2 } else { REAL_TICKS_PER_ADHOC_EVENT };
+            for _ in 0..ticks_to_run {
                 self.tick();
                 real_ticks_computed += 1;
             }
 
-            let log_text = match ev.action.kind {
+            let log_text = custom_log.unwrap_or_else(|| match ev.action.kind {
                 AgentActionKind::Say => format!(
                     "{}: \"{}\"",
                     ev.character_name,
                     ev.action.message.as_deref().unwrap_or("")
                 ),
                 _ => format!("{} executed {}", ev.character_name, ev.action.summary()),
-            };
+            });
             self.events.push(WorldEvent {
                 year: current_year,
                 text: log_text,
@@ -1249,5 +1481,107 @@ mod tests {
             .events
             .iter()
             .any(|e| e.text.contains("Fresh ale at Sunset Tavern!")));
+    }
+
+    #[test]
+    fn robust_adhoc_stop_chill_build_and_follow() {
+        let mut w = World::generate(99);
+        w.units.clear();
+        w.kingdoms.clear();
+        w.dragons.clear();
+        w.tiles.fill(TileKind::Plains);
+        w.buildings.fill(BuildingKind::None);
+        w.owner.fill(0);
+
+        let agents = vec![
+            OfflineAgentSpec {
+                name: "Nova".into(),
+                race: Race::Human,
+                home_x: 60,
+                home_y: 50,
+                routine: vec![],
+            },
+            OfflineAgentSpec {
+                name: "Alex".into(),
+                race: Race::Elf,
+                home_x: 75,
+                home_y: 50,
+                routine: vec![],
+            },
+        ];
+
+        // Spawn both agents live
+        w.fast_forward_offline(0, 1, 600, &agents, &[]);
+
+        // 1. STOP holds the character completely still
+        let stop_ev = vec![OfflineAdhocSpec {
+            character_name: "Nova".into(),
+            action: AgentAction {
+                kind: AgentActionKind::Stop,
+                target: None,
+                message: None,
+                topic: None,
+            },
+        }];
+        w.fast_forward_offline(0, 1, 600, &agents, &stop_ev);
+        let (sx, sy) = {
+            let u = w.units.iter().find(|u| u.name == "Nova").unwrap();
+            assert!(u.hold_ticks > 1000, "STOP should set hold_ticks");
+            (u.x, u.y)
+        };
+        for _ in 0..20 {
+            w.tick();
+        }
+        let u_after_stop = w.units.iter().find(|u| u.name == "Nova").unwrap();
+        assert!((u_after_stop.x - sx).abs() < 0.01 && (u_after_stop.y - sy).abs() < 0.01);
+
+        // 2. CHILL enables chill_mode and clears hold_ticks
+        let chill_ev = vec![OfflineAdhocSpec {
+            character_name: "Nova".into(),
+            action: AgentAction {
+                kind: AgentActionKind::Chill,
+                target: None,
+                message: None,
+                topic: None,
+            },
+        }];
+        w.fast_forward_offline(0, 1, 600, &agents, &chill_ev);
+        let u_chill = w.units.iter().find(|u| u.name == "Nova").unwrap();
+        assert!(u_chill.chill_mode);
+        assert_eq!(u_chill.hold_ticks, 0);
+
+        // 3. BUILD_HOME places a House nearby
+        let home_ev = vec![OfflineAdhocSpec {
+            character_name: "Nova".into(),
+            action: AgentAction {
+                kind: AgentActionKind::BuildHome,
+                target: None,
+                message: None,
+                topic: None,
+            },
+        }];
+        w.fast_forward_offline(0, 1, 600, &agents, &home_ev);
+        assert!(
+            w.buildings.iter().any(|&b| b == BuildingKind::House),
+            "BUILD_HOME should place a House"
+        );
+
+        // 4. FOLLOW steers Nova toward Alex
+        let follow_ev = vec![OfflineAdhocSpec {
+            character_name: "Nova".into(),
+            action: AgentAction {
+                kind: AgentActionKind::Follow,
+                target: Some(ActionTarget::Poi("Alex".into())),
+                message: None,
+                topic: None,
+            },
+        }];
+        w.fast_forward_offline(0, 1, 600, &agents, &follow_ev);
+        let alex = w.units.iter().find(|u| u.name == "Alex").unwrap();
+        let nova = w.units.iter().find(|u| u.name == "Nova").unwrap();
+        assert!(
+            (nova.target_x - alex.x).abs() < 2.0 && (nova.target_y - alex.y).abs() < 2.0,
+            "FOLLOW should steer toward target character"
+        );
     }
 }

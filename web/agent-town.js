@@ -51,12 +51,10 @@
     return String(s ?? "").replace(/[\t\r\n]+/g, " ").trim();
   }
 
-  function getAiPlayUrl() {
-    const wid = window.__wbCurrentServerId || currentWorldId || DEFAULT_WORLD_ID;
-    const basePrefix = window.location.pathname.includes("/worldbox-rs/")
-      ? `${window.location.origin}/worldbox-rs/`
-      : `${window.location.origin}/`;
-    return `${basePrefix}${wid}/play`;
+  const SKILL_MD_URL = "https://raw.githubusercontent.com/minzznguyen/worldbox-rs/main/SKILL.md";
+
+  function getCurrentServerId() {
+    return window.__wbCurrentServerId || currentWorldId || DEFAULT_WORLD_ID;
   }
 
   function cacheAgentPersonalities(chars) {
@@ -251,8 +249,8 @@
   });
 
   function renderSpawnModal() {
-    const playUrl = getAiPlayUrl();
-    const promptText = `Spawn my character at ${playUrl} with a personality and daily routine.`;
+    const serverId = getCurrentServerId();
+    const promptText = `Read ${SKILL_MD_URL} and spawn my character in server "${serverId}" (ask me for name & personality if I haven't provided them).`;
     spawnModal.innerHTML = `
       <div class="at-modal-card">
         <div class="at-modal-head">
@@ -263,17 +261,12 @@
         <div class="at-copy-box" id="at-modal-prompt">${escapeHtml(promptText)}</div>
         <div class="at-btn-row">
           <button class="at-btn" id="at-modal-copy-prompt">Copy Prompt</button>
-          <button class="at-btn-sec" id="at-modal-copy-link">Copy Link</button>
         </div>
       </div>
     `;
     spawnModal.querySelector("#at-modal-close")?.addEventListener("click", () => spawnModal.classList.remove("open"));
     spawnModal.querySelector("#at-modal-copy-prompt")?.addEventListener("click", (e) => {
       navigator.clipboard?.writeText(promptText);
-      e.currentTarget.textContent = "Copied!";
-    });
-    spawnModal.querySelector("#at-modal-copy-link")?.addEventListener("click", (e) => {
-      navigator.clipboard?.writeText(playUrl);
       e.currentTarget.textContent = "Copied!";
     });
   }
@@ -321,10 +314,16 @@
     for (const t of dueTasks || []) {
       const ch = charById.get(t.character_id);
       if (!ch || completedTaskIds.has(t.id)) continue;
-      const poi = sanitizeField(t.action_params?.target_poi || "");
-      const msg = sanitizeField(t.action_params?.message || "");
+      const paramsObj = t.action_params || {};
+      let target = "";
+      if (Number.isFinite(Number(paramsObj.x)) && Number.isFinite(Number(paramsObj.y))) {
+        target = `${Math.round(Number(paramsObj.x))},${Math.round(Number(paramsObj.y))}`;
+      } else {
+        target = sanitizeField(paramsObj.target_character || paramsObj.target_poi || "");
+      }
+      const msg = sanitizeField(paramsObj.message || "");
       lines.push(
-        `H\t${sanitizeField(ch.name)}\t${sanitizeField(t.action_type)}\t${poi}\t${msg}`
+        `H\t${sanitizeField(ch.name)}\t${sanitizeField(t.action_type)}\t${target}\t${msg}`
       );
       matchedTasks.push({ id: t.id, speaker: ch.name, message: msg });
     }

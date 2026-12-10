@@ -758,6 +758,8 @@ pub struct Unit {
     pub home_activity: &'static str,
     pub wood: u8,
     pub has_boat: bool,
+    pub hold_ticks: u16,
+    pub chill_mode: bool,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -795,6 +797,9 @@ impl Unit {
         }
         if self.inventory.has_compass() {
             sp *= 1.20;
+        }
+        if self.chill_mode {
+            sp *= 0.65;
         }
         sp
     }
@@ -2061,7 +2066,7 @@ impl World {
         enclosed
     }
 
-    fn find_nearest_open_land(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
+    pub(crate) fn find_nearest_open_land(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
         for r in 1..=max_r {
             for dy in -r..=r {
                 for dx in -r..=r {
@@ -2087,7 +2092,7 @@ impl World {
         None
     }
 
-    fn find_nearest_forest(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
+    pub(crate) fn find_nearest_forest(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
         for r in 1..=max_r {
             for dy in -r..=r {
                 for dx in -r..=r {
@@ -2212,6 +2217,8 @@ impl World {
             home_activity: "",
             wood: 0,
             has_boat: false,
+            hold_ticks: 0,
+            chill_mode: false,
         });
         Some(id)
     }
@@ -5149,16 +5156,24 @@ impl World {
                         (self.units[i].x, self.units[i].y, 12.0)
                     };
 
-                    if self.units[i].detour_ticks == 0 {
-                        let mut picked_x = (anchor_x + (self.rng.next_f32() - 0.5) * 2.0 * spread)
+                    if self.units[i].hold_ticks > 0 {
+                        self.units[i].target_x = self.units[i].x;
+                        self.units[i].target_y = self.units[i].y;
+                    } else if self.units[i].detour_ticks == 0 {
+                        let eff_spread: f32 = if self.units[i].chill_mode {
+                            (spread as f32).min(4.5)
+                        } else {
+                            spread
+                        };
+                        let mut picked_x = (anchor_x + (self.rng.next_f32() - 0.5) * 2.0 * eff_spread)
                             .clamp(2.0, (WORLD_W - 3) as f32);
-                        let mut picked_y = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * spread)
+                        let mut picked_y = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * eff_spread)
                             .clamp(2.0, (WORLD_H - 3) as f32);
                         if !self.units[i].can_traverse(self.tile(picked_x as usize, picked_y as usize)) {
                             for _ in 0..6 {
-                                let cx = (anchor_x + (self.rng.next_f32() - 0.5) * 2.0 * spread)
+                                let cx = (anchor_x + (self.rng.next_f32() - 0.5) * 2.0 * eff_spread)
                                     .clamp(2.0, (WORLD_W - 3) as f32);
-                                let cy = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * spread)
+                                let cy = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * eff_spread)
                                     .clamp(2.0, (WORLD_H - 3) as f32);
                                 if self.units[i].can_traverse(self.tile(cx as usize, cy as usize)) {
                                     picked_x = cx;
@@ -5170,7 +5185,11 @@ impl World {
                         self.units[i].target_x = picked_x;
                         self.units[i].target_y = picked_y;
                     }
-                    self.units[i].action_cooldown = 28 + self.rng.range_usize(26) as u16;
+                    self.units[i].action_cooldown = if self.units[i].chill_mode {
+                        120 + self.rng.range_usize(100) as u16
+                    } else {
+                        28 + self.rng.range_usize(26) as u16
+                    };
                 }
             }
 
@@ -5492,8 +5511,13 @@ impl World {
                 }
             }
 
-            // Movement step with unwalkable-tile ejection, axis-sliding, water/boat rules, and stuck-detour escape
-            if !self.units[i].can_traverse(self.tile(gx, gy)) {
+            // Movement step with unwalkable-tile ejection, hold/stop state, axis-sliding, water/boat rules, and stuck-detour escape
+            if self.units[i].hold_ticks > 0 {
+                self.units[i].hold_ticks = self.units[i].hold_ticks.saturating_sub(1);
+                self.units[i].target_x = self.units[i].x;
+                self.units[i].target_y = self.units[i].y;
+                self.units[i].stuck_ticks = 0;
+            } else if !self.units[i].can_traverse(self.tile(gx, gy)) {
                 if let Some((wx, wy)) = self.find_nearest_open_land(gx, gy, 12) {
                     let tx = wx as f32 + 0.5;
                     let ty = wy as f32 + 0.5;

@@ -226,11 +226,21 @@ fn parse_agents_and_adhoc<'a, I: Iterator<Item = &'a str>>(
                     continue;
                 }
                 if let Ok(kind) = AgentActionKind::parse(cols[2]) {
-                    let poi = cols
+                    let target = cols
                         .get(3)
                         .map(|s| s.trim())
                         .filter(|s| !s.is_empty())
-                        .map(|s| ActionTarget::Poi(s.to_string()));
+                        .map(|s| {
+                            if let Some((xs, ys)) = s.split_once(',') {
+                                if let (Ok(x), Ok(y)) = (xs.trim().parse::<usize>(), ys.trim().parse::<usize>()) {
+                                    return ActionTarget::Coords(
+                                        x.min(WORLD_W - 1),
+                                        y.min(WORLD_H - 1),
+                                    );
+                                }
+                            }
+                            ActionTarget::Poi(s.to_string())
+                        });
                     let message = cols
                         .get(4)
                         .map(|s| s.trim())
@@ -240,7 +250,7 @@ fn parse_agents_and_adhoc<'a, I: Iterator<Item = &'a str>>(
                         character_name,
                         action: AgentAction {
                             kind,
-                            target: poi,
+                            target,
                             message,
                             topic: None,
                         },

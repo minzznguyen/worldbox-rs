@@ -17,6 +17,12 @@ pub enum AgentActionKind {
     Say,
     Rest,
     Explore,
+    Stop,
+    Chill,
+    ChopWood,
+    BuildBoat,
+    BuildHome,
+    Follow,
 }
 
 impl AgentActionKind {
@@ -28,19 +34,31 @@ impl AgentActionKind {
             Self::Say => "SAY",
             Self::Rest => "REST",
             Self::Explore => "EXPLORE",
+            Self::Stop => "STOP",
+            Self::Chill => "CHILL",
+            Self::ChopWood => "CHOP_WOOD",
+            Self::BuildBoat => "BUILD_BOAT",
+            Self::BuildHome => "BUILD_HOME",
+            Self::Follow => "FOLLOW",
         }
     }
 
     pub fn parse(raw: &str) -> Result<Self, String> {
-        match raw.trim().to_ascii_uppercase().as_str() {
-            "MOVE_TO" | "MOVE" | "WALK" => Ok(Self::MoveTo),
-            "WORK" | "CRAFT" | "FORGE" => Ok(Self::Work),
+        match raw.trim().to_ascii_uppercase().replace([' ', '-'], "_").as_str() {
+            "MOVE_TO" | "MOVE" | "WALK" | "GO" | "SAIL" => Ok(Self::MoveTo),
+            "WORK" | "CRAFT" | "FORGE" | "MINE" => Ok(Self::Work),
             "SOCIALIZE" | "CHAT" | "HANGOUT" => Ok(Self::Socialize),
-            "SAY" | "ANNOUNCE" | "SPEAK" => Ok(Self::Say),
-            "REST" | "SLEEP" => Ok(Self::Rest),
-            "EXPLORE" | "WANDER" => Ok(Self::Explore),
+            "SAY" | "ANNOUNCE" | "SPEAK" | "TALK" => Ok(Self::Say),
+            "REST" | "SLEEP" | "GO_HOME" => Ok(Self::Rest),
+            "EXPLORE" | "WANDER" | "ROAM" => Ok(Self::Explore),
+            "STOP" | "PAUSE" | "HOLD" | "WAIT" | "STAY" | "IDLE" => Ok(Self::Stop),
+            "CHILL" | "RELAX" | "LOUNGE" => Ok(Self::Chill),
+            "CHOP_WOOD" | "CHOP" | "HARVEST_WOOD" | "FELL_TREES" => Ok(Self::ChopWood),
+            "BUILD_BOAT" | "CRAFT_BOAT" | "BOAT" => Ok(Self::BuildBoat),
+            "BUILD_HOME" | "BUILD_HOUSE" | "BUILD" => Ok(Self::BuildHome),
+            "FOLLOW" | "MEET" | "FIND" | "VISIT" => Ok(Self::Follow),
             other => Err(format!(
-                "Unsupported action_type '{}'. Allowed: MOVE_TO, WORK, SOCIALIZE, SAY, REST, EXPLORE",
+                "Unsupported action_type '{}'. Allowed: MOVE_TO, SAY, STOP, CHILL, CHOP_WOOD, BUILD_BOAT, BUILD_HOME, FOLLOW, WORK, SOCIALIZE, REST, EXPLORE",
                 other
             )),
         }
