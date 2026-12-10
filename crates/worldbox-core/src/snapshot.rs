@@ -13,7 +13,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 3;
+const SNAPSHOT_VERSION: u8 = 4;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -150,6 +150,9 @@ impl World {
             }
             w.u8(u.wood);
             w.u8(if u.has_boat { 1 } else { 0 });
+            let ctrl_flags = (if u.agent_controlled { 1 } else { 0 })
+                | (if u.chill_mode { 2 } else { 0 });
+            w.u8(ctrl_flags);
         }
 
         // Dragons
@@ -236,7 +239,7 @@ impl World {
         let ver = r.u8()?;
         let sim_speed: u32 = match ver {
             1 => 1,
-            2 | 3 => r.u8()? as u32,
+            2 | 3 | 4 => r.u8()? as u32,
             other => return Err(format!("Unsupported snapshot version {}", other)),
         };
         let width = r.u16()? as usize;
@@ -372,6 +375,12 @@ impl World {
             } else {
                 (0, false)
             };
+            let (agent_controlled, chill_mode) = if ver >= 4 {
+                let f = r.u8()?;
+                ((f & 1) != 0, (f & 2) != 0)
+            } else {
+                (false, false)
+            };
 
             units.push(Unit {
                 id,
@@ -402,7 +411,8 @@ impl World {
                 wood,
                 has_boat,
                 hold_ticks: 0,
-                chill_mode: false,
+                chill_mode,
+                agent_controlled,
             });
         }
 
@@ -598,6 +608,9 @@ impl World {
             let unit_kingdom = if let Some(ui) = existing_idx {
                 let u = &mut self.units[ui];
                 u.traits.add(Traits::IMMORTAL);
+                if spec.routine.is_empty() && !u.chill_mode {
+                    u.agent_controlled = true;
+                }
                 if clamped_secs > 0 && !spec.routine.is_empty() {
                     u.x = px;
                     u.y = py;
@@ -612,8 +625,9 @@ impl World {
                 let mut kid = None;
                 if let Some(u) = self.units.iter_mut().find(|u| u.id == new_id) {
                     u.name = spec.name.clone();
-                    u.target_x = px;
-                    u.target_y = py;
+                    u.target_x = u.x;
+                    u.target_y = u.y;
+                    u.agent_controlled = spec.routine.is_empty();
                     kid = u.kingdom_id;
                 }
                 self.events.push(WorldEvent {
@@ -674,6 +688,8 @@ impl World {
                 match ev.action.kind {
                     AgentActionKind::Stop => {
                         let u = &mut self.units[ui];
+                        u.agent_controlled = true;
+                        u.chill_mode = false;
                         u.hold_ticks = 1800;
                         u.detour_ticks = 0;
                         u.target_x = u.x;
@@ -682,6 +698,7 @@ impl World {
                     }
                     AgentActionKind::Chill => {
                         let u = &mut self.units[ui];
+                        u.agent_controlled = false;
                         u.chill_mode = true;
                         u.hold_ticks = 0;
                         u.detour_ticks = 0;
@@ -841,6 +858,7 @@ impl World {
                             .as_ref()
                             .map(|t| resolve_action_target(self, &Some(t.clone()), home));
                         let u = &mut self.units[ui];
+                        u.agent_controlled = false;
                         u.hold_ticks = 0;
                         u.chill_mode = false;
                         u.inside_home = None;
@@ -956,6 +974,7 @@ impl World {
                 u.name = spec.name.clone();
                 u.target_x = px;
                 u.target_y = py;
+                u.agent_controlled = spec.routine.is_empty();
             }
             self.blasts.push(BlastEffect {
                 x: px,
@@ -1626,6 +1645,78 @@ mod tests {
         assert!(
             (nova.target_x - alex.x).abs() < 2.0 && (nova.target_y - alex.y).abs() < 2.0,
             "FOLLOW should steer toward target character"
+        );
+    }
+
+    #[test]
+    fn agent_controlled_character_stays_still_until_commanded() {
+        let mut w = World::generate(123);
+        w.units.clear();
+        w.kingdoms.clear();
+        w.dragons.clear();
+        w.tiles.fill(TileKind::Plains);
+        w.buildings.fill(BuildingKind::None);
+        w.owner.fill(0);
+
+        let agents = vec![OfflineAgentSpec {
+            name: "Bob".into(),
+            race: Race::Human,
+            home_x: 88,
+            home_y: 77,
+            routine: vec![],
+        }];
+
+        w.fast_forward_offline(0, 1, 600, &agents, &[]);
+        let (x0, y0) = {
+            let bob = w.units.iter().find(|u| u.name == "Bob").unwrap();
+            assert!(bob.agent_controlled, "routine-less agent must be agent_controlled");
+            (bob.x, bob.y)
+        };
+
+        // Tick 150 times with NO commands -> Bob must not wander on his own!
+        for _ in 0..150 {
+            w.tick();
+        }
+        let bob = w.units.iter().find(|u| u.name == "Bob").unwrap();
+        assert!(
+            (bob.x - x0).abs() < 0.01 && (bob.y - y0).abs() < 0.01,
+            "agent-controlled Bob moved on his own from ({},{}) to ({},{})",
+            x0,
+            y0,
+            bob.x,
+            bob.y
+        );
+
+        // Snapshot v4 roundtrip preserves agent_controlled
+        let b64 = w.to_snapshot_b64_with_speed(1);
+        let (mut restored, _) = World::from_snapshot_b64_with_speed(&b64).unwrap();
+        for _ in 0..80 {
+            restored.tick();
+        }
+        let bob_r = restored.units.iter().find(|u| u.name == "Bob").unwrap();
+        assert!(bob_r.agent_controlled);
+        assert!((bob_r.x - x0).abs() < 0.01 && (bob_r.y - y0).abs() < 0.01);
+
+        // Now send an explicit MOVE_TO ad-hoc command -> Bob walks there and stops!
+        let move_ev = vec![OfflineAdhocSpec {
+            character_name: "Bob".into(),
+            action: AgentAction {
+                kind: AgentActionKind::MoveTo,
+                target: Some(ActionTarget::Coords(95, 77)),
+                message: None,
+                topic: None,
+            },
+        }];
+        restored.fast_forward_offline(0, 1, 600, &agents, &move_ev);
+        for _ in 0..60 {
+            restored.tick();
+        }
+        let bob_moved = restored.units.iter().find(|u| u.name == "Bob").unwrap();
+        assert!(
+            (bob_moved.x - 95.5).abs() < 1.0 && (bob_moved.y - 77.5).abs() < 1.0,
+            "Bob should walk to commanded coordinates (95,77), was at ({},{})",
+            bob_moved.x,
+            bob_moved.y
         );
     }
 }

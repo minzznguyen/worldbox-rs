@@ -760,6 +760,7 @@ pub struct Unit {
     pub has_boat: bool,
     pub hold_ticks: u16,
     pub chill_mode: bool,
+    pub agent_controlled: bool,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -2219,6 +2220,7 @@ impl World {
             has_boat: false,
             hold_ticks: 0,
             chill_mode: false,
+            agent_controlled: false,
         });
         Some(id)
     }
@@ -4178,8 +4180,10 @@ impl World {
                 }
             }
 
-            // Outdoor unit periodically visits a nearby peaceful home
-            self.units[i].home_timer = self.units[i].home_timer.saturating_sub(1);
+            // Outdoor unit periodically visits a nearby peaceful home (skipped for agent-controlled unless REST sets home_timer = 0)
+            if !self.units[i].agent_controlled {
+                self.units[i].home_timer = self.units[i].home_timer.saturating_sub(1);
+            }
             if self.units[i].home_timer == 0 {
                 let at_peace = kid
                     .and_then(|mk| self.kingdoms.iter().find(|k| k.id == mk))
@@ -4372,7 +4376,8 @@ impl World {
                         self.units[i].kingdom_id = Some(local_owner);
                         kid = Some(local_owner);
                     }
-                } else if self.tiles[tidx].is_buildable()
+                } else if !self.units[i].agent_controlled
+                    && self.tiles[tidx].is_buildable()
                     && self.can_place_building(gx, gy, BuildingKind::TownHall)
                     && self.kingdoms.iter().filter(|k| k.alive).count() < 10
                 {
@@ -4518,6 +4523,7 @@ impl World {
             } else {
                 // Universal woodcutting: characters without a boat chop down trees to gather wood and build a boat
                 if !self.units[i].has_boat
+                    && (!self.units[i].agent_controlled || self.units[i].detour_ticks > 0)
                     && ((self.tick_count + u_id as u64) % 4 == 0
                         || self.units[i].action_cooldown == 0)
                 {
@@ -5159,6 +5165,8 @@ impl World {
                     if self.units[i].hold_ticks > 0 {
                         self.units[i].target_x = self.units[i].x;
                         self.units[i].target_y = self.units[i].y;
+                    } else if self.units[i].agent_controlled {
+                        // Agent-controlled characters only move when given an ad-hoc command
                     } else if self.units[i].detour_ticks == 0 {
                         let eff_spread: f32 = if self.units[i].chill_mode {
                             (spread as f32).min(4.5)
