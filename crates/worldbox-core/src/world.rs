@@ -5,7 +5,10 @@ pub const WORLD_H: usize = 100;
 pub const MAX_UNITS: usize = 550;
 pub const MAX_DRAGONS: usize = 8;
 pub const TICKS_PER_YEAR: u64 = 60;
-pub const BOAT_WOOD_COST: u8 = 5;
+pub const BOAT_WOOD_COST: u8 = 4;
+pub const BUILDING_WOOD_COST: u8 = 10;
+pub const BUILDING_STONE_COST: u8 = 10;
+pub const WALL_STONE_COST: u8 = 1;
 
 const DRAGON_NAMES: &[&str] = &[
     "Ignis",
@@ -757,6 +760,7 @@ pub struct Unit {
     pub home_timer: u16,
     pub home_activity: &'static str,
     pub wood: u8,
+    pub stone: u8,
     pub has_boat: bool,
     pub hold_ticks: u16,
     pub chill_mode: bool,
@@ -1425,12 +1429,16 @@ impl World {
         world
     }
 
-    /// Generate a fresh world with Population 0 (no NPCs) — fully controlled by AI agents.
+    /// Generate a fresh world with Population 0 (no NPCs, no starter buildings) — fully controlled by AI agents.
     pub fn generate_empty_with_config(seed: u64, cfg: &WorldGenConfig) -> Self {
         let mut world = Self::generate_with_config(seed, cfg);
         world.units.clear();
         world.kingdoms.clear();
         world.dragons.clear();
+        world.buildings.fill(BuildingKind::None);
+        world.building_hp.fill(0);
+        world.building_lock.fill(0);
+        world.owner.fill(0);
         world
     }
 
@@ -2133,6 +2141,41 @@ impl World {
         None
     }
 
+    pub(crate) fn find_nearest_stone(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
+        for r in 1..=max_r {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx >= 1
+                        && ny >= 1
+                        && (nx as usize) < WORLD_W - 1
+                        && (ny as usize) < WORLD_H - 1
+                    {
+                        let ux = nx as usize;
+                        let uy = ny as usize;
+                        if matches!(
+                            self.tile(ux, uy),
+                            TileKind::Hills
+                                | TileKind::CoalOre
+                                | TileKind::IronOre
+                                | TileKind::DiamondOre
+                                | TileKind::RedstoneOre
+                                | TileKind::Obsidian
+                                | TileKind::Clay
+                        ) {
+                            return Some((ux, uy));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn evict_units_from_unwalkable(&mut self) {
         for i in 0..self.units.len() {
             let gx = (self.units[i].x as usize).clamp(0, WORLD_W - 1);
@@ -2231,6 +2274,7 @@ impl World {
             home_timer: 140,
             home_activity: "",
             wood: 0,
+            stone: 0,
             has_boat: false,
             hold_ticks: 0,
             chill_mode: false,
@@ -4535,8 +4579,8 @@ impl World {
                     }
                 }
             } else {
-                // Universal woodcutting: characters without a boat chop down trees to gather wood and build a boat
-                if !self.units[i].has_boat
+                // Universal woodcutting: chop down trees for wood (4 wood -> Wooden Boat, 10 wood -> buildings)
+                if (!self.units[i].has_boat || self.units[i].detour_ticks > 0)
                     && (!self.units[i].agent_controlled || self.units[i].detour_ticks > 0)
                     && ((self.tick_count + u_id as u64) % 4 == 0
                         || self.units[i].action_cooldown == 0)
@@ -4600,7 +4644,7 @@ impl World {
                                 duration: 0.22,
                                 color: [164, 118, 66],
                             });
-                            if self.units[i].wood >= BOAT_WOOD_COST {
+                            if !self.units[i].has_boat && self.units[i].wood >= BOAT_WOOD_COST {
                                 self.units[i].wood -= BOAT_WOOD_COST;
                                 self.units[i].has_boat = true;
                                 self.units[i].detour_ticks = 0;
@@ -4621,6 +4665,96 @@ impl World {
                                 if let Some((nfx, nfy)) = self.find_nearest_forest(gx, gy, 24) {
                                     self.units[i].target_x = nfx as f32 + 0.5;
                                     self.units[i].target_y = nfy as f32 + 0.5;
+                                    self.units[i].detour_ticks = 45;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Universal stone mining: quarry Hills/Ore tiles for personal stone (1 stone -> Wall, 10 stone -> Building)
+                if (!self.units[i].agent_controlled || self.units[i].detour_ticks > 0)
+                    && ((self.tick_count + u_id as u64) % 4 == 2
+                        || self.units[i].action_cooldown == 0)
+                {
+                    let is_stone_tile = |t: TileKind| {
+                        matches!(
+                            t,
+                            TileKind::Hills
+                                | TileKind::CoalOre
+                                | TileKind::IronOre
+                                | TileKind::DiamondOre
+                                | TileKind::RedstoneOre
+                                | TileKind::Obsidian
+                                | TileKind::Clay
+                        )
+                    };
+                    let mut stone_tile: Option<usize> = None;
+                    if is_stone_tile(self.tiles[tidx]) {
+                        stone_tile = Some(tidx);
+                    } else {
+                        for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                            let nx = gx as isize + dx;
+                            let ny = gy as isize + dy;
+                            if nx >= 0
+                                && ny >= 0
+                                && (nx as usize) < WORLD_W
+                                && (ny as usize) < WORLD_H
+                            {
+                                let nidx = (ny as usize) * WORLD_W + (nx as usize);
+                                if is_stone_tile(self.tiles[nidx]) {
+                                    stone_tile = Some(nidx);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(sidx) = stone_tile {
+                        let sx = sidx % WORLD_W;
+                        let sy = sidx / WORLD_W;
+                        let has_pick = self.units[i].inventory.pickaxe_tier() > 0;
+                        let mine_dmg = if has_pick { 3u8 } else { 2u8 };
+                        if self.resource_hp[sidx] == 0 {
+                            self.resource_hp[sidx] = 2;
+                        }
+                        self.resource_hp[sidx] = self.resource_hp[sidx].saturating_sub(mine_dmg);
+                        self.push_attack_anim(AttackAnim {
+                            from_x: self.units[i].x,
+                            from_y: self.units[i].y,
+                            to_x: sx as f32 + 0.5,
+                            to_y: sy as f32 + 0.5,
+                            age: 0.0,
+                            duration: 0.18,
+                            color: [190, 194, 202],
+                            kind: AttackAnimKind::SwordSlash,
+                        });
+                        if self.resource_hp[sidx] == 0 {
+                            self.tiles[sidx] = if self.tiles[sidx] == TileKind::Clay {
+                                TileKind::Sand
+                            } else {
+                                TileKind::Plains
+                            };
+                            let stone_gain = if has_pick { 3u8 } else { 2u8 };
+                            self.units[i].stone = self.units[i].stone.saturating_add(stone_gain);
+                            if let Some(my_k) = kid {
+                                if let Some(k_mut) =
+                                    self.kingdoms.iter_mut().find(|kd| kd.id == my_k && kd.alive)
+                                {
+                                    k_mut.stone += stone_gain as f32;
+                                }
+                            }
+                            self.blasts.push(BlastEffect {
+                                x: sx as f32 + 0.5,
+                                y: sy as f32 + 0.5,
+                                max_radius: 1.2,
+                                age: 0.0,
+                                duration: 0.22,
+                                color: [184, 186, 192],
+                            });
+                            if self.units[i].detour_ticks > 0 && self.units[i].stone < BUILDING_STONE_COST {
+                                if let Some((nsx, nsy)) = self.find_nearest_stone(gx, gy, 24) {
+                                    self.units[i].target_x = nsx as f32 + 0.5;
+                                    self.units[i].target_y = nsy as f32 + 0.5;
                                     self.units[i].detour_ticks = 45;
                                 }
                             }
@@ -6578,163 +6712,26 @@ impl World {
     }
 }
 
-fn try_pay_building_cost(kind: BuildingKind, k: &mut Kingdom, discount: bool) -> bool {
-    // After 90+ ticks without rare ores, allow building with basic stone+wood so LLM plans don't stall.
-    if discount && k.stone + k.wood + k.clay >= 14.0 {
-        let mut rem = 14.0f32;
-        let use_stone = k.stone.min(rem);
-        k.stone -= use_stone;
-        rem -= use_stone;
-        let use_wood = k.wood.min(rem);
-        k.wood -= use_wood;
-        rem -= use_wood;
-        let use_clay = k.clay.min(rem);
-        k.clay -= use_clay;
-        return true;
-    }
-
+fn try_pay_building_cost(kind: BuildingKind, k: &mut Kingdom, _discount: bool) -> bool {
     match kind {
-        BuildingKind::House => {
-            if k.wood >= 10.0 || k.clay >= 8.0 {
-                if k.clay >= 8.0 {
-                    k.clay -= 8.0;
-                } else {
-                    k.wood -= 10.0;
-                }
-                true
-            } else {
-                false
-            }
-        }
         BuildingKind::Wall => {
-            if k.stone >= 6.0 || k.clay >= 6.0 {
-                if k.stone >= 6.0 {
-                    k.stone -= 6.0;
-                } else {
-                    k.clay -= 6.0;
-                }
+            if k.stone >= WALL_STONE_COST as f32 {
+                k.stone -= WALL_STONE_COST as f32;
                 true
             } else {
                 false
             }
         }
-        BuildingKind::Watchtower => {
-            if k.wood >= 8.0 && k.stone >= 6.0 {
-                k.wood -= 8.0;
-                k.stone -= 6.0;
+        BuildingKind::None | BuildingKind::OreDeposit => false,
+        _ => {
+            if k.wood >= BUILDING_WOOD_COST as f32 && k.stone >= BUILDING_STONE_COST as f32 {
+                k.wood -= BUILDING_WOOD_COST as f32;
+                k.stone -= BUILDING_STONE_COST as f32;
                 true
             } else {
                 false
             }
         }
-        BuildingKind::Forge => {
-            if k.stone >= 10.0 && k.iron >= 4.0 {
-                k.stone -= 10.0;
-                k.iron -= 4.0;
-                true
-            } else {
-                false
-            }
-        }
-        BuildingKind::ArcherTower | BuildingKind::RangersHideout => {
-            if k.wood >= 10.0 && k.stone >= 8.0 {
-                k.wood -= 10.0;
-                k.stone -= 8.0;
-                true
-            } else {
-                false
-            }
-        }
-        BuildingKind::MusketeerGarrison => {
-            if k.stone >= 12.0 && k.iron >= 6.0 && k.wood >= 6.0 {
-                k.stone -= 12.0;
-                k.iron -= 6.0;
-                k.wood -= 6.0;
-                true
-            } else {
-                false
-            }
-        }
-        BuildingKind::Barracks | BuildingKind::BarbarianHall => {
-            if k.wood >= 12.0 && k.iron >= 5.0 {
-                k.wood -= 12.0;
-                k.iron -= 5.0;
-                true
-            } else {
-                false
-            }
-        }
-        BuildingKind::HolyOrder => {
-            if k.stone >= 12.0 && (k.gold >= 5.0 || k.iron >= 6.0) {
-                k.stone -= 12.0;
-                if k.gold >= 5.0 {
-                    k.gold -= 5.0;
-                } else {
-                    k.iron -= 6.0;
-                }
-                true
-            } else {
-                false
-            }
-        }
-        BuildingKind::WizardTower | BuildingKind::ArcaneWizard | BuildingKind::SorcererMage => {
-            if k.stone >= 12.0 && (k.glowstone >= 3.0 || k.gold >= 6.0 || k.redstone >= 3.0) {
-                k.stone -= 12.0;
-                if k.glowstone >= 3.0 {
-                    k.glowstone -= 3.0;
-                } else if k.redstone >= 3.0 {
-                    k.redstone -= 3.0;
-                } else {
-                    k.gold -= 6.0;
-                }
-                true
-            } else {
-                false
-            }
-        }
-        BuildingKind::CannonTower | BuildingKind::BigBertha => {
-            if k.stone >= 14.0 && k.iron >= 6.0 && (k.coal >= 4.0 || k.redstone >= 2.0) {
-                k.stone -= 14.0;
-                k.iron -= 6.0;
-                if k.redstone >= 2.0 {
-                    k.redstone -= 2.0;
-                } else {
-                    k.coal -= 4.0;
-                }
-                true
-            } else {
-                false
-            }
-        }
-        BuildingKind::TeslaTower => {
-            if k.iron >= 8.0 && (k.redstone >= 4.0 || k.diamond >= 2.0 || k.gold >= 6.0) {
-                k.iron -= 8.0;
-                if k.redstone >= 4.0 {
-                    k.redstone -= 4.0;
-                } else if k.diamond >= 2.0 {
-                    k.diamond -= 2.0;
-                } else {
-                    k.gold -= 6.0;
-                }
-                true
-            } else {
-                false
-            }
-        }
-        BuildingKind::HealingShrine => {
-            if k.stone >= 10.0 && (k.glowstone >= 2.0 || k.gold >= 4.0) {
-                k.stone -= 10.0;
-                if k.glowstone >= 2.0 {
-                    k.glowstone -= 2.0;
-                } else {
-                    k.gold -= 4.0;
-                }
-                true
-            } else {
-                false
-            }
-        }
-        _ => false,
     }
 }
 

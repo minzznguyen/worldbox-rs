@@ -8,12 +8,11 @@
   let currentWorldId = (
     window.__wbCurrentServerId ||
     params.get("world") ||
-    localStorage.getItem("wb_agent_world_id") ||
-    DEFAULT_WORLD_ID
+    ""
   )
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "") || DEFAULT_WORLD_ID;
+    .replace(/^-+|-+$/g, "");
 
   let apiBase = (
     params.get("api") ||
@@ -549,6 +548,8 @@
       try { supaWs.close(); } catch {}
       supaWs = null;
     }
+    const activeWid = window.__wbCurrentServerId || currentWorldId;
+    if (!activeWid) return;
     try {
       const rtUrl =
         SUPABASE_URL.replace(/^http/, "ws") +
@@ -556,7 +557,8 @@
       supaWs = new WebSocket(rtUrl);
       let ref = 1;
       supaWs.onopen = () => {
-        const wid = window.__wbCurrentServerId || currentWorldId || DEFAULT_WORLD_ID;
+        const wid = window.__wbCurrentServerId || currentWorldId;
+        if (!wid) return;
         supaWs.send(
           JSON.stringify({
             topic: `realtime:public:world:${wid}`,
@@ -613,6 +615,9 @@
     window.__wbCurrentServerId = clean;
     localStorage.setItem("wb_agent_world_id", clean);
     knownAgentIds.clear();
+    lastRoutineSig = "";
+    lastSavedRemoteTick = -1;
+    window.__wbAgentSyncQueue.length = 0;
     if (createIfMissing) {
       await ensureWorldExists(clean, displayName);
     }
@@ -628,6 +633,8 @@
     window.__wbLoadPersistentWorld(pendingId);
   }
 
-  connectSupabaseRealtime();
-  setTimeout(syncLiveAgentsNow, 800);
+  if (window.__wbCurrentServerId || currentWorldId) {
+    connectSupabaseRealtime();
+    setTimeout(syncLiveAgentsNow, 800);
+  }
 })();

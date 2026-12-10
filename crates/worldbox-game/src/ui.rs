@@ -1069,7 +1069,7 @@ pub fn sync_hud(
                         format!("Need {}/{} wood", u.wood, worldbox_core::BOAT_WOOD_COST)
                     };
                     out.push_str(&format!(
-                        "* {} ({})\nLocation: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nBoat: {}  |  Traits: {}\nItems ({}): {}\n",
+                        "* {} ({})\nLocation: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nWood: {}  |  Stone: {}  |  Boat: {}\nTraits: {}\nItems ({}): {}\n",
                         u.name,
                         u.race.name(),
                         loc,
@@ -1077,6 +1077,8 @@ pub fn sync_hud(
                         u.hp,
                         u.max_hp,
                         u.kills,
+                        u.wood,
+                        u.stone,
                         boat_status,
                         u.traits.summary(),
                         u.inventory.item_count(),

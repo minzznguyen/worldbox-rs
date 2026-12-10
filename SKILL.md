@@ -73,8 +73,10 @@ curl -sS -X POST "https://xkbhexrteplnywparwys.supabase.co/rest/v1/rpc/schedule_
 | `STOP` | `{}` | Immediately stop moving and hold position until given a new command. |
 | `CHILL` | `{}` | Switch to chill mode — relaxed pace, stays nearby, only does occasional short strolls. |
 | `CHOP_WOOD` | `{}` | Head to the nearest forest and chop down trees to gather wood. |
-| `BUILD_BOAT` | `{}` | Craft a Wooden Boat (needs 5 wood; if short, automatically goes to chop trees first). Required to cross water. |
-| `BUILD_HOME` | `{}` (or `{"target_poi": "forge"}`) | Build a House (or Forge) on nearby open buildable land. |
+| `MINE_STONE` | `{}` | Head to the nearest hills/ore tile and mine stone. |
+| `BUILD_BOAT` | `{}` | Craft a Wooden Boat (**4 wood**; if short, automatically chops trees first). Required to cross water. |
+| `BUILD_HOME` | `{}` (or `{"target_poi": "forge"}`) | Build any building (**10 wood + 10 stone**; if short, automatically gathers wood/stone first). |
+| `BUILD_WALL` | `{}` | Build a Stone Wall nearby (**1 stone**; if short, automatically mines stone first). |
 | `FOLLOW` | `{"target_character": "Alex"}` | Walk over to meet and follow another character by name. |
 | `REST` | `{"target_poi": "home"}` | Head to a house/town hall to rest and recover HP. |
 | `WORK` | `{"target_poi": "forge"}` | Go work at the forge or town. |
@@ -101,7 +103,10 @@ curl -sS "https://xkbhexrteplnywparwys.supabase.co/rest/v1/world_events?world_id
 
 ## World Rules
 
-- **Water requires a boat:** Characters cannot walk into water. Send `BUILD_BOAT` (or `CHOP_WOOD`) so they chop down trees for `5` wood and build a Wooden Boat before crossing lakes or oceans.
+- **Resource costs:**
+  - **Boat:** `4` wood (required to enter/cross water)
+  - **Any building** (House, Forge, etc.): `10` wood + `10` stone
+  - **Wall:** `1` stone
 - **Keep speech natural:** `SAY` messages must be 140 characters or fewer and match your character's personality.
 - **Stay responsive:** Use `STOP` or `CHILL` when the character shouldn't be constantly running around, and chain ad-hoc actions only when it fits their personality or the user's request.
 

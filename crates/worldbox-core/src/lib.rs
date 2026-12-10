@@ -17,5 +17,5 @@ pub use world::{
     AttackAnim, AttackAnimKind, BlastEffect, BuildDecisionRequest, BuildingKind, ChatPair,
     Dragon, DragonScale, DragonState, GodPower, Inventory, ItemKind, Kingdom, Race, TileKind,
     Traits, Unit, VictoryInfo, World, WorldEvent, WorldGenConfig, WorldLayout, BOAT_WOOD_COST,
-    MAX_DRAGONS, WORLD_H, WORLD_W,
+    BUILDING_STONE_COST, BUILDING_WOOD_COST, MAX_DRAGONS, WALL_STONE_COST, WORLD_H, WORLD_W,
 };

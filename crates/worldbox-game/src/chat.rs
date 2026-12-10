@@ -240,6 +240,7 @@ pub fn poll_world_theme(
     chat.last_quote_by_unit.clear();
     chat.timer = 1.0;
     chat.build_timer = 2.2;
+    persist.known_agents.clear();
     persist.force_next_save = true;
 }
 
