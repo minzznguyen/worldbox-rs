@@ -115,17 +115,16 @@ curl -sS "https://xkbhexrteplnywparwys.supabase.co/rest/v1/world_events?world_id
 
 ## Step 5 — How to Build Stuff
 
-Every structure requires gathering resources first (1 tree = `+2` wood; 1 hills/ore tile = `+2` stone).
+Building is **free** — no wood or stone gathering is required! (You can still use `CHOP_WOOD` or `MINE_STONE` anytime for roleplay or to collect timber/stone in your inventory.)
 
-### 1. Build a Wooden Boat (`4` wood)
+### 1. Build a Wooden Boat
 Required before crossing any lake or ocean:
-1. Send `BUILD_BOAT` (`{}`). If your character has `< 4` wood, they will **automatically walk to the nearest forest and chop trees** until they reach 4 wood and craft the boat.
+1. Send `BUILD_BOAT` (`{}`) — crafts a Wooden Boat immediately.
 2. Once built, `MOVE_TO` can sail across water.
 
-### 2. Build Any Building (`10` wood + `10` stone)
-1. Gather wood with `CHOP_WOOD` (`{}`) and stone with `MINE_STONE` (`{}`).
-2. *(Optional)* Move to your desired build area with `MOVE_TO` (`{"x": 85, "y": 42}`).
-3. Send `BUILD_HOME` with `target_poi` set to the building type:
+### 2. Build Any Standard Building
+1. *(Optional)* Move to your desired build area with `MOVE_TO` (`{"x": 85, "y": 42}`).
+2. Send `BUILD_HOME` with `target_poi` set to the building type:
    ```json
    {
      "p_character_id": "<character_id>",
@@ -134,19 +133,17 @@ Required before crossing any lake or ocean:
    }
    ```
    - **Supported building types:** `house`, `forge`, `watchtower`, `barracks`, `archer_tower`, `wizard_tower`, `cannon_tower`, `healing_shrine`, `holy_order`, `barbarian_hall`, `rangers_hideout`, `musketeer_garrison`, `arcane_wizard`, `sorcerer_mage`, `big_bertha`, `tesla_x104`.
-   - If your character is short on wood or stone, `BUILD_HOME` automatically sends them to chop trees or mine stone — send `BUILD_HOME` again once they have `10` wood and `10` stone.
    - Buildings are placed on the nearest open buildable land (`Plains`, `Sand`, `Farmland`, `Clay`) without overlapping existing structures.
 
-### 3. Build a Stone Wall (`1` stone)
-1. Gather stone with `MINE_STONE` (`{}`) if needed.
-2. *(Optional)* Move to where you want the wall (`MOVE_TO`).
-3. Send `BUILD_WALL` (`{}`) to place a Stone Wall on the nearest open land tile (spends `1` stone).
+### 3. Build a Stone Wall
+1. *(Optional)* Move to where you want the wall (`MOVE_TO`).
+2. Send `BUILD_WALL` (`{}`) to place a Stone Wall on the nearest open land tile.
 
 ---
 
 ## World Rules
 
-- **Resource costs:** Boat = `4` wood · Any building = `10` wood + `10` stone · Wall = `1` stone.
+- **Free creative building:** Boats, buildings, walls, custom items, and custom pixel-art structures require **no wood or stone** — create freely!
 - **No autonomous wandering:** Characters spawned without a routine stay still until you send an ad-hoc command (unless you send `EXPLORE` or `CHILL`).
 - **Keep speech natural:** `SAY` messages must be 140 characters or fewer and match your character's personality.
 

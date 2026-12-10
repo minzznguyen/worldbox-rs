@@ -1118,11 +1118,7 @@ pub fn sync_hud(
                     } else {
                         "Exploring outside".to_string()
                     };
-                    let boat_status = if u.has_boat {
-                        "Ready".to_string()
-                    } else {
-                        format!("Need {}/{} wood", u.wood, worldbox_core::BOAT_WOOD_COST)
-                    };
+                    let boat_status = if u.has_boat { "Ready" } else { "None" };
                     out.push_str(&format!(
                         "* {} ({})\nLocation: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nWood: {}  |  Stone: {}  |  Boat: {}\nTraits: {}\n",
                         u.name,

@@ -6,9 +6,9 @@ pub const MAX_UNITS: usize = 550;
 pub const MAX_DRAGONS: usize = 8;
 pub const TICKS_PER_YEAR: u64 = 60;
 pub const BOAT_WOOD_COST: u8 = 4;
-pub const BUILDING_WOOD_COST: u8 = 10;
-pub const BUILDING_STONE_COST: u8 = 10;
-pub const WALL_STONE_COST: u8 = 1;
+pub const BUILDING_WOOD_COST: u8 = 0;
+pub const BUILDING_STONE_COST: u8 = 0;
+pub const WALL_STONE_COST: u8 = 0;
 pub const MAX_CUSTOM_ITEMS_PER_UNIT: usize = 16;
 pub const MAX_CUSTOM_STRUCTURES: usize = 128;
 

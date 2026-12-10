@@ -9,8 +9,7 @@ use crate::rng::Rng;
 use crate::world::{
     BlastEffect, BuildingKind, CustomItem, CustomStructure, Dragon, DragonScale, DragonState,
     Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit, VictoryInfo, World, WorldEvent,
-    BOAT_WOOD_COST, BUILDING_STONE_COST, BUILDING_WOOD_COST, TICKS_PER_YEAR, WALL_STONE_COST,
-    WORLD_H, WORLD_W,
+    TICKS_PER_YEAR, WORLD_H, WORLD_W,
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
@@ -813,8 +812,7 @@ impl World {
                         self.units[ui].inside_home = None;
                         if self.units[ui].has_boat {
                             custom_log = Some(format!("{} already has a Wooden Boat ready.", ev.character_name));
-                        } else if self.units[ui].wood >= BOAT_WOOD_COST {
-                            self.units[ui].wood -= BOAT_WOOD_COST;
+                        } else {
                             self.units[ui].has_boat = true;
                             let bx = self.units[ui].x;
                             let by = self.units[ui].y;
@@ -827,15 +825,6 @@ impl World {
                                 color: [212, 162, 86],
                             });
                             custom_log = Some(format!("{} built a Wooden Boat!", ev.character_name));
-                        } else if let Some((fx, fy)) = self.find_nearest_forest(ux, uy, 40) {
-                            let u = &mut self.units[ui];
-                            u.target_x = fx as f32 + 0.5;
-                            u.target_y = fy as f32 + 0.5;
-                            u.detour_ticks = 180;
-                            custom_log = Some(format!(
-                                "{} is chopping trees at ({},{}) for wood to build a boat ({}/{} wood).",
-                                ev.character_name, fx, fy, u.wood, BOAT_WOOD_COST
-                            ));
                         }
                     }
                     AgentActionKind::BuildHome => {
@@ -847,149 +836,107 @@ impl World {
                             }
                             _ => BuildingKind::House,
                         };
-                        let cur_wood = self.units[ui].wood;
-                        let cur_stone = self.units[ui].stone;
-                        if cur_wood < BUILDING_WOOD_COST {
-                            if let Some((fx, fy)) = self.find_nearest_forest(ux, uy, 40) {
-                                let u = &mut self.units[ui];
-                                u.target_x = fx as f32 + 0.5;
-                                u.target_y = fy as f32 + 0.5;
-                                u.detour_ticks = 180;
-                            }
-                            custom_log = Some(format!(
-                                "{} needs {}/{} wood and {}/{} stone to build a {} — gathering wood.",
-                                ev.character_name, cur_wood, BUILDING_WOOD_COST, cur_stone, BUILDING_STONE_COST, bkind.name()
-                            ));
-                        } else if cur_stone < BUILDING_STONE_COST {
-                            if let Some((sx, sy)) = self.find_nearest_stone(ux, uy, 40) {
-                                let u = &mut self.units[ui];
-                                u.target_x = sx as f32 + 0.5;
-                                u.target_y = sy as f32 + 0.5;
-                                u.detour_ticks = 180;
-                            }
-                            custom_log = Some(format!(
-                                "{} needs {}/{} wood and {}/{} stone to build a {} — mining stone.",
-                                ev.character_name, cur_wood, BUILDING_WOOD_COST, cur_stone, BUILDING_STONE_COST, bkind.name()
-                            ));
-                        } else {
-                            let mut placed = None;
-                            'search_site: for r in 0..=10isize {
-                                for dy in -r..=r {
-                                    for dx in -r..=r {
-                                        if dx.abs() != r && dy.abs() != r {
-                                            continue;
-                                        }
-                                        let nx = ux as isize + dx;
-                                        let ny = uy as isize + dy;
-                                        if nx >= 2
-                                            && ny >= 2
-                                            && (nx as usize) < WORLD_W - 2
-                                            && (ny as usize) < WORLD_H - 2
+                        let mut placed = None;
+                        'search_site: for r in 0..=10isize {
+                            for dy in -r..=r {
+                                for dx in -r..=r {
+                                    if dx.abs() != r && dy.abs() != r {
+                                        continue;
+                                    }
+                                    let nx = ux as isize + dx;
+                                    let ny = uy as isize + dy;
+                                    if nx >= 2
+                                        && ny >= 2
+                                        && (nx as usize) < WORLD_W - 2
+                                        && (ny as usize) < WORLD_H - 2
+                                    {
+                                        let bx = nx as usize;
+                                        let by = ny as usize;
+                                        let bidx = by * WORLD_W + bx;
+                                        if self.tiles[bidx].is_buildable()
+                                            && self.can_place_building(bx, by, bkind)
                                         {
-                                            let bx = nx as usize;
-                                            let by = ny as usize;
-                                            let bidx = by * WORLD_W + bx;
-                                            if self.tiles[bidx].is_buildable()
-                                                && self.can_place_building(bx, by, bkind)
-                                            {
-                                                if self.try_place_building(bidx, bkind) {
-                                                    placed = Some((bx, by));
-                                                    break 'search_site;
-                                                }
+                                            if self.try_place_building(bidx, bkind) {
+                                                placed = Some((bx, by));
+                                                break 'search_site;
                                             }
                                         }
                                     }
                                 }
                             }
-                            if let Some((bx, by)) = placed {
-                                self.units[ui].wood -= BUILDING_WOOD_COST;
-                                self.units[ui].stone -= BUILDING_STONE_COST;
-                                self.blasts.push(BlastEffect {
-                                    x: bx as f32 + 0.5,
-                                    y: by as f32 + 0.5,
-                                    max_radius: 2.0,
-                                    age: 0.0,
-                                    duration: 0.30,
-                                    color: [255, 224, 96],
-                                });
-                                self.units[ui].target_x = bx as f32 + 0.5;
-                                self.units[ui].target_y = (by as f32 + 1.5).min((WORLD_H - 2) as f32);
-                                self.units[ui].detour_ticks = 60;
-                                custom_log = Some(format!(
-                                    "{} built a {} at ({},{})!",
-                                    ev.character_name,
-                                    bkind.name(),
-                                    bx,
-                                    by
-                                ));
-                            } else {
-                                custom_log = Some(format!(
-                                    "{} could not find open land to build a {} nearby.",
-                                    ev.character_name,
-                                    bkind.name()
-                                ));
-                            }
+                        }
+                        if let Some((bx, by)) = placed {
+                            self.blasts.push(BlastEffect {
+                                x: bx as f32 + 0.5,
+                                y: by as f32 + 0.5,
+                                max_radius: 2.0,
+                                age: 0.0,
+                                duration: 0.30,
+                                color: [255, 224, 96],
+                            });
+                            self.units[ui].target_x = bx as f32 + 0.5;
+                            self.units[ui].target_y = (by as f32 + 1.5).min((WORLD_H - 2) as f32);
+                            self.units[ui].detour_ticks = 60;
+                            custom_log = Some(format!(
+                                "{} built a {} at ({},{})!",
+                                ev.character_name,
+                                bkind.name(),
+                                bx,
+                                by
+                            ));
+                        } else {
+                            custom_log = Some(format!(
+                                "{} could not find open land to build a {} nearby.",
+                                ev.character_name,
+                                bkind.name()
+                            ));
                         }
                     }
                     AgentActionKind::BuildWall => {
                         self.units[ui].hold_ticks = 0;
                         self.units[ui].inside_home = None;
-                        if self.units[ui].stone < WALL_STONE_COST {
-                            if let Some((sx, sy)) = self.find_nearest_stone(ux, uy, 40) {
-                                let u = &mut self.units[ui];
-                                u.target_x = sx as f32 + 0.5;
-                                u.target_y = sy as f32 + 0.5;
-                                u.detour_ticks = 140;
-                            }
-                            custom_log = Some(format!(
-                                "{} needs {} stone to build a Wall — mining stone.",
-                                ev.character_name, WALL_STONE_COST
-                            ));
-                        } else {
-                            let mut placed = None;
-                            'search_wall: for r in 0..=6isize {
-                                for dy in -r..=r {
-                                    for dx in -r..=r {
-                                        if dx.abs() != r && dy.abs() != r {
-                                            continue;
-                                        }
-                                        let nx = ux as isize + dx;
-                                        let ny = uy as isize + dy;
-                                        if nx >= 1
-                                            && ny >= 1
-                                            && (nx as usize) < WORLD_W - 1
-                                            && (ny as usize) < WORLD_H - 1
+                        let mut placed = None;
+                        'search_wall: for r in 0..=6isize {
+                            for dy in -r..=r {
+                                for dx in -r..=r {
+                                    if dx.abs() != r && dy.abs() != r {
+                                        continue;
+                                    }
+                                    let nx = ux as isize + dx;
+                                    let ny = uy as isize + dy;
+                                    if nx >= 1
+                                        && ny >= 1
+                                        && (nx as usize) < WORLD_W - 1
+                                        && (ny as usize) < WORLD_H - 1
+                                    {
+                                        let bx = nx as usize;
+                                        let by = ny as usize;
+                                        let bidx = by * WORLD_W + bx;
+                                        if self.tiles[bidx].is_land_walkable()
+                                            && self.can_place_building(bx, by, BuildingKind::Wall)
                                         {
-                                            let bx = nx as usize;
-                                            let by = ny as usize;
-                                            let bidx = by * WORLD_W + bx;
-                                            if self.tiles[bidx].is_land_walkable()
-                                                && self.can_place_building(bx, by, BuildingKind::Wall)
-                                            {
-                                                if self.try_place_building(bidx, BuildingKind::Wall) {
-                                                    placed = Some((bx, by));
-                                                    break 'search_wall;
-                                                }
+                                            if self.try_place_building(bidx, BuildingKind::Wall) {
+                                                placed = Some((bx, by));
+                                                break 'search_wall;
                                             }
                                         }
                                     }
                                 }
                             }
-                            if let Some((bx, by)) = placed {
-                                self.units[ui].stone -= WALL_STONE_COST;
-                                self.blasts.push(BlastEffect {
-                                    x: bx as f32 + 0.5,
-                                    y: by as f32 + 0.5,
-                                    max_radius: 1.4,
-                                    age: 0.0,
-                                    duration: 0.22,
-                                    color: [200, 204, 212],
-                                });
-                                custom_log = Some(format!(
-                                    "{} built a Stone Wall at ({},{})!",
-                                    ev.character_name, bx, by
-                                ));
-                            }
+                        }
+                        if let Some((bx, by)) = placed {
+                            self.blasts.push(BlastEffect {
+                                x: bx as f32 + 0.5,
+                                y: by as f32 + 0.5,
+                                max_radius: 1.4,
+                                age: 0.0,
+                                duration: 0.22,
+                                color: [200, 204, 212],
+                            });
+                            custom_log = Some(format!(
+                                "{} built a Stone Wall at ({},{})!",
+                                ev.character_name, bx, by
+                            ));
                         }
                     }
                     AgentActionKind::CreateItem => {
@@ -1949,23 +1896,9 @@ mod tests {
         }];
         w.fast_forward_offline(0, 1, 600, &agents, &home_ev);
         assert!(
-            !w.buildings.iter().any(|&b| b == BuildingKind::House),
-            "BUILD_HOME must not place a House without 10 wood + 10 stone"
-        );
-        if let Some(u) = w.units.iter_mut().find(|u| u.name == "Nova") {
-            u.wood = BUILDING_WOOD_COST;
-            u.stone = BUILDING_STONE_COST + WALL_STONE_COST;
-        }
-        w.fast_forward_offline(0, 1, 600, &agents, &home_ev);
-        assert!(
             w.buildings.iter().any(|&b| b == BuildingKind::House),
-            "BUILD_HOME should place a House when character has 10 wood + 10 stone"
+            "BUILD_HOME should place a House immediately with zero wood/stone required"
         );
-        {
-            let u = w.units.iter().find(|u| u.name == "Nova").unwrap();
-            assert_eq!(u.wood, 0);
-            assert_eq!(u.stone, WALL_STONE_COST);
-        }
         let wall_ev = vec![OfflineAdhocSpec {
             character_name: "Nova".into(),
             action: AgentAction {
@@ -1978,9 +1911,8 @@ mod tests {
         w.fast_forward_offline(0, 1, 600, &agents, &wall_ev);
         assert!(
             w.buildings.iter().any(|&b| b == BuildingKind::Wall),
-            "BUILD_WALL should place a Stone Wall for 1 stone"
+            "BUILD_WALL should place a Stone Wall immediately with zero stone required"
         );
-        assert_eq!(w.units.iter().find(|u| u.name == "Nova").unwrap().stone, 0);
 
         // 4. FOLLOW steers Nova toward Alex
         let follow_ev = vec![OfflineAdhocSpec {
