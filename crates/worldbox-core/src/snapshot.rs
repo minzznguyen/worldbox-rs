@@ -2,18 +2,19 @@
 //! + real simulation computation ONLY when timed Ad-hoc events fired while offline.
 
 use crate::agent::{
-    find_walkable_tile, resolve_action_target, ActionTarget, AgentAction, AgentActionKind,
-    RoutineBlock,
+    decode_create_item_spec, decode_create_structure_spec, find_walkable_tile,
+    resolve_action_target, ActionTarget, AgentAction, AgentActionKind, RoutineBlock,
 };
 use crate::rng::Rng;
 use crate::world::{
-    BlastEffect, BuildingKind, Dragon, DragonScale, DragonState, Inventory, ItemKind, Kingdom,
-    Race, TileKind, Traits, Unit, VictoryInfo, World, WorldEvent, BOAT_WOOD_COST,
-    BUILDING_STONE_COST, BUILDING_WOOD_COST, TICKS_PER_YEAR, WALL_STONE_COST, WORLD_H, WORLD_W,
+    BlastEffect, BuildingKind, CustomItem, CustomStructure, Dragon, DragonScale, DragonState,
+    Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit, VictoryInfo, World, WorldEvent,
+    BOAT_WOOD_COST, BUILDING_STONE_COST, BUILDING_WOOD_COST, TICKS_PER_YEAR, WALL_STONE_COST,
+    WORLD_H, WORLD_W,
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 5;
+const SNAPSHOT_VERSION: u8 = 6;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -154,6 +155,16 @@ impl World {
                 | (if u.chill_mode { 2 } else { 0 });
             w.u8(ctrl_flags);
             w.u8(u.stone);
+            let ci_len = u.custom_items.len().min(u8::MAX as usize) as u8;
+            w.u8(ci_len);
+            for item in u.custom_items.iter().take(ci_len as usize) {
+                w.u32(item.id);
+                w.str(&item.name);
+                w.str(&item.category);
+                w.str(&item.description);
+                w.u16(item.qty);
+                w.str(&item.art);
+            }
         }
 
         // Dragons
@@ -201,6 +212,20 @@ impl World {
             w.str(&ev.text);
         }
 
+        // Custom AI-created structures / statues / mascots (v6)
+        w.u32(self.next_custom_id);
+        let cs_len = self.custom_structures.len().min(u16::MAX as usize) as u16;
+        w.u16(cs_len);
+        for cs in self.custom_structures.iter().take(cs_len as usize) {
+            w.u32(cs.id);
+            w.str(&cs.name);
+            w.str(&cs.creator);
+            w.u16(cs.x as u16);
+            w.u16(cs.y as u16);
+            w.u8(cs.footprint);
+            w.str(&cs.art);
+        }
+
         w.into_bytes()
     }
 
@@ -240,7 +265,7 @@ impl World {
         let ver = r.u8()?;
         let sim_speed: u32 = match ver {
             1 => 1,
-            2 | 3 | 4 | 5 => r.u8()? as u32,
+            2 | 3 | 4 | 5 | 6 => r.u8()? as u32,
             other => return Err(format!("Unsupported snapshot version {}", other)),
         };
         let width = r.u16()? as usize;
@@ -383,6 +408,23 @@ impl World {
                 (false, false)
             };
             let stone = if ver >= 5 { r.u8()? } else { 0 };
+            let custom_items = if ver >= 6 {
+                let ci_count = r.u8()? as usize;
+                let mut items = Vec::with_capacity(ci_count);
+                for _ in 0..ci_count {
+                    items.push(CustomItem {
+                        id: r.u32()?,
+                        name: r.str()?,
+                        category: r.str()?,
+                        description: r.str()?,
+                        qty: r.u16()?,
+                        art: r.str()?,
+                    });
+                }
+                items
+            } else {
+                Vec::new()
+            };
 
             units.push(Unit {
                 id,
@@ -416,6 +458,7 @@ impl World {
                 hold_ticks: 0,
                 chill_mode,
                 agent_controlled,
+                custom_items,
             });
         }
 
@@ -486,6 +529,27 @@ impl World {
             events.push(WorldEvent { year, text });
         }
 
+        // Custom structures (v6)
+        let (next_custom_id, custom_structures) = if ver >= 6 {
+            let ncid = r.u32()?;
+            let cs_count = r.u16()? as usize;
+            let mut structs = Vec::with_capacity(cs_count);
+            for _ in 0..cs_count {
+                structs.push(CustomStructure {
+                    id: r.u32()?,
+                    name: r.str()?,
+                    creator: r.str()?,
+                    x: (r.u16()? as usize).min(WORLD_W - 1),
+                    y: (r.u16()? as usize).min(WORLD_H - 1),
+                    footprint: r.u8()?.clamp(1, 3),
+                    art: r.str()?,
+                });
+            }
+            (ncid.max(1), structs)
+        } else {
+            (1, Vec::new())
+        };
+
         let mut world = Self {
             width,
             height,
@@ -503,11 +567,13 @@ impl World {
             blasts: Vec::new(),
             attack_anims: Vec::new(),
             events,
+            custom_structures,
             victory,
             tick_count,
             next_unit_id,
             next_dragon_id,
             next_kingdom_id,
+            next_custom_id,
             rng: Rng::from_state(rng_state),
         };
         world.sanitize_overlapping_buildings();
@@ -923,6 +989,82 @@ impl World {
                                     "{} built a Stone Wall at ({},{})!",
                                     ev.character_name, bx, by
                                 ));
+                            }
+                        }
+                    }
+                    AgentActionKind::CreateItem => {
+                        if let Some((name, category, description, qty, art)) = ev
+                            .action
+                            .topic
+                            .as_deref()
+                            .and_then(decode_create_item_spec)
+                        {
+                            match self.give_custom_item(ui, name.clone(), category, description, qty, art) {
+                                Ok(_) => {
+                                    self.blasts.push(BlastEffect {
+                                        x: self.units[ui].x,
+                                        y: self.units[ui].y,
+                                        max_radius: 1.8,
+                                        age: 0.0,
+                                        duration: 0.3,
+                                        color: [255, 224, 102],
+                                    });
+                                    custom_log = Some(format!(
+                                        "{} crafted {} x{}!",
+                                        ev.character_name, name, qty
+                                    ));
+                                }
+                                Err(err) => {
+                                    custom_log = Some(format!(
+                                        "{} failed to craft {}: {}",
+                                        ev.character_name, name, err
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    AgentActionKind::CreateStructure => {
+                        if let Some((name, footprint, art)) = ev
+                            .action
+                            .topic
+                            .as_deref()
+                            .and_then(decode_create_structure_spec)
+                        {
+                            let (tx, ty) = match &ev.action.target {
+                                Some(ActionTarget::Coords(x, y)) => (*x, *y),
+                                _ => (
+                                    (ux + 2).min(WORLD_W - 3),
+                                    uy.clamp(2, WORLD_H - 3),
+                                ),
+                            };
+                            match self.place_custom_structure(
+                                ev.character_name.clone(),
+                                name.clone(),
+                                tx,
+                                ty,
+                                footprint,
+                                art,
+                            ) {
+                                Ok(_) => {
+                                    self.blasts.push(BlastEffect {
+                                        x: tx as f32 + 0.5,
+                                        y: ty as f32 + 0.5,
+                                        max_radius: 2.6,
+                                        age: 0.0,
+                                        duration: 0.35,
+                                        color: [255, 190, 80],
+                                    });
+                                    custom_log = Some(format!(
+                                        "{} built custom structure '{}' at ({},{})!",
+                                        ev.character_name, name, tx, ty
+                                    ));
+                                }
+                                Err(err) => {
+                                    custom_log = Some(format!(
+                                        "{} failed to build '{}': {}",
+                                        ev.character_name, name, err
+                                    ));
+                                }
                             }
                         }
                     }

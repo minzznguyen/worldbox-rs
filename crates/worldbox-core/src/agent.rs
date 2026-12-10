@@ -25,6 +25,8 @@ pub enum AgentActionKind {
     BuildHome,
     BuildWall,
     Follow,
+    CreateItem,
+    CreateStructure,
 }
 
 impl AgentActionKind {
@@ -44,6 +46,8 @@ impl AgentActionKind {
             Self::BuildHome => "BUILD_HOME",
             Self::BuildWall => "BUILD_WALL",
             Self::Follow => "FOLLOW",
+            Self::CreateItem => "CREATE_ITEM",
+            Self::CreateStructure => "CREATE_STRUCTURE",
         }
     }
 
@@ -63,12 +67,70 @@ impl AgentActionKind {
             "BUILD_HOME" | "BUILD_HOUSE" | "BUILD" | "BUILD_BUILDING" => Ok(Self::BuildHome),
             "BUILD_WALL" | "WALL" => Ok(Self::BuildWall),
             "FOLLOW" | "MEET" | "FIND" | "VISIT" => Ok(Self::Follow),
+            "CREATE_ITEM" | "CRAFT_ITEM" | "MAKE_ITEM" => Ok(Self::CreateItem),
+            "CREATE_STRUCTURE" | "BUILD_CUSTOM" | "CREATE_BUILDING" | "BUILD_STATUE"
+            | "CREATE_MASCOT" => Ok(Self::CreateStructure),
             other => Err(format!(
-                "Unsupported action_type '{}'. Allowed: MOVE_TO, SAY, STOP, CHILL, CHOP_WOOD, MINE_STONE, BUILD_BOAT, BUILD_HOME, BUILD_WALL, FOLLOW, WORK, SOCIALIZE, REST, EXPLORE",
+                "Unsupported action_type '{}'. Allowed: MOVE_TO, SAY, STOP, CHILL, CHOP_WOOD, MINE_STONE, BUILD_BOAT, BUILD_HOME, BUILD_WALL, FOLLOW, CREATE_ITEM, CREATE_STRUCTURE, WORK, SOCIALIZE, REST, EXPLORE",
                 other
             )),
         }
     }
+}
+
+pub fn encode_create_item_spec(
+    name: &str,
+    category: &str,
+    description: &str,
+    qty: u16,
+    art: &str,
+) -> String {
+    let clean = |s: &str| s.replace('\x1f', " ").trim().to_string();
+    format!(
+        "{}\x1f{}\x1f{}\x1f{}\x1f{}",
+        clean(name),
+        clean(category),
+        clean(description),
+        qty.clamp(1, 64),
+        clean(art)
+    )
+}
+
+pub fn decode_create_item_spec(raw: &str) -> Option<(String, String, String, u16, String)> {
+    let mut parts = raw.split('\x1f');
+    let name = parts.next()?.trim().to_string();
+    let category = parts.next().unwrap_or("artifact").trim().to_string();
+    let description = parts.next().unwrap_or("").trim().to_string();
+    let qty = parts
+        .next()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .unwrap_or(1)
+        .clamp(1, 64);
+    let art = parts.next()?.trim().to_string();
+    if name.is_empty() || art.is_empty() {
+        return None;
+    }
+    Some((name, category, description, qty, art))
+}
+
+pub fn encode_create_structure_spec(name: &str, footprint: u8, art: &str) -> String {
+    let clean = |s: &str| s.replace('\x1f', " ").trim().to_string();
+    format!("{}\x1f{}\x1f{}", clean(name), footprint.clamp(1, 3), clean(art))
+}
+
+pub fn decode_create_structure_spec(raw: &str) -> Option<(String, u8, String)> {
+    let mut parts = raw.split('\x1f');
+    let name = parts.next()?.trim().to_string();
+    let footprint = parts
+        .next()
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .unwrap_or(2)
+        .clamp(1, 3);
+    let art = parts.next()?.trim().to_string();
+    if name.is_empty() || art.is_empty() {
+        return None;
+    }
+    Some((name, footprint, art))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +166,24 @@ impl AgentAction {
             if empty {
                 return Err("SAY action requires a non-empty 'message'".to_string());
             }
+        }
+        if self.kind == AgentActionKind::CreateItem {
+            let spec = self
+                .topic
+                .as_deref()
+                .and_then(decode_create_item_spec)
+                .ok_or_else(|| "CREATE_ITEM requires 'name' and 'art' pixel-art expression".to_string())?;
+            crate::pixel_art::validate_creation_art(&spec.4, false)?;
+        }
+        if self.kind == AgentActionKind::CreateStructure {
+            let spec = self
+                .topic
+                .as_deref()
+                .and_then(decode_create_structure_spec)
+                .ok_or_else(|| {
+                    "CREATE_STRUCTURE requires 'name' and 'art' pixel-art expression".to_string()
+                })?;
+            crate::pixel_art::validate_creation_art(&spec.2, true)?;
         }
         if let Some(ActionTarget::Coords(x, y)) = &self.target {
             if *x >= WORLD_W || *y >= WORLD_H {

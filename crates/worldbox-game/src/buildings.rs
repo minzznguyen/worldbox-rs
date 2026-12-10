@@ -931,3 +931,114 @@ pub fn sync_building_sprites(
         }
     }
 }
+
+#[derive(Resource, Default)]
+pub struct CustomStructurePool {
+    /// custom_structure.id -> (art_expr, root_entity, x, y, footprint)
+    pub map: HashMap<u32, (String, Entity, usize, usize, u8)>,
+    /// art_expr -> cached crisp nearest-neighbor Bevy texture
+    pub image_cache: HashMap<String, Handle<Image>>,
+}
+
+/// Decodes a compact math-expression pixel-art string into a crisp nearest-neighbor Bevy `Image`.
+pub fn pixel_art_to_image(
+    images: &mut Assets<Image>,
+    expr: &str,
+    max_dim: usize,
+) -> Option<Handle<Image>> {
+    let art = worldbox_core::parse_pixel_art(expr, max_dim).ok()?;
+    Some(make_rgba_image(images, art.width, art.height, art.pixels))
+}
+
+/// Renders all AI-created custom structures, houses, statues, and pixelated mascots directly on the map.
+pub fn sync_custom_structures(
+    mut commands: Commands,
+    sandbox: Res<SandboxRes>,
+    mut images: ResMut<Assets<Image>>,
+    mut pool: ResMut<CustomStructurePool>,
+) {
+    let world = &sandbox.world;
+    let alive_ids: HashSet<u32> = world.custom_structures.iter().map(|s| s.id).collect();
+
+    // Despawn removed structures or structures whose art/position changed
+    let mut to_remove = Vec::new();
+    for (&id, (cached_art, entity, cx, cy, cfp)) in &pool.map {
+        let still_same = world.custom_structures.iter().any(|s| {
+            s.id == id && s.art == *cached_art && s.x == *cx && s.y == *cy && s.footprint == *cfp
+        });
+        if !alive_ids.contains(&id) || !still_same {
+            commands.entity(*entity).despawn_recursive();
+            to_remove.push(id);
+        }
+    }
+    for id in to_remove {
+        pool.map.remove(&id);
+    }
+
+    for cs in &world.custom_structures {
+        if pool.map.contains_key(&cs.id) {
+            continue;
+        }
+        let img = if let Some(h) = pool.image_cache.get(&cs.art) {
+            h.clone()
+        } else if let Some(h) =
+            pixel_art_to_image(&mut images, &cs.art, worldbox_core::MAX_STRUCT_ART_DIM)
+        {
+            pool.image_cache.insert(cs.art.clone(), h.clone());
+            h
+        } else {
+            continue;
+        };
+
+        let dim = match cs.footprint {
+            1 => 18.0,
+            2 => 30.0,
+            _ => 42.0,
+        };
+        let base = tile_to_world_pos(cs.x as f32 + 0.5, cs.y as f32 + 0.5);
+        let center = base + Vec2::new(0.0, dim * 0.28);
+        let z = 1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5;
+
+        let root = commands
+            .spawn((
+                Transform::from_xyz(center.x, center.y, z),
+                Visibility::Visible,
+            ))
+            .with_children(|parent| {
+                parent.spawn((
+                    Sprite {
+                        image: img,
+                        custom_size: Some(Vec2::splat(dim)),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 0.0, 0.0),
+                ));
+                if !cs.name.is_empty() {
+                    let char_count = cs.name.chars().count().clamp(2, 22) as f32;
+                    let pill_w = (char_count * 3.8 + 8.0).max(24.0);
+                    let label_y = dim * 0.5 + 6.5;
+                    parent.spawn((
+                        Sprite {
+                            color: Color::srgba(0.11, 0.12, 0.15, 0.80),
+                            custom_size: Some(Vec2::new(pill_w, 8.5)),
+                            ..default()
+                        },
+                        Transform::from_xyz(0.0, label_y, 0.05),
+                    ));
+                    parent.spawn((
+                        Text2d::new(cs.name.clone()),
+                        TextFont {
+                            font_size: 13.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.99, 0.90, 0.65)),
+                        Transform::from_xyz(0.0, label_y + 0.2, 0.06).with_scale(Vec3::splat(0.42)),
+                    ));
+                }
+            })
+            .id();
+
+        pool.map
+            .insert(cs.id, (cs.art.clone(), root, cs.x, cs.y, cs.footprint));
+    }
+}

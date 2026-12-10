@@ -9,6 +9,8 @@ pub const BOAT_WOOD_COST: u8 = 4;
 pub const BUILDING_WOOD_COST: u8 = 10;
 pub const BUILDING_STONE_COST: u8 = 10;
 pub const WALL_STONE_COST: u8 = 1;
+pub const MAX_CUSTOM_ITEMS_PER_UNIT: usize = 16;
+pub const MAX_CUSTOM_STRUCTURES: usize = 128;
 
 const DRAGON_NAMES: &[&str] = &[
     "Ignis",
@@ -732,6 +734,27 @@ impl Traits {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomItem {
+    pub id: u32,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub qty: u16,
+    pub art: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomStructure {
+    pub id: u32,
+    pub name: String,
+    pub creator: String,
+    pub x: usize,
+    pub y: usize,
+    pub footprint: u8,
+    pub art: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Unit {
     pub id: u32,
@@ -765,6 +788,7 @@ pub struct Unit {
     pub hold_ticks: u16,
     pub chill_mode: bool,
     pub agent_controlled: bool,
+    pub custom_items: Vec<CustomItem>,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -1234,11 +1258,13 @@ pub struct World {
     pub blasts: Vec<BlastEffect>,
     pub attack_anims: Vec<AttackAnim>,
     pub events: Vec<WorldEvent>,
+    pub custom_structures: Vec<CustomStructure>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
     pub(crate) next_unit_id: u32,
     pub(crate) next_dragon_id: u32,
     pub(crate) next_kingdom_id: u32,
+    pub(crate) next_custom_id: u32,
     pub(crate) rng: Rng,
 }
 
@@ -1406,11 +1432,13 @@ impl World {
             blasts: Vec::new(),
             attack_anims: Vec::new(),
             events: Vec::new(),
+            custom_structures: Vec::new(),
             victory: None,
             tick_count: 0,
             next_unit_id: 1,
             next_dragon_id: 1,
             next_kingdom_id: 1,
+            next_custom_id: 1,
             rng,
         };
 
@@ -2279,8 +2307,147 @@ impl World {
             hold_ticks: 0,
             chill_mode: false,
             agent_controlled: false,
+            custom_items: Vec::new(),
         });
         Some(id)
+    }
+
+    /// Crafts or stacks an AI-designed pixel-art custom item into a unit's Minecraft-style inventory grid.
+    pub fn give_custom_item(
+        &mut self,
+        unit_idx: usize,
+        name: String,
+        category: String,
+        description: String,
+        qty: u16,
+        art: String,
+    ) -> Result<u32, String> {
+        let clean_name: String = name.trim().chars().take(32).collect();
+        if clean_name.is_empty() {
+            return Err("Custom item requires a non-empty 'name'".to_string());
+        }
+        let clean_cat: String = {
+            let c = category.trim().to_ascii_lowercase();
+            match c.as_str() {
+                "tool" | "weapon" | "armor" | "food" | "decor" | "artifact" | "mascot" => c,
+                _ => "artifact".to_string(),
+            }
+        };
+        let clean_desc: String = description.trim().chars().take(120).collect();
+        let clean_art = art.trim().to_string();
+        crate::pixel_art::validate_creation_art(&clean_art, false)?;
+        let add_qty = qty.clamp(1, 64);
+
+        if unit_idx >= self.units.len() {
+            return Err("Unit not found".to_string());
+        }
+
+        if let Some(existing) = self.units[unit_idx]
+            .custom_items
+            .iter_mut()
+            .find(|it| it.name.eq_ignore_ascii_case(&clean_name))
+        {
+            existing.qty = existing.qty.saturating_add(add_qty).min(64);
+            existing.art = clean_art;
+            if !clean_desc.is_empty() {
+                existing.description = clean_desc;
+            }
+            existing.category = clean_cat;
+            return Ok(existing.id);
+        }
+
+        if self.units[unit_idx].custom_items.len() >= MAX_CUSTOM_ITEMS_PER_UNIT {
+            return Err(format!(
+                "Inventory full (max {} custom item slots)",
+                MAX_CUSTOM_ITEMS_PER_UNIT
+            ));
+        }
+
+        let id = self.next_custom_id;
+        self.next_custom_id = self.next_custom_id.saturating_add(1);
+        self.units[unit_idx].custom_items.push(CustomItem {
+            id,
+            name: clean_name,
+            category: clean_cat,
+            description: clean_desc,
+            qty: add_qty,
+            art: clean_art,
+        });
+        Ok(id)
+    }
+
+    /// Places or updates an AI-designed pixel-art structure, house, statue, or mascot on the world map.
+    pub fn place_custom_structure(
+        &mut self,
+        creator: String,
+        name: String,
+        raw_x: usize,
+        raw_y: usize,
+        footprint: u8,
+        art: String,
+    ) -> Result<u32, String> {
+        let clean_name: String = name.trim().chars().take(36).collect();
+        if clean_name.is_empty() {
+            return Err("Custom structure requires a non-empty 'name'".to_string());
+        }
+        let clean_creator: String = creator.trim().chars().take(32).collect();
+        let clean_art = art.trim().to_string();
+        crate::pixel_art::validate_creation_art(&clean_art, true)?;
+        let fp = footprint.clamp(1, 3);
+
+        // Ensure valid passable dry land tile (auto-nudge to nearest land if requested tile is water/mountain)
+        let cx = raw_x.clamp(2, WORLD_W - 3);
+        let cy = raw_y.clamp(2, WORLD_H - 3);
+        let (x, y) = if self.tile(cx, cy).is_land_walkable() {
+            (cx, cy)
+        } else {
+            let mut found = None;
+            'search: for r in 1..=16isize {
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let nx = (cx as isize + dx).clamp(2, (WORLD_W - 3) as isize) as usize;
+                        let ny = (cy as isize + dy).clamp(2, (WORLD_H - 3) as isize) as usize;
+                        if self.tile(nx, ny).is_land_walkable() {
+                            found = Some((nx, ny));
+                            break 'search;
+                        }
+                    }
+                }
+            }
+            found.ok_or_else(|| "No walkable dry land available near target coordinates".to_string())?
+        };
+
+        // Allow same creator to update/move their own named structure
+        if let Some(existing) = self.custom_structures.iter_mut().find(|s| {
+            s.creator.eq_ignore_ascii_case(&clean_creator)
+                && s.name.eq_ignore_ascii_case(&clean_name)
+        }) {
+            existing.x = x;
+            existing.y = y;
+            existing.footprint = fp;
+            existing.art = clean_art;
+            return Ok(existing.id);
+        }
+
+        if self.custom_structures.len() >= MAX_CUSTOM_STRUCTURES {
+            return Err(format!(
+                "World reached maximum of {} custom structures",
+                MAX_CUSTOM_STRUCTURES
+            ));
+        }
+
+        let id = self.next_custom_id;
+        self.next_custom_id = self.next_custom_id.saturating_add(1);
+        self.custom_structures.push(CustomStructure {
+            id,
+            name: clean_name,
+            creator: clean_creator,
+            x,
+            y,
+            footprint: fp,
+            art: clean_art,
+        });
+        Ok(id)
     }
 
     /// Apply any WorldBox God Power at tile coordinates (cx, cy) with given brush radius.

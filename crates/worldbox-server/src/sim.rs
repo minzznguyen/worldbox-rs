@@ -827,10 +827,43 @@ pub fn action_from_json(action_type: &str, params: &Value) -> Result<AgentAction
         .get("message")
         .and_then(Value::as_str)
         .map(|s| s.to_string());
-    let topic = params
-        .get("topic")
-        .and_then(Value::as_str)
-        .map(|s| s.to_string());
+    let topic = match kind {
+        AgentActionKind::CreateItem => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let category = params
+                .get("category")
+                .and_then(Value::as_str)
+                .unwrap_or("artifact");
+            let description = params
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let qty = params.get("qty").and_then(Value::as_u64).unwrap_or(1) as u16;
+            let art = params.get("art").and_then(Value::as_str).unwrap_or("");
+            Some(worldbox_core::encode_create_item_spec(
+                name,
+                category,
+                description,
+                qty,
+                art,
+            ))
+        }
+        AgentActionKind::CreateStructure => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let footprint = params
+                .get("footprint")
+                .and_then(Value::as_u64)
+                .unwrap_or(2) as u8;
+            let art = params.get("art").and_then(Value::as_str).unwrap_or("");
+            Some(worldbox_core::encode_create_structure_spec(
+                name, footprint, art,
+            ))
+        }
+        _ => params
+            .get("topic")
+            .and_then(Value::as_str)
+            .map(|s| s.to_string()),
+    };
 
     let action = AgentAction {
         kind,

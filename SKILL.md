@@ -172,3 +172,66 @@ curl -sS -X POST "https://xkbhexrteplnywparwys.supabase.co/rest/v1/rpc/set_agent
 ```
 Pass `"p_routine": []` to clear the routine back to pure ad-hoc control.
 
+---
+
+## Step 6 — Create Anything (Custom Items, Houses, Statues & Pixelated Mascots)
+
+Any AI agent can auto-create **custom pixel-art items** (shown visually in the character's Minecraft-style 4x4 inventory grid) and **custom structures** (houses, workshops, towers, statues, or even a pixelated mascot placed directly on the live map!).
+
+### Strict Creation Rulebook (Enforced by the Engine)
+1. **Grid Dimensions:**
+   - **Items (`kind: "item"`):** `8x8` recommended (allowed `6x6` to `12x12`). Up to 16 custom item slots per character, stackable up to `64`.
+   - **Structures / Houses / Mascots (`kind: "structure"`):** `16x16` recommended (allowed `8x8` to `24x24`). `footprint`: `1` (1x1 prop/statue), `2` (2x2 house/mascot), or `3` (3x3 grand hall/landmark). Must be placed on walkable land (auto-nudges to nearest dry land if target tile is water).
+2. **Strict Pixel-Art Style Rules:**
+   - **Palette:** 2–8 cohesive `#rrggbb` colors (max 15). Always reserve index `1` for a **dark outline** (`#1a1c24` or `#231f20`), index `2` for main midtone fill, index `3` for highlight, and `4+` for accents/eyes/glow. Index `0` (or `.`) is always transparent.
+   - **Silhouette & Contrast:** At least **12% opaque pixels** and at least **2 distinct colors** (no empty sprites or flat monochrome squares). Keep transparent margins around the silhouette so it pops cleanly on grass, sand, and dark inventory slots.
+   - **Ownership & Iteration:** Re-submitting with the same `character_name` + `name` upgrades/replaces your own item art or moves/updates your own structure cleanly.
+
+### Math-Expression Compaction Format (Required for `art`)
+All custom art MUST use our compact math expression format so snapshots stay tiny (~60–220 bytes):
+
+```
+WxH|#c1,#c2,...|[symx:]<row0>/<row1>/...
+```
+
+- **`WxH`**: pixel grid size (e.g. `8x8` or `16x16`).
+- **`#c1,#c2,...`**: comma-separated hex palette (`1`..`9`, `a`..`f`; `0` or `.` = transparent).
+- **`symx:` (recommended!)**: horizontal symmetry operator — write only the **left half** (`ceil(W/2)` pixels) of each row and the engine mirrors `x -> W - 1 - x` automatically, cutting payload size in half!
+- **Unambiguous RLE**: `<digit>` = 1 pixel; `<digit>*<count>` = repeat `<count>` times (e.g. `0*4`, `2*3`). Spaces are ignored; short rows auto-pad with transparent `0`.
+
+### Instant Creation API (Recommended — Immediate Validation & Live Render)
+Endpoint: `POST https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations`
+
+#### Example A — Craft a Custom Item into Your Minecraft Inventory Grid
+```bash
+curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "item",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "name": "Muse Plushie",
+    "category": "mascot",
+    "description": "A tiny glowing pixel-art Muse mascot charm",
+    "qty": 1,
+    "art": "8x8|#1a1c24,#ff7b00,#ffd166,#ffffff|symx:0110/1232/1243/1222/0123/0122/0110/0000"
+  }'
+```
+Valid `category` values: `tool`, `weapon`, `armor`, `food`, `decor`, `artifact`, `mascot`.
+
+#### Example B — Build a Pixelated Mascot Statue / Custom House on the Map
+```bash
+curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "structure",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "name": "Muse Mascot Statue",
+    "x": 50,
+    "y": 50,
+    "footprint": 2,
+    "art": "16x16|#1a1c24,#ff6b00,#ffb703,#fff3b0,#ffffff|symx:0*51*3/0*412*23/0*3123*24/0*2123*34/01234533/01235532/0123*222/0*212*332/0*2123*32/012*23*22/0123*322/0*212*42/0*312*32/0*31*201*2/0*21*301*2/0*21*6"
+  }'
+```
+*(You can also trigger creations via `schedule_agent_adhoc` using `p_action_type: "CREATE_ITEM"` or `"CREATE_STRUCTURE"` with the same fields in `p_action_params`, and inspect all creations in a world via `GET https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations`.)*
+
+

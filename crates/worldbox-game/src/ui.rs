@@ -1,5 +1,11 @@
+use std::collections::HashMap;
+
 use bevy::prelude::*;
-use worldbox_core::{BuildingKind, GodPower, World};
+use worldbox_core::{
+    BuildingKind, GodPower, ItemKind, World, ART_APPLE, ART_ARMOR, ART_BOAT, ART_BOW,
+    ART_FALLBACK_ITEM, ART_PICKAXE, ART_SHIELD, ART_STONE, ART_SWORD, ART_TORCH, ART_WOOD,
+    MAX_ITEM_ART_DIM,
+};
 
 use crate::chat::ChatRes;
 use crate::{CameraCommand, PowerTab, SandboxRes};
@@ -16,6 +22,10 @@ const TEXT_ACCENT: Color = Color::srgb(0.980, 0.980, 0.980); // crisp title
 const TEXT_MAIN: Color = Color::srgb(0.965, 0.968, 0.975); // bright foreground
 const TEXT_MUTED: Color = Color::srgb(0.75, 0.77, 0.80); // readable muted gray
 const TEXT_DARK: Color = Color::srgb(0.11, 0.115, 0.125); // dark text on white active buttons
+
+const MC_SLOT_BG: Color = Color::srgba(0.115, 0.122, 0.142, 0.96);
+const MC_SLOT_BORDER: Color = Color::srgba(0.34, 0.36, 0.42, 0.95);
+const MC_SLOT_ACTIVE_BORDER: Color = Color::srgb(1.0, 0.82, 0.36);
 
 #[derive(Component)]
 pub struct HudStatsText;
@@ -43,6 +53,27 @@ pub struct InspectorActionBtn;
 
 #[derive(Component)]
 pub struct InspectorActionBtnText;
+
+#[derive(Component)]
+pub struct MinecraftInvPanel;
+
+#[derive(Component)]
+pub struct MinecraftInvSlot(pub usize);
+
+#[derive(Component)]
+pub struct MinecraftInvSlotIcon(pub usize);
+
+#[derive(Component)]
+pub struct MinecraftInvSlotQty(pub usize);
+
+#[derive(Component)]
+pub struct MinecraftInvCaption;
+
+#[derive(Resource, Default)]
+pub struct InventoryUiRes {
+    pub selected_slot: usize,
+    pub icon_cache: HashMap<String, Handle<Image>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiSection {
@@ -293,6 +324,89 @@ pub fn setup_ui(mut commands: Commands) {
                         },
                         TextColor(TEXT_MAIN),
                     ));
+                    // Minecraft-style 4x4 visual item grid (visible when inspecting a unit)
+                    insp.spawn((
+                        MinecraftInvPanel,
+                        Node {
+                            display: Display::None,
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(5.0),
+                            margin: UiRect::top(Val::Px(4.0)),
+                            ..default()
+                        },
+                    ))
+                    .with_children(|inv| {
+                        inv.spawn((
+                            Text::new("INVENTORY"),
+                            TextFont {
+                                font_size: 10.5,
+                                ..default()
+                            },
+                            TextColor(TEXT_MUTED),
+                        ));
+                        inv.spawn(Node {
+                            display: Display::Grid,
+                            grid_template_columns: RepeatedGridTrack::px(4, 48.0),
+                            row_gap: Val::Px(4.0),
+                            column_gap: Val::Px(4.0),
+                            ..default()
+                        })
+                        .with_children(|grid| {
+                            for idx in 0..16usize {
+                                grid.spawn((
+                                    Button,
+                                    MinecraftInvSlot(idx),
+                                    Node {
+                                        width: Val::Px(48.0),
+                                        height: Val::Px(48.0),
+                                        border: UiRect::all(Val::Px(1.5)),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    },
+                                    BackgroundColor(MC_SLOT_BG),
+                                    BorderColor(MC_SLOT_BORDER),
+                                    BorderRadius::all(Val::Px(4.0)),
+                                ))
+                                .with_children(|slot| {
+                                    slot.spawn((
+                                        MinecraftInvSlotIcon(idx),
+                                        ImageNode::default(),
+                                        Node {
+                                            width: Val::Px(32.0),
+                                            height: Val::Px(32.0),
+                                            ..default()
+                                        },
+                                        Visibility::Hidden,
+                                    ));
+                                    slot.spawn((
+                                        MinecraftInvSlotQty(idx),
+                                        Text::new(""),
+                                        TextFont {
+                                            font_size: 10.5,
+                                            ..default()
+                                        },
+                                        TextColor(TEXT_MAIN),
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            right: Val::Px(3.0),
+                                            bottom: Val::Px(1.0),
+                                            ..default()
+                                        },
+                                    ));
+                                });
+                            }
+                        });
+                        inv.spawn((
+                            MinecraftInvCaption,
+                            Text::new(""),
+                            TextFont {
+                                font_size: 11.0,
+                                ..default()
+                            },
+                            TextColor(TEXT_MUTED),
+                        ));
+                    });
                     spawn_inspector_action_btn(
                         insp,
                         "Inspect Resident",
@@ -1010,7 +1124,7 @@ pub fn sync_hud(
                         format!("Need {}/{} wood", u.wood, worldbox_core::BOAT_WOOD_COST)
                     };
                     out.push_str(&format!(
-                        "* {} ({})\nLocation: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nWood: {}  |  Stone: {}  |  Boat: {}\nTraits: {}\nItems ({}): {}\n",
+                        "* {} ({})\nLocation: {}\nAge: {}y  |  HP: {:.0}/{:.0}  |  Kills: {}\nWood: {}  |  Stone: {}  |  Boat: {}\nTraits: {}\n",
                         u.name,
                         u.race.name(),
                         loc,
@@ -1021,9 +1135,7 @@ pub fn sync_hud(
                         u.wood,
                         u.stone,
                         boat_status,
-                        u.traits.summary(),
-                        u.inventory.item_count(),
-                        u.inventory.summary()
+                        u.traits.summary()
                     ));
                     if let Some(quote) = chat.last_quote_by_unit.get(&u.id) {
                         out.push_str(&format!("Last said: \"{}\"\n", quote));
@@ -1290,5 +1402,192 @@ pub fn sync_zoom_label(
     if let Ok(mut t) = q.get_single_mut() {
         let pct = (100.0 / sandbox.zoom_scale.max(0.05)).round() as u32;
         **t = format!("{}%", pct);
+    }
+}
+
+fn item_kind_art(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::WoodenSword
+        | ItemKind::StoneSword
+        | ItemKind::IronSword
+        | ItemKind::DiamondSword => ART_SWORD,
+        ItemKind::Bow => ART_BOW,
+        ItemKind::WoodenPickaxe | ItemKind::IronPickaxe | ItemKind::DiamondPickaxe => ART_PICKAXE,
+        ItemKind::Shield => ART_SHIELD,
+        ItemKind::LeatherArmor | ItemKind::IronArmor | ItemKind::DiamondArmor => ART_ARMOR,
+        ItemKind::Torch => ART_TORCH,
+        ItemKind::Bread | ItemKind::GoldenApple => ART_APPLE,
+        _ => ART_FALLBACK_ITEM,
+    }
+}
+
+/// Populates the Inspector's Minecraft-style 4x4 visual inventory grid for the selected unit,
+/// rendering crisp pixel-art icons for Wood, Stone, Boat, gear, and all AI-created custom items.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn sync_minecraft_inventory(
+    sandbox: Res<SandboxRes>,
+    mut images: ResMut<Assets<Image>>,
+    mut inv_ui: ResMut<InventoryUiRes>,
+    mut panel_q: Query<&mut Node, With<MinecraftInvPanel>>,
+    mut slot_q: Query<(&MinecraftInvSlot, &Interaction, &mut BorderColor)>,
+    mut icon_q: Query<(&MinecraftInvSlotIcon, &mut ImageNode, &mut Visibility)>,
+    mut qty_q: Query<(&MinecraftInvSlotQty, &mut Text), Without<MinecraftInvCaption>>,
+    mut cap_q: Query<&mut Text, With<MinecraftInvCaption>>,
+) {
+    let unit = sandbox
+        .selected_unit
+        .and_then(|uid| sandbox.world.units.iter().find(|u| u.id == uid));
+
+    let Ok(mut panel_node) = panel_q.get_single_mut() else {
+        return;
+    };
+
+    let Some(u) = unit else {
+        panel_node.display = Display::None;
+        return;
+    };
+    panel_node.display = Display::Flex;
+
+    struct SlotEntry {
+        name: String,
+        category: String,
+        description: String,
+        qty: u16,
+        art: String,
+    }
+
+    let mut entries: Vec<SlotEntry> = Vec::with_capacity(16);
+    if u.wood > 0 {
+        entries.push(SlotEntry {
+            name: "Wood".to_string(),
+            category: "resource".to_string(),
+            description: "Timber for boats (4) & buildings (10)".to_string(),
+            qty: u.wood as u16,
+            art: ART_WOOD.to_string(),
+        });
+    }
+    if u.stone > 0 {
+        entries.push(SlotEntry {
+            name: "Stone".to_string(),
+            category: "resource".to_string(),
+            description: "Stone for walls (1) & buildings (10)".to_string(),
+            qty: u.stone as u16,
+            art: ART_STONE.to_string(),
+        });
+    }
+    if u.has_boat {
+        entries.push(SlotEntry {
+            name: "Wooden Boat".to_string(),
+            category: "vehicle".to_string(),
+            description: "Sails across shallow & deep water".to_string(),
+            qty: 1,
+            art: ART_BOAT.to_string(),
+        });
+    }
+    for opt in [
+        u.inventory.weapon,
+        u.inventory.armor,
+        u.inventory.tool,
+        u.inventory.offhand,
+        u.inventory.utility,
+        u.inventory.consumable,
+    ] {
+        if let Some(kind) = opt {
+            if entries.len() >= 16 {
+                break;
+            }
+            entries.push(SlotEntry {
+                name: kind.name().to_string(),
+                category: "gear".to_string(),
+                description: "Equipped survival gear".to_string(),
+                qty: 1,
+                art: item_kind_art(kind).to_string(),
+            });
+        }
+    }
+    for ci in &u.custom_items {
+        if entries.len() >= 16 {
+            break;
+        }
+        entries.push(SlotEntry {
+            name: ci.name.clone(),
+            category: ci.category.clone(),
+            description: ci.description.clone(),
+            qty: ci.qty,
+            art: ci.art.clone(),
+        });
+    }
+
+    // Track hover / click selection
+    let mut hovered_slot = None;
+    for (slot, interaction, _) in slot_q.iter() {
+        match *interaction {
+            Interaction::Pressed => inv_ui.selected_slot = slot.0,
+            Interaction::Hovered => hovered_slot = Some(slot.0),
+            Interaction::None => {}
+        }
+    }
+    if inv_ui.selected_slot >= entries.len() && !entries.is_empty() {
+        inv_ui.selected_slot = 0;
+    }
+    let active_idx = hovered_slot.unwrap_or(inv_ui.selected_slot);
+
+    for (slot, interaction, mut border) in slot_q.iter_mut() {
+        let is_selected = slot.0 == active_idx && slot.0 < entries.len();
+        border.0 = if is_selected || *interaction == Interaction::Hovered {
+            MC_SLOT_ACTIVE_BORDER
+        } else {
+            MC_SLOT_BORDER
+        };
+    }
+
+    for (icon_slot, mut img_node, mut vis) in icon_q.iter_mut() {
+        if let Some(entry) = entries.get(icon_slot.0) {
+            let handle = if let Some(h) = inv_ui.icon_cache.get(&entry.art) {
+                h.clone()
+            } else if let Some(h) =
+                crate::buildings::pixel_art_to_image(&mut images, &entry.art, MAX_ITEM_ART_DIM)
+            {
+                inv_ui.icon_cache.insert(entry.art.clone(), h.clone());
+                h
+            } else if let Some(h) =
+                crate::buildings::pixel_art_to_image(&mut images, ART_FALLBACK_ITEM, MAX_ITEM_ART_DIM)
+            {
+                inv_ui.icon_cache.insert(entry.art.clone(), h.clone());
+                h
+            } else {
+                continue;
+            };
+            img_node.image = handle;
+            *vis = Visibility::Inherited;
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+
+    for (qty_slot, mut txt) in qty_q.iter_mut() {
+        if let Some(entry) = entries.get(qty_slot.0) {
+            **txt = if entry.qty > 1 {
+                entry.qty.to_string()
+            } else {
+                String::new()
+            };
+        } else {
+            **txt = String::new();
+        }
+    }
+
+    if let Ok(mut cap) = cap_q.get_single_mut() {
+        if let Some(entry) = entries.get(active_idx) {
+            if entry.description.is_empty() {
+                **cap = format!("{} ({}) x{}", entry.name, entry.category, entry.qty);
+            } else {
+                **cap = format!("{} — {}", entry.name, entry.description);
+            }
+        } else if entries.is_empty() {
+            **cap = "Empty — chop wood, mine stone, or craft custom items".to_string();
+        } else {
+            **cap = "Hover or click a slot to inspect".to_string();
+        }
     }
 }

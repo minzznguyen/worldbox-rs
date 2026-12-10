@@ -149,6 +149,8 @@ fn main() {
         .init_resource::<SandboxRes>()
         .init_resource::<chat::ChatRes>()
         .init_resource::<persist::PersistRes>()
+        .init_resource::<buildings::CustomStructurePool>()
+        .init_resource::<ui::InventoryUiRes>()
         .add_systems(
             Startup,
             (
@@ -176,11 +178,13 @@ fn main() {
                 chat::drive_civilian_chat,
                 render::update_world_texture,
                 buildings::sync_building_sprites,
+                buildings::sync_custom_structures,
                 sprites::sync_unit_sprites,
                 dragons::sync_dragon_sprites,
                 render::draw_effects_and_gizmos,
                 chat::position_floating_bubble,
                 ui::sync_hud,
+                ui::sync_minecraft_inventory,
                 ui::sync_zoom_label,
             )
                 .chain(),

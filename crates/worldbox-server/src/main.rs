@@ -156,6 +156,10 @@ fn build_router(state: AppState) -> Router {
             get(character_schedule_handler),
         )
         .route("/api/worlds/:world_id/events", get(world_events_handler))
+        .route(
+            "/api/worlds/:world_id/creations",
+            get(list_creations_handler).post(create_creation_handler),
+        )
         .route("/ws/worlds/:world_id", get(ws_world_handler))
         .route("/api/chat", post(chat_proxy_handler))
         .route("/api/build_decision", post(build_decision_proxy_handler))
@@ -583,6 +587,197 @@ async fn world_events_handler(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(json!({ "world_id": wid, "events": events })))
+}
+
+#[derive(Deserialize)]
+struct CreateCreationReq {
+    /// "item" or "structure"
+    kind: String,
+    /// Character name (creator / item owner)
+    character_name: String,
+    name: String,
+    /// Compact pixel-art math expression: `WxH|#hex1,#hex2,...|[symx:]row0/row1/...`
+    art: String,
+    /// Optional for item: tool|weapon|armor|food|decor|artifact|mascot
+    category: Option<String>,
+    /// Optional for item
+    description: Option<String>,
+    /// Optional for item (1..=64)
+    qty: Option<u16>,
+    /// Optional for structure (defaults near character)
+    x: Option<usize>,
+    y: Option<usize>,
+    /// Optional for structure: 1 (1x1), 2 (2x2), or 3 (3x3)
+    footprint: Option<u8>,
+}
+
+async fn list_creations_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let world = rt.world.read().await;
+    let structures: Vec<Value> = world
+        .custom_structures
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "name": s.name,
+                "creator": s.creator,
+                "x": s.x,
+                "y": s.y,
+                "footprint": s.footprint,
+                "art": s.art,
+            })
+        })
+        .collect();
+    let inventories: Vec<Value> = world
+        .units
+        .iter()
+        .map(|u| {
+            let items: Vec<Value> = u
+                .custom_items
+                .iter()
+                .map(|it| {
+                    json!({
+                        "id": it.id,
+                        "name": it.name,
+                        "category": it.category,
+                        "description": it.description,
+                        "qty": it.qty,
+                        "art": it.art,
+                    })
+                })
+                .collect();
+            json!({
+                "unit_id": u.id,
+                "name": u.name,
+                "wood": u.wood,
+                "stone": u.stone,
+                "has_boat": u.has_boat,
+                "custom_items": items,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "world_id": rt.world_id,
+        "structures": structures,
+        "inventories": inventories,
+    })))
+}
+
+async fn create_creation_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+    Json(body): Json<CreateCreationReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    rt.sync_from_db().await;
+
+    let kind_norm = body.kind.trim().to_ascii_lowercase();
+    let result_json = {
+        let mut world = rt.world.write().await;
+        match kind_norm.as_str() {
+            "item" | "custom_item" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                let id = world
+                    .give_custom_item(
+                        ui,
+                        body.name.clone(),
+                        body.category.unwrap_or_else(|| "artifact".to_string()),
+                        body.description.unwrap_or_default(),
+                        body.qty.unwrap_or(1),
+                        body.art.clone(),
+                    )
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                json!({
+                    "ok": true,
+                    "kind": "item",
+                    "id": id,
+                    "character_name": body.character_name,
+                    "name": body.name,
+                })
+            }
+            "structure" | "custom_structure" | "house" | "building" | "statue" | "mascot" => {
+                let (default_x, default_y) = world
+                    .units
+                    .iter()
+                    .find(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .map(|u| ((u.x as usize + 2).min(worldbox_core::WORLD_W - 3), u.y as usize))
+                    .unwrap_or((worldbox_core::WORLD_W / 2, worldbox_core::WORLD_H / 2));
+                let tx = body.x.unwrap_or(default_x);
+                let ty = body.y.unwrap_or(default_y);
+                let id = world
+                    .place_custom_structure(
+                        body.character_name.clone(),
+                        body.name.clone(),
+                        tx,
+                        ty,
+                        body.footprint.unwrap_or(2),
+                        body.art.clone(),
+                    )
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                let placed = world
+                    .custom_structures
+                    .iter()
+                    .find(|s| s.id == id)
+                    .map(|s| (s.x, s.y, s.footprint))
+                    .unwrap_or((tx, ty, body.footprint.unwrap_or(2)));
+                json!({
+                    "ok": true,
+                    "kind": "structure",
+                    "id": id,
+                    "creator": body.character_name,
+                    "name": body.name,
+                    "x": placed.0,
+                    "y": placed.1,
+                    "footprint": placed.2,
+                })
+            }
+            other => {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "Unsupported creation kind '{}'. Use 'item' or 'structure'",
+                        other
+                    ),
+                ));
+            }
+        }
+    };
+
+    let _ = state
+        .store
+        .log_event(&rt.world_id, None, "creation", result_json.clone())
+        .await;
+    if rt.tx.receiver_count() > 0 {
+        let msg = rt.world_state_message().await;
+        let _ = rt.tx.send(msg);
+    }
+    rt.flush_snapshot(true).await;
+
+    Ok(Json(result_json))
 }
 
 async fn ws_world_handler(
