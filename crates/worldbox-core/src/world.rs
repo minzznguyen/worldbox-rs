@@ -1425,6 +1425,20 @@ impl World {
         world
     }
 
+    /// Generate a fresh world with Population 0 (no NPCs) — fully controlled by AI agents.
+    pub fn generate_empty_with_config(seed: u64, cfg: &WorldGenConfig) -> Self {
+        let mut world = Self::generate_with_config(seed, cfg);
+        world.units.clear();
+        world.kingdoms.clear();
+        world.dragons.clear();
+        world
+    }
+
+    /// Current in-game minute of day (0..1440), matching the YY/MM/DD HH:MM clock (starts at 08:00).
+    pub fn clock_minute_of_day(&self) -> u16 {
+        ((self.tick_count + 480) % 1440) as u16
+    }
+
     fn seed_starter_civilizations(&mut self) {
         // Start with a single lone character on the best landmass spot and a cozy starter Home beside them.
         let spot = self

@@ -164,7 +164,7 @@ pub fn camera_controls(
     }
     if keys.just_pressed(KeyCode::KeyG) {
         sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
-        sandbox.world = World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
+        sandbox.world = World::generate_empty_with_config(sandbox.seed_counter, &sandbox.theme.config);
         sandbox.sim_speed = 1;
         sandbox.selected_unit = None;
         sandbox.selected_dragon = None;

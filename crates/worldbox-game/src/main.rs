@@ -95,7 +95,7 @@ impl Default for SandboxRes {
     fn default() -> Self {
         let theme = WorldTheme::classic();
         Self {
-            world: World::generate_with_config(2026, &theme.config),
+            world: World::generate_empty_with_config(2026, &theme.config),
             theme,
             theme_line: String::new(),
             sim_speed: 1,

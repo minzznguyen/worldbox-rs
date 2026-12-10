@@ -225,7 +225,7 @@ pub fn poll_world_theme(
         theme.bg_clear[2] as f32 / 255.0,
     );
     sandbox.seed_counter = sandbox.seed_counter.wrapping_add(211);
-    sandbox.world = World::generate_with_config(sandbox.seed_counter, &config);
+    sandbox.world = World::generate_empty_with_config(sandbox.seed_counter, &config);
     sandbox.theme = theme;
     sandbox.theme_line = raw;
     sandbox.sim_speed = 1;

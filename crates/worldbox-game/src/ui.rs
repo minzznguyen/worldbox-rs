@@ -693,7 +693,7 @@ pub fn handle_ui_buttons(
             UiAction::NewWorld => {
                 sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
                 sandbox.world =
-                    World::generate_with_config(sandbox.seed_counter, &sandbox.theme.config);
+                    World::generate_empty_with_config(sandbox.seed_counter, &sandbox.theme.config);
                 sandbox.sim_speed = 1;
                 sandbox.selected_unit = None;
                 sandbox.selected_dragon = None;

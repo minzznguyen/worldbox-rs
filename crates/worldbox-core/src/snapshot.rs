@@ -996,6 +996,80 @@ impl World {
         }
         false
     }
+
+    /// Evaluates active Routine blocks live for any agent that has a non-empty routine
+    /// (and is not currently executing an ad-hoc override).
+    /// Agents with an empty routine are untouched and stay completely still until an ad-hoc command arrives.
+    pub fn step_live_routines(&mut self, agents: &[OfflineAgentSpec]) {
+        let minute = self.clock_minute_of_day();
+        for spec in agents {
+            if spec.routine.is_empty() {
+                continue;
+            }
+            let Some(ui) = self
+                .units
+                .iter()
+                .position(|u| u.name.eq_ignore_ascii_case(&spec.name))
+            else {
+                continue;
+            };
+            // Do not override an active ad-hoc task or explicit STOP hold
+            if self.units[ui].detour_ticks > 0 || self.units[ui].hold_ticks > 0 {
+                continue;
+            }
+            let active_block = spec
+                .routine
+                .iter()
+                .find(|b| minute >= b.start_minute && minute < b.end_minute);
+            if let Some(blk) = active_block {
+                let home = find_walkable_tile(self, (spec.home_x, spec.home_y))
+                    .unwrap_or((WORLD_W / 2, WORLD_H / 2));
+                match blk.action.kind {
+                    AgentActionKind::Stop => {
+                        let u = &mut self.units[ui];
+                        u.agent_controlled = true;
+                        u.chill_mode = false;
+                        u.target_x = u.x;
+                        u.target_y = u.y;
+                    }
+                    AgentActionKind::Chill => {
+                        let u = &mut self.units[ui];
+                        u.agent_controlled = false;
+                        u.chill_mode = true;
+                    }
+                    AgentActionKind::Explore => {
+                        let u = &mut self.units[ui];
+                        u.agent_controlled = false;
+                        u.chill_mode = false;
+                    }
+                    AgentActionKind::ChopWood | AgentActionKind::BuildBoat => {
+                        let ux = (self.units[ui].x as usize).clamp(1, WORLD_W - 2);
+                        let uy = (self.units[ui].y as usize).clamp(1, WORLD_H - 2);
+                        if let Some((fx, fy)) = self.find_nearest_forest(ux, uy, 40) {
+                            let u = &mut self.units[ui];
+                            u.agent_controlled = true;
+                            u.target_x = fx as f32 + 0.5;
+                            u.target_y = fy as f32 + 0.5;
+                            u.detour_ticks = 45;
+                        }
+                    }
+                    _ => {
+                        let target_tile = resolve_action_target(self, &blk.action.target, home);
+                        let u = &mut self.units[ui];
+                        u.agent_controlled = true;
+                        u.target_x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
+                        u.target_y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
+                    }
+                }
+            } else {
+                let u = &mut self.units[ui];
+                u.agent_controlled = true;
+                u.chill_mode = false;
+                u.target_x = u.x;
+                u.target_y = u.y;
+            }
+        }
+    }
 }
 
 /// Pure O(R) closed-form calculation of how many `WORK` routine minutes elapsed

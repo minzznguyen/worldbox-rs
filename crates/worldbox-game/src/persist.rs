@@ -415,7 +415,7 @@ pub fn poll_live_agent_sync(
         }
     }
 
-    // Live auto-respawn: keep persistent AI characters consistent between live play and reload
+    // Live auto-respawn + live routine evaluation
     if !persist.known_agents.is_empty() {
         persist.respawn_timer -= time.delta_secs().min(0.25);
         if persist.respawn_timer <= 0.0 {
@@ -426,6 +426,7 @@ pub fn poll_live_agent_sync(
                     any_respawned = true;
                 }
             }
+            sandbox.world.step_live_routines(&persist.known_agents);
             if any_respawned {
                 persist.force_next_save = true;
             }

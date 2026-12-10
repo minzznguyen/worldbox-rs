@@ -491,6 +491,7 @@
   };
 
   let syncInFlight = false;
+  let lastRoutineSig = "";
   async function syncLiveAgentsNow() {
     const wid = window.__wbCurrentServerId || currentWorldId;
     if (!wid || syncInFlight || document.visibilityState === "hidden") return;
@@ -510,13 +511,19 @@
       const routines = routinesRes.ok ? await routinesRes.json() : [];
       const dueTasks = adhocRes.ok ? await adhocRes.json() : [];
 
+      const charIdSet = new Set(chars.map((c) => c.id));
+      const worldRoutines = routines.filter((r) => charIdSet.has(r.character_id));
+      const routineSig = JSON.stringify(worldRoutines);
+      const routinesChanged = lastRoutineSig !== "" && routineSig !== lastRoutineSig;
+      lastRoutineSig = routineSig;
+
       const newChars = chars.filter((c) => !knownAgentIds.has(c.id));
       const { lines, matchedTasks } = formatAgentLines(
-        newChars.length > 0 || dueTasks.length > 0 ? chars : [],
-        routines,
+        newChars.length > 0 || dueTasks.length > 0 || routinesChanged ? chars : [],
+        worldRoutines,
         dueTasks
       );
-      if (newChars.length > 0 || matchedTasks.length > 0) {
+      if (newChars.length > 0 || matchedTasks.length > 0 || routinesChanged) {
         for (const c of newChars) knownAgentIds.add(c.id);
         const now = new Date();
         const minuteOfDay = now.getUTCHours() * 60 + now.getUTCMinutes();
@@ -558,6 +565,7 @@
               config: {
                 postgres_changes: [
                   { event: "*", schema: "public", table: "characters", filter: `world_id=eq.${wid}` },
+                  { event: "*", schema: "public", table: "routine_blocks" },
                   { event: "INSERT", schema: "public", table: "adhoc_tasks" },
                 ],
               },

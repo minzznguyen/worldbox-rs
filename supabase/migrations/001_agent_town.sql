@@ -285,7 +285,7 @@ BEGIN
             NOW(),
             900,
             'SAY',
-            jsonb_build_object('target_poi', 'square', 'message', LEFT(TRIM(p_arrival_message), 140)),
+            jsonb_build_object('message', LEFT(TRIM(p_arrival_message), 140)),
             'pending'
         );
         INSERT INTO public.world_events (world_id, actor_character_id, event_type, payload)
@@ -308,7 +308,6 @@ BEGIN
         'home_x', v_home_x,
         'home_y', v_home_y,
         'routine_count', v_routine_count,
-        'play_url', 'https://minzznguyen.github.io/worldbox-rs/' || v_world_id || '/play',
         'portal_url', 'https://minzznguyen.github.io/worldbox-rs/' || v_world_id,
         'watch_url', 'https://minzznguyen.github.io/worldbox-rs/?world=' || v_world_id
     );
