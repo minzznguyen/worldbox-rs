@@ -14,21 +14,27 @@
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-  let apiBase = (
+  const AUTH_SERVER_HTTP = (
     params.get("api") ||
-    localStorage.getItem("wb_agent_api_base") ||
-    window.location.origin
+    "https://worldbox-server.onrender.com"
   ).replace(/\/$/, "");
+  const AUTH_SERVER_WS = AUTH_SERVER_HTTP.replace(/^http/, "ws");
+  let apiBase = AUTH_SERVER_HTTP;
 
   window.__wbRestoreQueue = window.__wbRestoreQueue || [];
   window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
   window.__wbAgentPersonalities = window.__wbAgentPersonalities || {};
   window.__wbFlushSnapshotRequested = false;
+  window.__wbAuthoritativeMode = false;
+  window.__wbLatestAuthFrame = "";
 
   let latestSnap = null;
   let knownAgentIds = new Set();
   let completedTaskIds = new Set();
   let lastSavedRemoteTick = -1;
+  let authWs = null;
+  let authPingTimer = null;
+  let authReconnectTimer = null;
 
   function escapeHtml(s) {
     return String(s ?? "")
@@ -329,7 +335,76 @@
     return { lines, matchedTasks };
   }
 
+  function connectAuthoritativeServer(wid) {
+    if (!wid) return;
+    if (authReconnectTimer) {
+      clearTimeout(authReconnectTimer);
+      authReconnectTimer = null;
+    }
+    if (authPingTimer) {
+      clearInterval(authPingTimer);
+      authPingTimer = null;
+    }
+    if (authWs) {
+      try { authWs.onclose = null; authWs.close(); } catch {}
+      authWs = null;
+    }
+    window.__wbLatestAuthFrame = "";
+
+    try {
+      const wsUrl = `${AUTH_SERVER_WS}/ws/worlds/${encodeURIComponent(wid)}`;
+      const ws = new WebSocket(wsUrl);
+      authWs = ws;
+
+      ws.onopen = () => {
+        if (authWs !== ws) return;
+        authPingTimer = setInterval(() => {
+          if (authWs === ws && ws.readyState === WebSocket.OPEN && document.visibilityState !== "hidden") {
+            ws.send(JSON.stringify({ type: "ping" }));
+          }
+        }, 25000);
+      };
+
+      ws.onmessage = (ev) => {
+        if (authWs !== ws) return;
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === "world_state" && typeof msg.state_b64 === "string" && msg.state_b64.length > 0) {
+            window.__wbAuthoritativeMode = true;
+            window.__wbRestorePending = false;
+            window.__wbLatestAuthFrame = `${msg.state_b64}\n${msg.theme_line || ""}`;
+          }
+        } catch {}
+      };
+
+      ws.onclose = () => {
+        if (authWs !== ws) return;
+        if (authPingTimer) {
+          clearInterval(authPingTimer);
+          authPingTimer = null;
+        }
+        const activeWid = window.__wbCurrentServerId || currentWorldId;
+        if (activeWid === wid) {
+          authReconnectTimer = setTimeout(() => {
+            if ((window.__wbCurrentServerId || currentWorldId) === wid) {
+              connectAuthoritativeServer(wid);
+            }
+          }, 2500);
+        }
+      };
+    } catch {}
+  }
+
+  window.__wbSendAuthSpeed = (speed) => {
+    if (authWs && authWs.readyState === WebSocket.OPEN) {
+      try {
+        authWs.send(JSON.stringify({ type: "set_speed", speed: Number(speed) || 0 }));
+      } catch {}
+    }
+  };
+
   function flushSnapshotToSupabase(snap, force = false) {
+    if (window.__wbAuthoritativeMode) return;
     if (!snap || !snap.worldId || !snap.b64) return;
     if (window.__wbRestorePending && !force) return;
 
@@ -367,6 +442,7 @@
   }
 
   window.__wbOnWorldSnapshot = (stateB64, themeLine, tickCount, force) => {
+    if (window.__wbAuthoritativeMode) return;
     const wid = window.__wbCurrentServerId || currentWorldId;
     if (!wid || !stateB64) return;
     if (window.__wbRestorePending && !force) return;
@@ -380,15 +456,15 @@
   };
 
   window.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && latestSnap) {
+    if (document.visibilityState === "hidden" && latestSnap && !window.__wbAuthoritativeMode) {
       flushSnapshotToSupabase(latestSnap, false);
     }
   });
   window.addEventListener("pagehide", () => {
-    if (latestSnap) flushSnapshotToSupabase(latestSnap, false);
+    if (latestSnap && !window.__wbAuthoritativeMode) flushSnapshotToSupabase(latestSnap, false);
   });
   window.addEventListener("beforeunload", () => {
-    if (latestSnap) flushSnapshotToSupabase(latestSnap, false);
+    if (latestSnap && !window.__wbAuthoritativeMode) flushSnapshotToSupabase(latestSnap, false);
   });
 
   async function markAdhocCompleted(tasks) {
@@ -418,6 +494,9 @@
     localStorage.setItem("wb_agent_world_id", wid);
     knownAgentIds.clear();
     lastSavedRemoteTick = -1;
+
+    // Immediately connect to the authoritative Render simulation server!
+    connectAuthoritativeServer(wid);
 
     const enc = encodeURIComponent(wid);
     const nowIso = encodeURIComponent(new Date().toISOString());
@@ -471,6 +550,12 @@
         ? Math.max(0, Math.floor((Date.now() - savedAtMs) / 1000))
         : 0;
 
+    // If the authoritative Render server already delivered live state, never overwrite it with the fallback snapshot!
+    if (window.__wbAuthoritativeMode) {
+      window.__wbRestorePending = false;
+      return true;
+    }
+
     const { lines, matchedTasks } = formatAgentLines(chars, routines, dueTasks);
     const payload = [
       bestSnap?.state_b64 || "",
@@ -497,8 +582,19 @@
     syncInFlight = true;
     try {
       const enc = encodeURIComponent(wid);
-      const nowIso = encodeURIComponent(new Date().toISOString());
       const headers = supaHeaders();
+      if (window.__wbAuthoritativeMode) {
+        const charsRes = await fetch(
+          `${SUPABASE_URL}/rest/v1/characters?world_id=eq.${enc}&select=id,name,bio,personality`,
+          { headers }
+        );
+        if (charsRes.ok) {
+          cacheAgentPersonalities(await charsRes.json());
+        }
+        return;
+      }
+
+      const nowIso = encodeURIComponent(new Date().toISOString());
       const [charsRes, routinesRes, adhocRes] = await Promise.all([
         fetch(`${SUPABASE_URL}/rest/v1/characters?world_id=eq.${enc}&select=id,name,race,bio,personality,home_x,home_y`, { headers }),
         fetch(`${SUPABASE_URL}/rest/v1/routine_blocks?select=character_id,start_minute,end_minute,action_type,action_params`, { headers }),
@@ -621,6 +717,7 @@
     if (createIfMissing) {
       await ensureWorldExists(clean, displayName);
     }
+    connectAuthoritativeServer(clean);
     connectSupabaseRealtime();
     syncLiveAgentsNow();
   };
@@ -634,6 +731,7 @@
   }
 
   if (window.__wbCurrentServerId || currentWorldId) {
+    connectAuthoritativeServer(window.__wbCurrentServerId || currentWorldId);
     connectSupabaseRealtime();
     setTimeout(syncLiveAgentsNow, 800);
   }

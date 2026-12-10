@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +9,8 @@ use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 use worldbox_core::{
     format_hhmm, ActionTarget, AdhocTask, AdhocTaskStatus, AgentAction, AgentActionKind,
-    AgentScheduler, AgentStepEvent, Race, RoutineBlock, RoutineBlockInput, World,
+    AgentScheduler, AgentStepEvent, OfflineAdhocSpec, OfflineAgentSpec, Race, RoutineBlock,
+    RoutineBlockInput, World, WorldGenConfig, WORLD_H, WORLD_W,
 };
 
 use crate::db::{AdhocTaskRecord, CharacterRecord, RoutineBlockRecord, Store};
@@ -44,6 +46,14 @@ pub struct WorldSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BroadcastMessage {
+    WorldState {
+        world_id: String,
+        tick: u64,
+        sim_speed: u32,
+        theme_line: String,
+        state_b64: String,
+        clock_hhmm: String,
+    },
     Tick {
         world_id: String,
         tick: u64,
@@ -108,10 +118,23 @@ impl WorldManager {
             .collect();
         let mut counts = std::collections::HashMap::new();
         for (id, rt) in entries {
-            let n = rt.scheduler.read().await.characters.len();
+            let n = rt.world.read().await.units.iter().filter(|u| u.agent_controlled).count();
             counts.insert(id, n);
         }
         counts
+    }
+
+    pub async fn flush_all(&self) {
+        let runtimes: Vec<Arc<WorldRuntime>> = self
+            .worlds
+            .read()
+            .await
+            .values()
+            .cloned()
+            .collect();
+        for rt in runtimes {
+            rt.flush_snapshot(false).await;
+        }
     }
 }
 
@@ -120,21 +143,64 @@ pub struct WorldRuntime {
     pub store: Store,
     pub world: RwLock<World>,
     pub scheduler: RwLock<AgentScheduler>,
+    pub sim_speed: RwLock<u32>,
+    pub theme_line: RwLock<String>,
+    last_saved_tick: RwLock<u64>,
+    last_saved_speed: RwLock<u32>,
+    dirty: RwLock<bool>,
+    step_counter: AtomicU64,
     pub tx: broadcast::Sender<BroadcastMessage>,
 }
 
 impl WorldRuntime {
     pub async fn start(world_id: String, seed: u64, store: Store) -> Arc<Self> {
         let (tx, _rx) = broadcast::channel(256);
+
+        let (initial_world, initial_speed, initial_theme, restored_tick) =
+            match store.get_world_snapshot(&world_id).await {
+                Ok(Some(snap)) if !snap.state_b64.is_empty() => {
+                    match World::from_snapshot_b64_with_speed(&snap.state_b64) {
+                        Ok((w, spd)) => {
+                            let tc = w.tick_count;
+                            (w, spd, snap.theme_line, tc)
+                        }
+                        Err(err) => {
+                            eprintln!(
+                                "[{}] Snapshot decode failed ({}); starting empty world",
+                                world_id, err
+                            );
+                            (
+                                World::generate_empty_with_config(seed, &WorldGenConfig::classic()),
+                                1,
+                                snap.theme_line,
+                                0,
+                            )
+                        }
+                    }
+                }
+                _ => (
+                    World::generate_empty_with_config(seed, &WorldGenConfig::classic()),
+                    1,
+                    String::new(),
+                    0,
+                ),
+            };
+
         let runtime = Arc::new(Self {
             world_id: world_id.clone(),
             store,
-            world: RwLock::new(World::generate(seed)),
+            world: RwLock::new(initial_world),
             scheduler: RwLock::new(AgentScheduler::new()),
+            sim_speed: RwLock::new(initial_speed),
+            theme_line: RwLock::new(initial_theme),
+            last_saved_tick: RwLock::new(restored_tick),
+            last_saved_speed: RwLock::new(initial_speed),
+            dirty: RwLock::new(false),
+            step_counter: AtomicU64::new(0),
             tx,
         });
 
-        runtime.hydrate_from_store().await;
+        runtime.sync_from_db().await;
 
         let tick_rt = Arc::clone(&runtime);
         tokio::spawn(async move {
@@ -148,47 +214,182 @@ impl WorldRuntime {
         runtime
     }
 
-    async fn hydrate_from_store(&self) {
-        let chars = match self.store.list_characters_in_world(&self.world_id).await {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("Failed to hydrate characters: {}", e);
+    pub async fn set_speed(&self, speed: u32) {
+        let clamped = match speed {
+            0 => 0,
+            1 => 1,
+            3 => 3,
+            8 => 8,
+            other => other.min(8),
+        };
+        *self.sim_speed.write().await = clamped;
+        *self.dirty.write().await = true;
+        if self.tx.receiver_count() > 0 {
+            let msg = self.world_state_message().await;
+            let _ = self.tx.send(msg);
+        }
+        self.flush_snapshot(true).await;
+    }
+
+    pub async fn set_theme_line(&self, theme_line: String) {
+        if theme_line.trim().is_empty() {
+            return;
+        }
+        *self.theme_line.write().await = theme_line;
+        *self.dirty.write().await = true;
+        if self.tx.receiver_count() > 0 {
+            let msg = self.world_state_message().await;
+            let _ = self.tx.send(msg);
+        }
+        self.flush_snapshot(true).await;
+    }
+
+    pub async fn world_state_message(&self) -> BroadcastMessage {
+        let now = Utc::now();
+        let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
+        let sim_speed = *self.sim_speed.read().await;
+        let theme_line = self.theme_line.read().await.clone();
+        let world = self.world.read().await;
+        let state_b64 = world.to_snapshot_b64_with_speed(sim_speed);
+        BroadcastMessage::WorldState {
+            world_id: self.world_id.clone(),
+            tick: world.tick_count,
+            sim_speed,
+            theme_line,
+            state_b64,
+            clock_hhmm: format_hhmm(minute_of_day),
+        }
+    }
+
+    pub async fn flush_snapshot(&self, force: bool) {
+        let sim_speed = *self.sim_speed.read().await;
+        let last_tick = *self.last_saved_tick.read().await;
+        let last_speed = *self.last_saved_speed.read().await;
+        let is_dirty = *self.dirty.read().await;
+
+        let (tick_count, state_b64) = {
+            let world = self.world.read().await;
+            if !force && !is_dirty && world.tick_count == last_tick && sim_speed == last_speed {
                 return;
             }
+            (world.tick_count, world.to_snapshot_b64_with_speed(sim_speed))
         };
 
-        for ch in chars {
-            let routine_recs = self
-                .store
-                .list_routine(ch.id)
-                .await
-                .unwrap_or_default();
+        let theme_line = self.theme_line.read().await.clone();
+        if let Err(err) = self
+            .store
+            .save_world_snapshot(&self.world_id, &state_b64, &theme_line, tick_count as i64)
+            .await
+        {
+            eprintln!("[{}] Failed to save snapshot: {}", self.world_id, err);
+            return;
+        }
+
+        *self.last_saved_tick.write().await = tick_count;
+        *self.last_saved_speed.write().await = sim_speed;
+        *self.dirty.write().await = false;
+    }
+
+    /// Synchronizes characters, optional routines, and due ad-hoc tasks written via Supabase RPCs
+    /// (such as SKILL.md's `join_agent_world`, `schedule_agent_adhoc`, `set_agent_routine`) into
+    /// this authoritative WorldRuntime.
+    pub async fn sync_from_db(&self) {
+        let chars = match self.store.list_characters_in_world(&self.world_id).await {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+
+        let mut agent_specs: Vec<OfflineAgentSpec> = Vec::with_capacity(chars.len());
+        let mut char_by_id = std::collections::HashMap::new();
+        for ch in &chars {
+            char_by_id.insert(ch.id, ch);
+            let routine_recs = self.store.list_routine(ch.id).await.unwrap_or_default();
             let blocks: Vec<RoutineBlock> = routine_recs
                 .into_iter()
                 .filter_map(|r| routine_record_to_core(&r).ok())
                 .collect();
-
-            let race = parse_race(&ch.race);
-            let mut world = self.world.write().await;
-            let mut sched = self.scheduler.write().await;
-            let _ = sched.register_character(
-                &mut world,
-                ch.id.to_string(),
-                ch.user_id.clone(),
-                ch.name.clone(),
-                race,
-                ch.bio.clone(),
-                Some((ch.home_x.max(1) as usize, ch.home_y.max(1) as usize)),
-                blocks,
-            );
+            agent_specs.push(OfflineAgentSpec {
+                name: ch.name.clone(),
+                race: parse_race(&ch.race),
+                home_x: (ch.home_x.max(1) as usize).clamp(1, WORLD_W - 2),
+                home_y: (ch.home_y.max(1) as usize).clamp(1, WORLD_H - 2),
+                routine: blocks,
+            });
         }
 
-        if let Ok(pending) = self.store.list_pending_adhoc_in_world(&self.world_id).await {
-            let mut sched = self.scheduler.write().await;
-            for t in pending {
-                if let Ok(core_task) = adhoc_record_to_core(&t) {
-                    let _ = sched.schedule_adhoc(core_task);
+        let now = Utc::now();
+        let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
+        let pending_tasks = self
+            .store
+            .list_pending_adhoc_in_world(&self.world_id)
+            .await
+            .unwrap_or_default();
+
+        let mut adhoc_specs: Vec<OfflineAdhocSpec> = Vec::new();
+        let mut executed_records: Vec<(Uuid, String, Option<String>)> = Vec::new();
+        for t in pending_tasks {
+            if t.execute_at > now {
+                continue;
+            }
+            let Some(ch) = char_by_id.get(&t.character_id) else {
+                continue;
+            };
+            if let Ok(action) = action_from_json(&t.action_type, &t.action_params) {
+                let msg = action.message.clone();
+                adhoc_specs.push(OfflineAdhocSpec {
+                    character_name: ch.name.clone(),
+                    action,
+                });
+                executed_records.push((t.id, ch.name.clone(), msg));
+            }
+        }
+
+        let sim_speed = *self.sim_speed.read().await;
+        let mut changed = false;
+
+        if !agent_specs.is_empty() || !adhoc_specs.is_empty() {
+            let mut world = self.world.write().await;
+            let report = world.fast_forward_offline(
+                0,
+                sim_speed,
+                minute_of_day,
+                &agent_specs,
+                &adhoc_specs,
+            );
+            if report.agents_synced > 0 || report.adhoc_executed > 0 {
+                changed = true;
+            }
+            for spec in &agent_specs {
+                if world.ensure_agent_alive(spec) {
+                    changed = true;
                 }
+            }
+            world.step_live_routines(&agent_specs);
+        }
+
+        for (task_id, speaker, msg) in executed_records {
+            let _ = self
+                .store
+                .update_adhoc_status(task_id, "completed", Some(now))
+                .await;
+            if let Some(text) = msg.filter(|m| !m.trim().is_empty()) {
+                let _ = self
+                    .store
+                    .log_event(
+                        &self.world_id,
+                        None,
+                        "chatter",
+                        json!({ "speaker": speaker, "message": text }),
+                    )
+                    .await;
+            }
+        }
+
+        if changed {
+            *self.dirty.write().await = true;
+            if self.tx.receiver_count() > 0 {
+                let msg = self.world_state_message().await;
+                let _ = self.tx.send(msg);
             }
         }
     }
@@ -292,18 +493,45 @@ impl WorldRuntime {
     }
 
     async fn step_once(&self) {
+        let step_num = self.step_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let has_viewers = self.tx.receiver_count() > 0;
+
+        // Poll Supabase for newly joined characters, routines, and due ad-hoc tasks
+        let sync_interval = if has_viewers { 8 } else { 50 };
+        if step_num % sync_interval == 0 {
+            self.sync_from_db().await;
+        }
+
         let now = Utc::now();
         let now_epoch = now.timestamp();
         let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
+        let sim_speed = *self.sim_speed.read().await;
+        let theme_line = if has_viewers && step_num % 2 == 0 {
+            self.theme_line.read().await.clone()
+        } else {
+            String::new()
+        };
 
-        let (step_events, tick_msg) = {
+        let (step_events, tick_msg, state_msg) = {
             let mut world = self.world.write().await;
             let mut sched = self.scheduler.write().await;
 
             let evs = sched.step(&mut world, now_epoch, minute_of_day);
-            world.tick();
 
-            let msg = if world.tick_count % 2 == 0 {
+            // Match browser simulation pace: 20 ticks/sec at 1x (= 4 ticks per 200ms step)
+            let ticks_to_run = if world.victory.is_some() {
+                0
+            } else {
+                (4 * sim_speed).min(32)
+            };
+            for _ in 0..ticks_to_run {
+                world.tick();
+                if world.victory.is_some() {
+                    break;
+                }
+            }
+
+            let t_msg = if has_viewers && step_num % 2 == 0 {
                 Some(BroadcastMessage::Tick {
                     world_id: self.world_id.clone(),
                     tick: world.tick_count,
@@ -313,11 +541,33 @@ impl WorldRuntime {
             } else {
                 None
             };
-            (evs, msg)
+
+            let ws_msg = if has_viewers && step_num % 2 == 0 {
+                Some(BroadcastMessage::WorldState {
+                    world_id: self.world_id.clone(),
+                    tick: world.tick_count,
+                    sim_speed,
+                    theme_line,
+                    state_b64: world.to_snapshot_b64_with_speed(sim_speed),
+                    clock_hhmm: format_hhmm(minute_of_day),
+                })
+            } else {
+                None
+            };
+
+            (evs, t_msg, ws_msg)
         };
 
+        if let Some(msg) = state_msg {
+            let _ = self.tx.send(msg);
+        }
         if let Some(msg) = tick_msg {
             let _ = self.tx.send(msg);
+        }
+
+        // Persist authoritative snapshot to Supabase every ~5s (or immediately when dirty)
+        if step_num % 25 == 0 || *self.dirty.read().await {
+            self.flush_snapshot(false).await;
         }
 
         for ev in step_events {

@@ -73,6 +73,15 @@ pub struct WorldEventRecord {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorldSnapshotRecord {
+    pub world_id: String,
+    pub state_b64: String,
+    pub theme_line: String,
+    pub tick_count: i64,
+    pub saved_at: DateTime<Utc>,
+}
+
 #[derive(Default)]
 pub(crate) struct MemState {
     worlds: HashMap<String, WorldRecord>,
@@ -81,6 +90,7 @@ pub(crate) struct MemState {
     routines: HashMap<Uuid, Vec<RoutineBlockRecord>>,
     adhoc_tasks: HashMap<Uuid, AdhocTaskRecord>,
     events: Vec<WorldEventRecord>,
+    snapshots: HashMap<String, WorldSnapshotRecord>,
     next_event_id: i64,
 }
 
@@ -763,6 +773,78 @@ impl Store {
                 evs.reverse();
                 evs.truncate(limit as usize);
                 Ok(evs)
+            }
+        }
+    }
+
+    pub async fn get_world_snapshot(
+        &self,
+        world_id: &str,
+    ) -> Result<Option<WorldSnapshotRecord>, String> {
+        match self {
+            Self::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT world_id, state_b64, theme_line, tick_count, saved_at \
+                     FROM public.world_snapshots WHERE world_id = $1",
+                )
+                .bind(world_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| format!("DB error loading snapshot: {}", e))?;
+                Ok(row.map(|r| WorldSnapshotRecord {
+                    world_id: r.get("world_id"),
+                    state_b64: r.get("state_b64"),
+                    theme_line: r.get("theme_line"),
+                    tick_count: r.get("tick_count"),
+                    saved_at: r.get("saved_at"),
+                }))
+            }
+            Self::Memory(mem) => Ok(mem.read().await.snapshots.get(world_id).cloned()),
+        }
+    }
+
+    pub async fn save_world_snapshot(
+        &self,
+        world_id: &str,
+        state_b64: &str,
+        theme_line: &str,
+        tick_count: i64,
+    ) -> Result<(), String> {
+        let now = Utc::now();
+        match self {
+            Self::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO public.world_snapshots (world_id, state_b64, theme_line, tick_count, saved_at, updated_at) \
+                     VALUES ($1, $2, $3, $4, $5, $5) \
+                     ON CONFLICT (world_id) DO UPDATE SET \
+                       state_b64 = EXCLUDED.state_b64, \
+                       theme_line = CASE WHEN EXCLUDED.theme_line <> '' THEN EXCLUDED.theme_line ELSE public.world_snapshots.theme_line END, \
+                       tick_count = EXCLUDED.tick_count, \
+                       saved_at = EXCLUDED.saved_at, \
+                       updated_at = EXCLUDED.updated_at",
+                )
+                .bind(world_id)
+                .bind(state_b64)
+                .bind(theme_line)
+                .bind(tick_count)
+                .bind(now)
+                .execute(pool)
+                .await
+                .map_err(|e| format!("DB error saving snapshot: {}", e))?;
+                Ok(())
+            }
+            Self::Memory(mem) => {
+                mem.write().await.snapshots.insert(
+                    world_id.to_string(),
+                    WorldSnapshotRecord {
+                        world_id: world_id.to_string(),
+                        state_b64: state_b64.to_string(),
+                        theme_line: theme_line.to_string(),
+                        tick_count,
+                        saved_at: now,
+                    },
+                );
+                Ok(())
             }
         }
     }

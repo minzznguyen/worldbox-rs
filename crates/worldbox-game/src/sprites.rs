@@ -910,6 +910,27 @@ pub fn sync_unit_sprites(
                             },
                         ))
                         .id();
+                    if !u.name.is_empty() {
+                        let char_count = u.name.chars().count().clamp(2, 16) as f32;
+                        let pill_w = (char_count * 4.4 + 6.0).max(20.0);
+                        parent.spawn((
+                            Sprite {
+                                color: Color::srgba(0.11, 0.12, 0.15, 0.82),
+                                custom_size: Some(Vec2::new(pill_w, 9.5)),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 12.5, 0.07),
+                        ));
+                        parent.spawn((
+                            Text2d::new(u.name.clone()),
+                            TextFont {
+                                font_size: 15.0,
+                                ..default()
+                            },
+                            TextColor(Color::srgb(0.99, 0.96, 0.86)),
+                            Transform::from_xyz(0.0, 12.7, 0.08).with_scale(Vec3::splat(0.45)),
+                        ));
+                    }
                 })
                 .id();
 

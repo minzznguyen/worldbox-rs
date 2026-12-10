@@ -43,6 +43,25 @@ export function wb_pop_focus_unit() {
   }
   return '';
 }
+
+export function wb_is_authoritative_mode() {
+  return typeof window !== 'undefined' && !!window.__wbAuthoritativeMode;
+}
+
+export function wb_pop_auth_frame() {
+  if (typeof window !== 'undefined' && typeof window.__wbLatestAuthFrame === 'string' && window.__wbLatestAuthFrame.length > 0) {
+    const frame = window.__wbLatestAuthFrame;
+    window.__wbLatestAuthFrame = '';
+    return frame;
+  }
+  return '';
+}
+
+export function wb_send_auth_speed(speed) {
+  if (typeof window !== 'undefined' && typeof window.__wbSendAuthSpeed === 'function') {
+    window.__wbSendAuthSpeed(speed);
+  }
+}
 "#)]
 extern "C" {
     fn wb_pop_restore_payload() -> String;
@@ -50,6 +69,9 @@ extern "C" {
     fn wb_take_flush_request() -> bool;
     fn wb_push_snapshot(state_b64: &str, theme_line: &str, tick_count: f64, force: bool);
     fn wb_pop_focus_unit() -> String;
+    fn wb_is_authoritative_mode() -> bool;
+    fn wb_pop_auth_frame() -> String;
+    fn wb_send_auth_speed(speed: u32);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,6 +97,23 @@ fn wb_pop_focus_unit() -> String {
     String::new()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_is_authoritative_mode() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_auth_frame() -> String {
+    String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_send_auth_speed(_speed: u32) {}
+
+pub fn is_authoritative_mode() -> bool {
+    wb_is_authoritative_mode()
+}
+
 #[derive(Resource)]
 pub struct PersistRes {
     pub save_timer: f32,
@@ -83,6 +122,7 @@ pub struct PersistRes {
     pub force_next_save: bool,
     pub known_agents: Vec<OfflineAgentSpec>,
     pub respawn_timer: f32,
+    pub auth_world_seed: u64,
 }
 
 impl Default for PersistRes {
@@ -94,6 +134,7 @@ impl Default for PersistRes {
             force_next_save: false,
             known_agents: Vec::new(),
             respawn_timer: 2.0,
+            auth_world_seed: 0,
         }
     }
 }
@@ -290,7 +331,7 @@ pub fn poll_world_restore(
     mut persist: ResMut<PersistRes>,
 ) {
     let raw = wb_pop_restore_payload();
-    if raw.is_empty() {
+    if raw.is_empty() || wb_is_authoritative_mode() {
         return;
     }
 
@@ -377,6 +418,61 @@ pub fn poll_world_restore(
     }
 }
 
+/// Applies live authoritative `world_state` snapshots streamed from the Render simulation server.
+/// The browser acts strictly as a read-only camera while connected, so reloading never alters state.
+pub fn poll_authoritative_frame(
+    mut sandbox: ResMut<SandboxRes>,
+    mut clear_color: ResMut<ClearColor>,
+    mut persist: ResMut<PersistRes>,
+) {
+    let raw = wb_pop_auth_frame();
+    if raw.is_empty() {
+        return;
+    }
+
+    let mut lines = raw.lines();
+    let state_b64 = lines.next().unwrap_or("").trim();
+    let theme_line = lines.next().unwrap_or("").trim();
+
+    if !state_b64.is_empty() {
+        if let Ok((world, server_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
+            let new_seed = world.seed;
+            let unit_count = world.units.len();
+            sandbox.world = world;
+            sandbox.sim_speed = server_speed;
+            persist.last_saved_speed = server_speed;
+            persist.last_saved_tick = sandbox.world.tick_count;
+
+            if persist.auth_world_seed != new_seed {
+                persist.auth_world_seed = new_seed;
+                sandbox.selected_unit = None;
+                sandbox.selected_dragon = None;
+                sandbox.selected_kingdom = None;
+                sandbox.selected_tile = None;
+                sandbox.selected_home = None;
+                if unit_count >= 2 {
+                    sandbox.pending_camera_focus = false;
+                    sandbox.pending_camera_cmd = Some(crate::CameraCommand::FitWorld);
+                } else {
+                    sandbox.pending_camera_focus = true;
+                }
+            }
+        }
+    }
+
+    if !theme_line.is_empty() && theme_line != sandbox.theme_line {
+        if let Some(theme) = parse_theme_line(theme_line) {
+            clear_color.0 = Color::srgb(
+                theme.bg_clear[0] as f32 / 255.0,
+                theme.bg_clear[1] as f32 / 255.0,
+                theme.bg_clear[2] as f32 / 255.0,
+            );
+            sandbox.theme = theme;
+            sandbox.theme_line = theme_line.to_string();
+        }
+    }
+}
+
 /// Injects newly joined personal AI agents or newly due Ad-hoc events while the game is open,
 /// auto-respawns any persistent AI character that died live, and handles Locate-on-Map requests.
 pub fn poll_live_agent_sync(
@@ -387,6 +483,10 @@ pub fn poll_live_agent_sync(
     let focus_name = wb_pop_focus_unit();
     if !focus_name.is_empty() {
         sandbox.pending_focus_unit = Some(focus_name);
+    }
+
+    if wb_is_authoritative_mode() {
+        return;
     }
 
     let raw = wb_pop_agent_sync_payload();
@@ -435,12 +535,20 @@ pub fn poll_live_agent_sync(
 }
 
 /// Periodically exports compact RLE world snapshots (~6-18 KB) + user's sim_speed to JS -> localStorage + Supabase
-/// so closing or refreshing any /{server_id} URL never resets the world or loses the user's 1x/3x/8x/Pause pace!
+/// when running in fallback local mode. In authoritative server mode, only forwards speed changes to the server.
 pub fn drive_world_autosave(
     time: Res<Time>,
     sandbox: Res<SandboxRes>,
     mut persist: ResMut<PersistRes>,
 ) {
+    if wb_is_authoritative_mode() {
+        if sandbox.sim_speed != persist.last_saved_speed {
+            persist.last_saved_speed = sandbox.sim_speed;
+            wb_send_auth_speed(sandbox.sim_speed);
+        }
+        return;
+    }
+
     let dt = time.delta_secs().min(0.25);
     persist.save_timer -= dt;
 

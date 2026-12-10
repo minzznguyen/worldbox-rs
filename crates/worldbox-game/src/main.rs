@@ -166,6 +166,7 @@ fn main() {
             (
                 ui::handle_ui_buttons,
                 chat::poll_world_theme,
+                persist::poll_authoritative_frame,
                 persist::poll_world_restore,
                 persist::poll_live_agent_sync,
                 input::camera_controls,
@@ -194,30 +195,33 @@ fn step_simulation(time: Res<Time>, mut sandbox: ResMut<SandboxRes>) {
         sandbox.paint_cooldown = (sandbox.paint_cooldown - dt).max(0.0);
     }
 
-    if sandbox.world.victory.is_some() {
-        sandbox.sim_speed = 0;
-        return;
-    }
-
-    if sandbox.sim_speed == 0 {
-        return;
-    }
-
-    // 20 base ticks/sec at 1x, scaling cleanly to 3x and 8x
-    let step_dt = 1.0 / (20.0 * sandbox.sim_speed as f32);
-    sandbox.tick_accum += dt;
-    let mut steps = 0;
-    while sandbox.tick_accum >= step_dt && steps < 10 {
-        sandbox.world.tick();
-        sandbox.tick_accum -= step_dt;
-        steps += 1;
+    // Authoritative server mode: browser is a read-only live camera (no local simulation ticks)
+    if !persist::is_authoritative_mode() {
         if sandbox.world.victory.is_some() {
             sandbox.sim_speed = 0;
-            break;
+            return;
         }
-    }
-    if steps == 10 {
-        sandbox.tick_accum = 0.0;
+
+        if sandbox.sim_speed == 0 {
+            return;
+        }
+
+        // 20 base ticks/sec at 1x, scaling cleanly to 3x and 8x
+        let step_dt = 1.0 / (20.0 * sandbox.sim_speed as f32);
+        sandbox.tick_accum += dt;
+        let mut steps = 0;
+        while sandbox.tick_accum >= step_dt && steps < 10 {
+            sandbox.world.tick();
+            sandbox.tick_accum -= step_dt;
+            steps += 1;
+            if sandbox.world.victory.is_some() {
+                sandbox.sim_speed = 0;
+                break;
+            }
+        }
+        if steps == 10 {
+            sandbox.tick_accum = 0.0;
+        }
     }
 
     // Clear stale selected unit or dragon if deceased

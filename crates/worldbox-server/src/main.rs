@@ -64,6 +64,7 @@ async fn main() {
     let store = Store::connect_or_memory(database_url.as_deref()).await;
     let worlds = WorldManager::start_all(store.clone()).await;
 
+    let shutdown_worlds = Arc::clone(&worlds);
     let state = AppState {
         root: root.clone(),
         llama_addr: llama_addr.clone(),
@@ -94,8 +95,36 @@ async fn main() {
     println!("  Static web root : {}", root.display());
 
     axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            println!("Shutdown signal received — flushing all authoritative world snapshots...");
+            shutdown_worlds.flush_all().await;
+        })
         .await
         .unwrap_or_else(|e| eprintln!("Server error: {}", e));
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
 }
 
 fn build_router(state: AppState) -> Router {
@@ -569,6 +598,17 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
     let Ok(rt) = state.worlds.get_or_start(&world_id, None).await else {
         return;
     };
+
+    // Ensure any newly joined agent or pending ad-hoc task is reflected in the very first frame
+    rt.sync_from_db().await;
+
+    let world_state = rt.world_state_message().await;
+    if let Ok(txt) = serde_json::to_string(&world_state) {
+        if socket.send(Message::Text(txt)).await.is_err() {
+            return;
+        }
+    }
+
     let snap = rt.snapshot().await;
     let init_msg = json!({ "type": "snapshot", "data": snap }).to_string();
     if socket.send(Message::Text(init_msg)).await.is_err() {
@@ -596,6 +636,28 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Ok(Message::Ping(p))) => {
                         let _ = socket.send(Message::Pong(p)).await;
+                    }
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(cmd) = serde_json::from_str::<Value>(&text) {
+                            match cmd.get("type").and_then(Value::as_str).unwrap_or("") {
+                                "set_speed" => {
+                                    if let Some(spd) = cmd.get("speed").and_then(Value::as_u64) {
+                                        rt.set_speed(spd as u32).await;
+                                    }
+                                }
+                                "set_theme" => {
+                                    if let Some(tl) = cmd.get("theme_line").and_then(Value::as_str) {
+                                        rt.set_theme_line(tl.to_string()).await;
+                                    }
+                                }
+                                "ping" => {
+                                    let _ = socket
+                                        .send(Message::Text(json!({ "type": "pong" }).to_string()))
+                                        .await;
+                                }
+                                _ => {}
+                            }
+                        }
                     }
                     _ => {}
                 }
