@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: worldbox-server
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ALLOW_ANON_MCP
+        value: "true"
+      - key: RUST_LOG
+        value: "info"

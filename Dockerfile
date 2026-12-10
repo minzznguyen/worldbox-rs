@@ -1,32 +1,32 @@
-# Production Dockerfile for Hugging Face Spaces (Free Tier: 2 vCPU, 16 GB RAM, port 7860)
-# Runs BOTH the Rust static server (Bevy 0.15 WASM) AND local llama-server (Qwen2.5-0.5B-Instruct).
+# Multi-stage Docker build for worldbox-server (authoritative multiplayer world engine)
+FROM rust:1-bookworm AS builder
 
-FROM ubuntu:24.04
+WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl tar libgomp1 \
+# Copy workspace manifests & sources (only worldbox-core + worldbox-server are compiled)
+COPY Cargo.toml Cargo.lock ./
+COPY crates/worldbox-core ./crates/worldbox-core
+COPY crates/worldbox-server ./crates/worldbox-server
+COPY crates/worldbox-game/Cargo.toml ./crates/worldbox-game/Cargo.toml
+COPY supabase ./supabase
+
+# Stub worldbox-game lib/main so workspace Cargo.toml parses cleanly without compiling Bevy
+RUN mkdir -p crates/worldbox-game/src && echo "fn main() {}" > crates/worldbox-game/src/main.rs
+
+RUN cargo build --release --package worldbox-server --bin worldbox-server
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# 1. Install prebuilt llama-server binary
-RUN mkdir -p /app/llama && \
-    curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/download/b12921/llama-b12921-bin-ubuntu-x64.tar.gz" \
-    | tar -xz --strip-components=1 -C /app/llama
-
-# 2. Download lightweight Qwen2.5-0.5B-Instruct Q4_K_M GGUF model (~469 MB)
-RUN mkdir -p /app/models && \
-    curl -fsSL "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf" \
-    -o /app/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
-
-# 3. Copy prebuilt Rust server binary and Bevy WASM web bundle
+COPY --from=builder /app/target/release/worldbox-server /app/worldbox-server
 COPY web /app/web
-COPY worldbox-server /app/worldbox-server
-RUN chmod +x /app/worldbox-server
 
-# Hugging Face Spaces expects port 7860
-ENV PORT=7860
-ENV LLAMA_ADDR=127.0.0.1:8081
-EXPOSE 7860
+ENV PORT=8080
+EXPOSE 8080
 
-CMD ["/bin/sh", "-c", "/app/llama/llama-server -m /app/models/qwen2.5-0.5b-instruct-q4_k_m.gguf --host 127.0.0.1 --port 8081 --ctx-size 512 --threads 2 --log-disable & exec /app/worldbox-server /app/web"]
+CMD ["/app/worldbox-server", "/app/web"]
