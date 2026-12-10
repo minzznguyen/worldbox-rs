@@ -201,7 +201,7 @@
     <div id="loader">
       <div class="spinner" aria-hidden="true"></div>
       <div class="loader-title">WorldBox</div>
-      <div id="loader-status" class="loader-sub">Loading WebAssembly simulation…</div>
+      <div id="loader-status" class="loader-sub">Loading...</div>
     </div>
 
     <div id="world-creator" class="hidden" role="dialog" aria-modal="true" aria-label="Create Your World">
@@ -1073,7 +1073,7 @@
         if (initialWorldParam) {
           window.__wbRestorePending = true;
           window.__wbCurrentServerId = initialWorldParam;
-          statusEl.textContent = `Loading persistent world /${initialWorldParam}…`;
+          statusEl.textContent = "Loading...";
           restorePromise = new Promise((resolve) => {
             const tryLoad = () => {
               if (typeof window.__wbLoadPersistentWorld === "function") {
@@ -1102,7 +1102,7 @@
               return { init: mod.default, q };
             } catch (e) {
               lastErr = e;
-              statusEl.textContent = `Reconnecting to simulation bundle (retry ${attempt + 1}/2)…`;
+              statusEl.textContent = "Loading...";
               await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
             }
           }
