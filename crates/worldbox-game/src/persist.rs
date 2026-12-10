@@ -81,6 +81,8 @@ pub struct PersistRes {
     pub last_saved_tick: u64,
     pub last_saved_speed: u32,
     pub force_next_save: bool,
+    pub known_agents: Vec<OfflineAgentSpec>,
+    pub respawn_timer: f32,
 }
 
 impl Default for PersistRes {
@@ -90,6 +92,21 @@ impl Default for PersistRes {
             last_saved_tick: 0,
             last_saved_speed: 1,
             force_next_save: false,
+            known_agents: Vec::new(),
+            respawn_timer: 2.0,
+        }
+    }
+}
+
+fn upsert_known_agents(known: &mut Vec<OfflineAgentSpec>, incoming: &[OfflineAgentSpec]) {
+    for spec in incoming {
+        if let Some(existing) = known
+            .iter_mut()
+            .find(|a| a.name.eq_ignore_ascii_case(&spec.name))
+        {
+            *existing = spec.clone();
+        } else {
+            known.push(spec.clone());
         }
     }
 }
@@ -286,6 +303,8 @@ pub fn poll_world_restore(
     let minute_of_day: u16 = tparts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
 
     let (agents, due_adhoc) = parse_agents_and_adhoc(lines);
+    persist.known_agents = agents.clone();
+    persist.respawn_timer = 2.0;
 
     let mut restored_from_snapshot = false;
     if !state_b64.is_empty() {
@@ -359,34 +378,58 @@ pub fn poll_world_restore(
 }
 
 /// Injects newly joined personal AI agents or newly due Ad-hoc events while the game is open,
-/// and handles Locate-on-Map requests from the Agent Town drawer.
-pub fn poll_live_agent_sync(mut sandbox: ResMut<SandboxRes>, mut persist: ResMut<PersistRes>) {
+/// auto-respawns any persistent AI character that died live, and handles Locate-on-Map requests.
+pub fn poll_live_agent_sync(
+    time: Res<Time>,
+    mut sandbox: ResMut<SandboxRes>,
+    mut persist: ResMut<PersistRes>,
+) {
     let focus_name = wb_pop_focus_unit();
     if !focus_name.is_empty() {
         sandbox.pending_focus_unit = Some(focus_name);
     }
 
     let raw = wb_pop_agent_sync_payload();
-    if raw.is_empty() {
-        return;
-    }
-    let mut lines = raw.lines();
-    let minute_of_day: u16 = lines
-        .next()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
-    let (agents, due_adhoc) = parse_agents_and_adhoc(lines);
-    if agents.is_empty() && due_adhoc.is_empty() {
-        return;
+    if !raw.is_empty() {
+        let mut lines = raw.lines();
+        let minute_of_day: u16 = lines
+            .next()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        let (agents, due_adhoc) = parse_agents_and_adhoc(lines);
+        if !agents.is_empty() {
+            upsert_known_agents(&mut persist.known_agents, &agents);
+        }
+        if !agents.is_empty() || !due_adhoc.is_empty() {
+            let sim_speed = sandbox.sim_speed;
+            let report = sandbox.world.fast_forward_offline(
+                0,
+                sim_speed,
+                minute_of_day,
+                &agents,
+                &due_adhoc,
+            );
+            if report.adhoc_executed > 0 || report.agents_synced > 0 {
+                persist.force_next_save = true;
+            }
+        }
     }
 
-    let sim_speed = sandbox.sim_speed;
-    let report =
-        sandbox
-            .world
-            .fast_forward_offline(0, sim_speed, minute_of_day, &agents, &due_adhoc);
-    if report.adhoc_executed > 0 || report.agents_synced > 0 {
-        persist.force_next_save = true;
+    // Live auto-respawn: keep persistent AI characters consistent between live play and reload
+    if !persist.known_agents.is_empty() {
+        persist.respawn_timer -= time.delta_secs().min(0.25);
+        if persist.respawn_timer <= 0.0 {
+            persist.respawn_timer = 2.0;
+            let mut any_respawned = false;
+            for spec in &persist.known_agents {
+                if sandbox.world.ensure_agent_alive(spec) {
+                    any_respawned = true;
+                }
+            }
+            if any_respawned {
+                persist.force_next_save = true;
+            }
+        }
     }
 }
 

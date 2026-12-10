@@ -453,9 +453,13 @@
       if (rawLocal) localSnap = JSON.parse(rawLocal);
     } catch {}
 
-    let bestSnap = remoteSnap;
-    if (localSnap && (!bestSnap || (localSnap.tick_count || 0) > (bestSnap.tick_count || 0))) {
-      bestSnap = localSnap;
+    // Single source of truth: always prefer the Supabase snapshot when available;
+    // only fall back to localStorage if the remote world has no snapshot yet or is unreachable.
+    const bestSnap = remoteSnap || localSnap;
+    if (remoteSnap) {
+      try {
+        localStorage.setItem(`wb_snap_${wid}`, JSON.stringify(remoteSnap));
+      } catch {}
     }
 
     for (const c of chars) knownAgentIds.add(c.id);

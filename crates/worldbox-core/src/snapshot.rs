@@ -597,6 +597,7 @@ impl World {
 
             let unit_kingdom = if let Some(ui) = existing_idx {
                 let u = &mut self.units[ui];
+                u.traits.add(Traits::IMMORTAL);
                 if clamped_secs > 0 && !spec.routine.is_empty() {
                     u.x = px;
                     u.y = py;
@@ -605,7 +606,9 @@ impl World {
                     u.inside_home = None;
                 }
                 u.kingdom_id
-            } else if let Some(new_id) = self.spawn_unit(spec.race, px, py, Traits(0)) {
+            } else if let Some(new_id) =
+                self.spawn_unit(spec.race, px, py, Traits(Traits::IMMORTAL))
+            {
                 let mut kid = None;
                 if let Some(u) = self.units.iter_mut().find(|u| u.id == new_id) {
                     u.name = spec.name.clone();
@@ -932,6 +935,47 @@ impl World {
             adhoc_executed,
             real_ticks_computed,
         }
+    }
+
+    /// Respawns a persistent AI character at their home tile if they died during live play.
+    /// Returns `true` if a respawn occurred.
+    pub fn ensure_agent_alive(&mut self, spec: &OfflineAgentSpec) -> bool {
+        if self
+            .units
+            .iter()
+            .any(|u| u.name.eq_ignore_ascii_case(&spec.name) && u.hp > 0.0)
+        {
+            return false;
+        }
+        let home = find_walkable_tile(self, (spec.home_x, spec.home_y))
+            .unwrap_or((WORLD_W / 2, WORLD_H / 2));
+        let px = (home.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
+        let py = (home.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
+        if let Some(new_id) = self.spawn_unit(spec.race, px, py, Traits(Traits::IMMORTAL)) {
+            if let Some(u) = self.units.iter_mut().find(|u| u.id == new_id) {
+                u.name = spec.name.clone();
+                u.target_x = px;
+                u.target_y = py;
+            }
+            self.blasts.push(BlastEffect {
+                x: px,
+                y: py,
+                max_radius: 2.0,
+                age: 0.0,
+                duration: 0.30,
+                color: [120, 220, 255],
+            });
+            self.events.push(WorldEvent {
+                year: self.tick_count,
+                text: format!("* {} respawned at home ({}, {}).", spec.name, home.0, home.1),
+            });
+            if self.events.len() > 64 {
+                let excess = self.events.len() - 64;
+                self.events.drain(0..excess);
+            }
+            return true;
+        }
+        false
     }
 }
 
