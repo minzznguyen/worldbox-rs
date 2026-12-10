@@ -21,9 +21,6 @@ const TEXT_DARK: Color = Color::srgb(0.11, 0.115, 0.125); // dark text on white 
 pub struct HudStatsText;
 
 #[derive(Component)]
-pub struct WorldLogText;
-
-#[derive(Component)]
 pub struct ChatLogText;
 
 #[derive(Component)]
@@ -227,29 +224,6 @@ pub fn setup_ui(mut commands: Commands) {
                     },
                 ))
                 .with_children(|left_col| {
-                    left_col
-                        .spawn((
-                            Node {
-                                padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
-                                border: UiRect::all(Val::Px(1.0)),
-                                ..default()
-                            },
-                            BackgroundColor(BG_PANEL),
-                            BorderColor(BORDER_SUBTLE),
-                            BorderRadius::all(Val::Px(8.0)),
-                        ))
-                        .with_children(|log| {
-                            log.spawn((
-                                WorldLogText,
-                                Text::new("[08:00] World created."),
-                                TextFont {
-                                    font_size: 11.5,
-                                    ..default()
-                                },
-                                TextColor(TEXT_MAIN),
-                            ));
-                        });
-
                     left_col
                         .spawn((
                             Node {
@@ -821,18 +795,6 @@ pub fn sync_hud(
         &mut Text,
         (
             With<HudStatsText>,
-            Without<WorldLogText>,
-            Without<ChatLogText>,
-            Without<InspectorText>,
-            Without<VictoryText>,
-            Without<InspectorActionBtnText>,
-        ),
-    >,
-    mut log_q: Query<
-        &mut Text,
-        (
-            With<WorldLogText>,
-            Without<HudStatsText>,
             Without<ChatLogText>,
             Without<InspectorText>,
             Without<VictoryText>,
@@ -844,7 +806,6 @@ pub fn sync_hud(
         (
             With<ChatLogText>,
             Without<HudStatsText>,
-            Without<WorldLogText>,
             Without<InspectorText>,
             Without<VictoryText>,
             Without<InspectorActionBtnText>,
@@ -855,7 +816,6 @@ pub fn sync_hud(
         (
             With<InspectorText>,
             Without<HudStatsText>,
-            Without<WorldLogText>,
             Without<ChatLogText>,
             Without<VictoryText>,
             Without<InspectorActionBtnText>,
@@ -866,7 +826,6 @@ pub fn sync_hud(
         (
             With<VictoryText>,
             Without<HudStatsText>,
-            Without<WorldLogText>,
             Without<ChatLogText>,
             Without<InspectorText>,
             Without<InspectorActionBtnText>,
@@ -877,7 +836,6 @@ pub fn sync_hud(
         (
             With<InspectorActionBtnText>,
             Without<HudStatsText>,
-            Without<WorldLogText>,
             Without<ChatLogText>,
             Without<InspectorText>,
             Without<VictoryText>,
@@ -928,7 +886,6 @@ pub fn sync_hud(
         &mut TextColor,
         (
             Without<HudStatsText>,
-            Without<WorldLogText>,
             Without<ChatLogText>,
             Without<InspectorText>,
             Without<VictoryText>,
@@ -966,22 +923,6 @@ pub fn sync_hud(
             lead_str,
             sandbox.active_power.label()
         );
-    }
-
-    // Update World Event Log (last 4 events with HH:MM timestamps)
-    if let Ok(mut text) = log_q.get_single_mut() {
-        let lines: Vec<String> = world
-            .events
-            .iter()
-            .rev()
-            .take(4)
-            .rev()
-            .map(|e| {
-                let txt = e.text.trim_start_matches("* ");
-                format!("[{}] {}", World::format_hhmm(e.year), txt)
-            })
-            .collect();
-        **text = lines.join("\n");
     }
 
     // Update Villager Chat Log (last 4 one-sentence LLM chats)

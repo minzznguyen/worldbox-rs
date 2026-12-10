@@ -347,7 +347,8 @@ impl WorldRuntime {
             .unwrap_or_default();
 
         let mut adhoc_specs: Vec<OfflineAdhocSpec> = Vec::new();
-        let mut executed_records: Vec<(Uuid, String, Option<String>)> = Vec::new();
+        let mut executed_records: Vec<(Uuid, Uuid, String, String, Value, Option<String>)> =
+            Vec::new();
         for t in pending_tasks {
             if t.execute_at > now {
                 continue;
@@ -361,7 +362,14 @@ impl WorldRuntime {
                     character_name: ch.name.clone(),
                     action,
                 });
-                executed_records.push((t.id, ch.name.clone(), msg));
+                executed_records.push((
+                    t.id,
+                    ch.id,
+                    ch.name.clone(),
+                    t.action_type.clone(),
+                    t.action_params.clone(),
+                    msg,
+                ));
             }
         }
 
@@ -388,17 +396,31 @@ impl WorldRuntime {
             world.step_live_routines(&agent_specs);
         }
 
-        for (task_id, speaker, msg) in executed_records {
+        for (task_id, char_id, speaker, action_type, action_params, msg) in executed_records {
             let _ = self
                 .store
                 .update_adhoc_status(task_id, "completed", Some(now))
+                .await;
+            let _ = self
+                .store
+                .log_event(
+                    &self.world_id,
+                    Some(char_id),
+                    "action_log",
+                    json!({
+                        "task_id": task_id.to_string(),
+                        "character": speaker,
+                        "action_type": action_type,
+                        "params": action_params
+                    }),
+                )
                 .await;
             if let Some(text) = msg.filter(|m| !m.trim().is_empty()) {
                 let _ = self
                     .store
                     .log_event(
                         &self.world_id,
-                        None,
+                        Some(char_id),
                         "chatter",
                         json!({ "speaker": speaker, "message": text }),
                     )
