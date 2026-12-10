@@ -1450,6 +1450,7 @@ pub fn sync_minecraft_inventory(
         description: String,
         qty: u16,
         art: String,
+        held: bool,
     }
 
     let mut entries: Vec<SlotEntry> = Vec::with_capacity(16);
@@ -1457,18 +1458,20 @@ pub fn sync_minecraft_inventory(
         entries.push(SlotEntry {
             name: "Wood".to_string(),
             category: "resource".to_string(),
-            description: "Timber for boats (4) & buildings (10)".to_string(),
+            description: "Chopped timber".to_string(),
             qty: u.wood as u16,
             art: ART_WOOD.to_string(),
+            held: false,
         });
     }
     if u.stone > 0 {
         entries.push(SlotEntry {
             name: "Stone".to_string(),
             category: "resource".to_string(),
-            description: "Stone for walls (1) & buildings (10)".to_string(),
+            description: "Mined stone".to_string(),
             qty: u.stone as u16,
             art: ART_STONE.to_string(),
+            held: false,
         });
     }
     if u.has_boat {
@@ -1478,6 +1481,7 @@ pub fn sync_minecraft_inventory(
             description: "Sails across shallow & deep water".to_string(),
             qty: 1,
             art: ART_BOAT.to_string(),
+            held: false,
         });
     }
     for opt in [
@@ -1498,6 +1502,7 @@ pub fn sync_minecraft_inventory(
                 description: "Equipped survival gear".to_string(),
                 qty: 1,
                 art: item_kind_art(kind).to_string(),
+                held: false,
             });
         }
     }
@@ -1511,6 +1516,7 @@ pub fn sync_minecraft_inventory(
             description: ci.description.clone(),
             qty: ci.qty,
             art: ci.art.clone(),
+            held: u.held_item_id == Some(ci.id),
         });
     }
 
@@ -1530,7 +1536,10 @@ pub fn sync_minecraft_inventory(
 
     for (slot, interaction, mut border) in slot_q.iter_mut() {
         let is_selected = slot.0 == active_idx && slot.0 < entries.len();
-        border.0 = if is_selected || *interaction == Interaction::Hovered {
+        let is_held = entries.get(slot.0).map(|e| e.held).unwrap_or(false);
+        border.0 = if is_held {
+            Color::srgb(0.32, 0.90, 0.56) // crisp emerald ring for active held item
+        } else if is_selected || *interaction == Interaction::Hovered {
             MC_SLOT_ACTIVE_BORDER
         } else {
             MC_SLOT_BORDER
@@ -1575,13 +1584,14 @@ pub fn sync_minecraft_inventory(
 
     if let Ok(mut cap) = cap_q.get_single_mut() {
         if let Some(entry) = entries.get(active_idx) {
+            let prefix = if entry.held { "[HELD] " } else { "" };
             if entry.description.is_empty() {
-                **cap = format!("{} ({}) x{}", entry.name, entry.category, entry.qty);
+                **cap = format!("{}{} ({}) x{}", prefix, entry.name, entry.category, entry.qty);
             } else {
-                **cap = format!("{} — {}", entry.name, entry.description);
+                **cap = format!("{}{} — {}", prefix, entry.name, entry.description);
             }
         } else if entries.is_empty() {
-            **cap = "Empty — chop wood, mine stone, or craft custom items".to_string();
+            **cap = "Empty — craft any custom item via SKILL.md".to_string();
         } else {
             **cap = "Hover or click a slot to inspect".to_string();
         }

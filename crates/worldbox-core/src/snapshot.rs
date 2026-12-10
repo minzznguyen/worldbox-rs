@@ -13,7 +13,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 6;
+const SNAPSHOT_VERSION: u8 = 7;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -163,7 +163,9 @@ impl World {
                 w.str(&item.description);
                 w.u16(item.qty);
                 w.str(&item.art);
+                w.str(&item.hold_style);
             }
+            w.u32(u.held_item_id.unwrap_or(0));
         }
 
         // Dragons
@@ -264,7 +266,7 @@ impl World {
         let ver = r.u8()?;
         let sim_speed: u32 = match ver {
             1 => 1,
-            2 | 3 | 4 | 5 | 6 => r.u8()? as u32,
+            2 | 3 | 4 | 5 | 6 | 7 => r.u8()? as u32,
             other => return Err(format!("Unsupported snapshot version {}", other)),
         };
         let width = r.u16()? as usize;
@@ -411,18 +413,36 @@ impl World {
                 let ci_count = r.u8()? as usize;
                 let mut items = Vec::with_capacity(ci_count);
                 for _ in 0..ci_count {
+                    let id = r.u32()?;
+                    let name = r.str()?;
+                    let category = r.str()?;
+                    let description = r.str()?;
+                    let qty = r.u16()?;
+                    let art = r.str()?;
+                    let hold_style = if ver >= 7 {
+                        r.str()?
+                    } else {
+                        "mascot".to_string()
+                    };
                     items.push(CustomItem {
-                        id: r.u32()?,
-                        name: r.str()?,
-                        category: r.str()?,
-                        description: r.str()?,
-                        qty: r.u16()?,
-                        art: r.str()?,
+                        id,
+                        name,
+                        category,
+                        description,
+                        qty,
+                        art,
+                        hold_style,
                     });
                 }
                 items
             } else {
                 Vec::new()
+            };
+            let held_item_id = if ver >= 7 {
+                let raw = r.u32()?;
+                if raw == 0 { None } else { Some(raw) }
+            } else {
+                None
             };
 
             units.push(Unit {
@@ -458,6 +478,7 @@ impl World {
                 chill_mode,
                 agent_controlled,
                 custom_items,
+                held_item_id,
             });
         }
 
@@ -940,13 +961,22 @@ impl World {
                         }
                     }
                     AgentActionKind::CreateItem => {
-                        if let Some((name, category, description, qty, art)) = ev
-                            .action
-                            .topic
-                            .as_deref()
-                            .and_then(decode_create_item_spec)
+                        if let Some((name, category, description, qty, art, hold_style, equip)) =
+                            ev.action
+                                .topic
+                                .as_deref()
+                                .and_then(decode_create_item_spec)
                         {
-                            match self.give_custom_item(ui, name.clone(), category, description, qty, art) {
+                            match self.give_custom_item(
+                                ui,
+                                name.clone(),
+                                category,
+                                description,
+                                qty,
+                                art,
+                                hold_style,
+                                equip,
+                            ) {
                                 Ok(_) => {
                                     self.blasts.push(BlastEffect {
                                         x: self.units[ui].x,
@@ -967,6 +997,34 @@ impl World {
                                         ev.character_name, name, err
                                     ));
                                 }
+                            }
+                        }
+                    }
+                    AgentActionKind::EquipItem => {
+                        let item_name = ev
+                            .action
+                            .topic
+                            .as_deref()
+                            .or(ev.action.message.as_deref());
+                        match self.equip_custom_item(ui, item_name) {
+                            Ok(Some(_)) => {
+                                custom_log = Some(format!(
+                                    "{} equipped {} in hand!",
+                                    ev.character_name,
+                                    item_name.unwrap_or("item")
+                                ));
+                            }
+                            Ok(None) => {
+                                custom_log = Some(format!(
+                                    "{} put away their held item.",
+                                    ev.character_name
+                                ));
+                            }
+                            Err(err) => {
+                                custom_log = Some(format!(
+                                    "{} could not equip item: {}",
+                                    ev.character_name, err
+                                ));
                             }
                         }
                     }

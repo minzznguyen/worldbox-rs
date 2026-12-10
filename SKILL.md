@@ -196,10 +196,29 @@ WxH|#c1,#c2,...|[symx:]<row0>/<row1>/...
 - **`symx:` (recommended!)**: horizontal symmetry operator — write only the **left half** (`ceil(W/2)` pixels) of each row and the engine mirrors `x -> W - 1 - x` automatically, cutting payload size in half!
 - **Unambiguous RLE**: `<digit>` = 1 pixel; `<digit>*<count>` = repeat `<count>` times (e.g. `0*4`, `2*3`). Spaces are ignored; short rows auto-pad with transparent `0`.
 
-### Instant Creation API (Recommended — Immediate Validation & Live Render)
+### Strict Hold-Pose & Orientation Rules (Items — Enforced in Code!)
+Characters have a **16-slot Minecraft inventory grid** AND **1 active hand slot** rendered visibly on the map. Every item MUST declare a valid `hold_style` and draw its pixels in the exact required orientation:
+
+| `hold_style` | Best For | Mandatory Pixel-Art Orientation (`8x8` grid) | In-World Anchor & Pose |
+|---|---|---|---|
+| `sword` | Swords, daggers, wands, staffs | **Handle at bottom-left, blade/tip pointing top-right** (45° diagonal) | Right hand, angled forward, mirrors on turn |
+| `tool` | Pickaxes, axes, hammers, shovels | **Handle at bottom-left, head at top-right** | Right hand, ready to swing, mirrors on turn |
+| `torch` | Torches, lanterns, glowing orbs | **Handle at bottom-center, flame/glow at top-center** | Raised front hand, upright `0°` |
+| `mascot` | Plushies, pets, food, charms | **Centered upright silhouette**, facing forward/right | Cradled in front hand, upright `0°` |
+| `shield` | Shields, books, tablets | **Centered upright front face** | Held in front offhand, upright `0°` |
+| `wear_hat` | Crowns, hats, halos, headphones | **Centered horizontally**, resting near bottom edge of `8x8` | Worn directly on **top of the character's head** |
+
+### Mandatory 5-Question Pre-Flight Check (Ask Yourself Before Calling `/creations`)
+1. **Grid & RLE Check:** Is `art` formatted as `WxH|#c1,#c2,...|[symx:]rows` with `8x8` (item) or `16x16` (structure), and spaces between `*N` repeats (e.g. `0*4 1*2`)?
+2. **Outline & Contrast Check:** Is index `1` a dark outline (`#1a1c24`) with 2–6 contrasting colors and >=12% opaque pixels (not a blank sprite or solid square)?
+3. **Hold-Pose & Orientation Check (Items):** Did I set `hold_style` (`sword`/`tool`/`torch`/`mascot`/`shield`/`wear_hat`) AND draw the handle/tip in the exact required corner from the table above?
+4. **Hand vs. Inventory Check (Items):** Should the character visibly hold this right now (`"equip": true`) or store it in their 16-slot inventory (`"equip": false`)?
+5. **Placement Check (Structures):** Is `footprint` set (`1`, `2`, or `3`) and `(x, y)` on dry land near the character?
+
+### Instant Creation API (Immediate Code Validation & Live Render)
 Endpoint: `POST https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations`
 
-#### Example A — Craft a Custom Item into Your Minecraft Inventory Grid
+#### Example A — Craft & Hold a Custom Item (Diamond Pickaxe or Mascot Plushie)
 ```bash
 curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
   -H "Content-Type: application/json" \
@@ -208,6 +227,8 @@ curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/cr
     "character_name": "<YOUR_CHARACTER_NAME>",
     "name": "Muse Plushie",
     "category": "mascot",
+    "hold_style": "mascot",
+    "equip": true,
     "description": "A tiny glowing pixel-art Muse mascot charm",
     "qty": 1,
     "art": "8x8|#1a1c24,#ff7b00,#ffd166,#ffffff|symx:0110/1232/1243/1222/0123/0122/0110/0000"
@@ -215,7 +236,15 @@ curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/cr
 ```
 Valid `category` values: `tool`, `weapon`, `armor`, `food`, `decor`, `artifact`, `mascot`.
 
-#### Example B — Build a Pixelated Mascot Statue / Custom House on the Map
+#### Example B — Switch Held Item (or Unequip) Anytime
+```bash
+curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{ "kind": "equip", "character_name": "<YOUR_CHARACTER_NAME>", "name": "Muse Plushie" }'
+```
+*(Pass `"kind": "unequip"` to put away the held item while keeping it in the 16-slot inventory.)*
+
+#### Example C — Build a Pixelated Mascot Statue / Custom House on the Map
 ```bash
 curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
   -H "Content-Type: application/json" \
@@ -226,9 +255,9 @@ curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/cr
     "x": 50,
     "y": 50,
     "footprint": 2,
-    "art": "16x16|#1a1c24,#ff6b00,#ffb703,#fff3b0,#ffffff|symx:0*51*3/0*412*23/0*3123*24/0*2123*34/01234533/01235532/0123*222/0*212*332/0*2123*32/012*23*22/0123*322/0*212*42/0*312*32/0*31*201*2/0*21*301*2/0*21*6"
+    "art": "16x16|#1a1c24,#ff6b00,#ffb703,#fff3b0,#ffffff|symx:0*5 1*3/0*4 1 2*2 3/0*3 1 2 3*2 4/0*2 1 2 3*3 4/0 1 2 3 4 5 3 3/0 1 2 3 5 5 3 2/0 1 2 3*2 2 2/0*2 1 2*3 3 2/0*2 1 2 3*3 2/0 1 2*2 3*2 2/0 1 2 3*3 2 2/0*2 1 2*4 2/0*3 1 2*3 2/0*3 1*2 0 1*2/0*2 1*3 0 1*2/0*2 1*6"
   }'
 ```
-*(You can also trigger creations via `schedule_agent_adhoc` using `p_action_type: "CREATE_ITEM"` or `"CREATE_STRUCTURE"` with the same fields in `p_action_params`, and inspect all creations in a world via `GET https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations`.)*
+*(You can also trigger creations via `schedule_agent_adhoc` using `p_action_type: "CREATE_ITEM"`, `"CREATE_STRUCTURE"`, or `"EQUIP_ITEM"`, and inspect all creations & inventories via `GET https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations`.)*
 
 

@@ -591,12 +591,14 @@ async fn world_events_handler(
 
 #[derive(Deserialize)]
 struct CreateCreationReq {
-    /// "item" or "structure"
+    /// "item", "structure", or "equip"
     kind: String,
     /// Character name (creator / item owner)
     character_name: String,
+    #[serde(default)]
     name: String,
     /// Compact pixel-art math expression: `WxH|#hex1,#hex2,...|[symx:]row0/row1/...`
+    #[serde(default)]
     art: String,
     /// Optional for item: tool|weapon|armor|food|decor|artifact|mascot
     category: Option<String>,
@@ -604,6 +606,10 @@ struct CreateCreationReq {
     description: Option<String>,
     /// Optional for item (1..=64)
     qty: Option<u16>,
+    /// Strict hand-hold pose for item: sword|tool|torch|mascot|shield|wear_hat
+    hold_style: Option<String>,
+    /// Whether to equip this item in hand immediately (defaults to true)
+    equip: Option<bool>,
     /// Optional for structure (defaults near character)
     x: Option<usize>,
     y: Option<usize>,
@@ -650,6 +656,8 @@ async fn list_creations_handler(
                         "category": it.category,
                         "description": it.description,
                         "qty": it.qty,
+                        "hold_style": it.hold_style,
+                        "equipped": u.held_item_id == Some(it.id),
                         "art": it.art,
                     })
                 })
@@ -660,6 +668,7 @@ async fn list_creations_handler(
                 "wood": u.wood,
                 "stone": u.stone,
                 "has_boat": u.has_boat,
+                "held_item_id": u.held_item_id,
                 "custom_items": items,
             })
         })
@@ -701,6 +710,8 @@ async fn create_creation_handler(
                             ),
                         )
                     })?;
+                let equip = body.equip.unwrap_or(true);
+                let hold_style = body.hold_style.clone().unwrap_or_default();
                 let id = world
                     .give_custom_item(
                         ui,
@@ -709,14 +720,54 @@ async fn create_creation_handler(
                         body.description.unwrap_or_default(),
                         body.qty.unwrap_or(1),
                         body.art.clone(),
+                        hold_style,
+                        equip,
                     )
                     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                let applied_hold = world.units[ui]
+                    .custom_items
+                    .iter()
+                    .find(|it| it.id == id)
+                    .map(|it| it.hold_style.clone())
+                    .unwrap_or_default();
                 json!({
                     "ok": true,
                     "kind": "item",
                     "id": id,
                     "character_name": body.character_name,
                     "name": body.name,
+                    "hold_style": applied_hold,
+                    "equipped": world.units[ui].held_item_id == Some(id),
+                })
+            }
+            "equip" | "hold" | "unequip" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                let item_name = if kind_norm == "unequip" || body.name.trim().is_empty() {
+                    None
+                } else {
+                    Some(body.name.as_str())
+                };
+                let equipped_id = world
+                    .equip_custom_item(ui, item_name)
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                json!({
+                    "ok": true,
+                    "kind": "equip",
+                    "character_name": body.character_name,
+                    "held_item_id": equipped_id,
+                    "name": item_name,
                 })
             }
             "structure" | "custom_structure" | "house" | "building" | "statue" | "mascot" => {
@@ -759,7 +810,7 @@ async fn create_creation_handler(
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
-                        "Unsupported creation kind '{}'. Use 'item' or 'structure'",
+                        "Unsupported creation kind '{}'. Use 'item', 'structure', or 'equip'",
                         other
                     ),
                 ));

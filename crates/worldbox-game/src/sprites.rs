@@ -45,6 +45,7 @@ pub struct UnitVisual {
     pub utility: Entity,
     pub badge: Entity,
     pub chat_dot: Entity,
+    pub held_custom: Entity,
     pub last_x: f32,
     pub last_y: f32,
     pub vis_wx: f32,
@@ -57,6 +58,7 @@ pub struct UnitVisual {
 #[derive(Resource, Default)]
 pub struct UnitVisualPool {
     pub map: HashMap<u32, UnitVisual>,
+    pub custom_item_cache: HashMap<String, Handle<Image>>,
 }
 
 fn make_rgba_image(
@@ -506,12 +508,52 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
     commands.insert_resource(UnitVisualPool::default());
 }
 
+/// Computes exact local `(translation, rotation, size)` for a character's 1 active held item
+/// according to the strict `hold_style` rules (`sword`, `tool`, `torch`, `mascot`, `shield`, `wear_hat`).
+fn hold_pose_transform(style: &str, flip: bool, walk_bob: f32) -> (Vec3, Quat, Vec2) {
+    let dir = if flip { -1.0 } else { 1.0 };
+    match style {
+        "sword" => (
+            Vec3::new(dir * 5.2, 1.4 + walk_bob, 0.045),
+            Quat::from_rotation_z(-dir * 0.18),
+            Vec2::splat(8.5),
+        ),
+        "tool" => (
+            Vec3::new(dir * 5.0, 1.6 + walk_bob, 0.045),
+            Quat::from_rotation_z(-dir * 0.10),
+            Vec2::splat(8.0),
+        ),
+        "torch" => (
+            Vec3::new(dir * 4.8, 2.6 + walk_bob * 0.8, 0.045),
+            Quat::IDENTITY,
+            Vec2::splat(7.5),
+        ),
+        "shield" => (
+            Vec3::new(dir * 3.4, -0.4 + walk_bob * 0.5, 0.046),
+            Quat::IDENTITY,
+            Vec2::splat(7.5),
+        ),
+        "wear_hat" => (
+            Vec3::new(0.0, 6.4 + walk_bob * 0.6, 0.048),
+            Quat::IDENTITY,
+            Vec2::splat(8.0),
+        ),
+        // "mascot" and default handheld object
+        _ => (
+            Vec3::new(dir * 4.8, 0.6 + walk_bob, 0.045),
+            Quat::IDENTITY,
+            Vec2::splat(7.5),
+        ),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn sync_unit_sprites(
     time: Res<Time>,
     sandbox: Res<SandboxRes>,
     chat: Res<ChatRes>,
     bank: Res<UnitSpriteBank>,
+    mut images: ResMut<Assets<Image>>,
     mut pool: ResMut<UnitVisualPool>,
     mut commands: Commands,
     mut tf_q: Query<&mut Transform>,
@@ -641,6 +683,24 @@ pub fn sync_unit_sprites(
             .map(|b| b.speaker_id == u.id)
             .unwrap_or(false);
 
+        let held_custom_info: Option<(Handle<Image>, &str)> = u
+            .held_item_id
+            .and_then(|hid| u.custom_items.iter().find(|it| it.id == hid))
+            .and_then(|it| {
+                let handle = if let Some(h) = pool.custom_item_cache.get(&it.art) {
+                    h.clone()
+                } else {
+                    let h = crate::buildings::pixel_art_to_image(
+                        &mut images,
+                        &it.art,
+                        worldbox_core::MAX_ITEM_ART_DIM,
+                    )?;
+                    pool.custom_item_cache.insert(it.art.clone(), h.clone());
+                    h
+                };
+                Some((handle, it.hold_style.as_str()))
+            });
+
         if let Some(vis) = pool.map.get_mut(&u.id) {
             let gap_x = target_wx - vis.vis_wx;
             let gap_y = base_wy - vis.vis_wy;
@@ -695,6 +755,11 @@ pub fn sync_unit_sprites(
                 0
             };
             let flip = vis.facing_left;
+            let walk_bob = if moved && !on_boat {
+                vis.walk_phase.sin() * 0.45
+            } else {
+                0.0
+            };
 
             if let Ok(mut tf) = tf_q.get_mut(vis.root) {
                 tf.translation = Vec3::new(vis.vis_wx, vis.vis_wy + wave_bob, target_wz);
@@ -738,7 +803,7 @@ pub fn sync_unit_sprites(
                 sp.color = tunic_col;
             }
             if let Ok(mut v) = vis_q.get_mut(vis.weapon) {
-                *v = if weapon_img.is_some() {
+                *v = if weapon_img.is_some() && held_custom_info.is_none() {
                     Visibility::Inherited
                 } else {
                     Visibility::Hidden
@@ -790,6 +855,23 @@ pub fn sync_unit_sprites(
                     Visibility::Hidden
                 };
             }
+            if let Some((h_img, h_style)) = held_custom_info {
+                let (h_pos, h_rot, h_sz) = hold_pose_transform(h_style, flip, walk_bob);
+                if let Ok(mut v) = vis_q.get_mut(vis.held_custom) {
+                    *v = Visibility::Inherited;
+                }
+                if let Ok(mut sp) = sp_q.get_mut(vis.held_custom) {
+                    sp.image = h_img;
+                    sp.custom_size = Some(h_sz);
+                    sp.flip_x = flip;
+                }
+                if let Ok(mut tf) = tf_q.get_mut(vis.held_custom) {
+                    tf.translation = h_pos;
+                    tf.rotation = h_rot;
+                }
+            } else if let Ok(mut v) = vis_q.get_mut(vis.held_custom) {
+                *v = Visibility::Hidden;
+            }
         } else {
             let mut shadow_e = Entity::PLACEHOLDER;
             let mut boat_e = Entity::PLACEHOLDER;
@@ -800,6 +882,7 @@ pub fn sync_unit_sprites(
             let mut utility_e = Entity::PLACEHOLDER;
             let mut badge_e = Entity::PLACEHOLDER;
             let mut chat_e = Entity::PLACEHOLDER;
+            let mut held_custom_e = Entity::PLACEHOLDER;
 
             let root = commands
                 .spawn((
@@ -875,7 +958,7 @@ pub fn sync_unit_sprites(
                                 ..default()
                             },
                             Transform::from_xyz(0.0, 0.0, 0.02),
-                            if weapon_img.is_some() {
+                            if weapon_img.is_some() && held_custom_info.is_none() {
                                 Visibility::Inherited
                             } else {
                                 Visibility::Hidden
@@ -942,6 +1025,30 @@ pub fn sync_unit_sprites(
                             },
                         ))
                         .id();
+                    let (hc_img, hc_pos, hc_rot, hc_sz, hc_vis) =
+                        if let Some((img, style)) = held_custom_info {
+                            let (p, r, s) = hold_pose_transform(style, false, 0.0);
+                            (img, p, r, s, Visibility::Inherited)
+                        } else {
+                            (
+                                bank.weapon_wood.clone(),
+                                Vec3::new(5.0, 1.0, 0.045),
+                                Quat::IDENTITY,
+                                Vec2::splat(8.0),
+                                Visibility::Hidden,
+                            )
+                        };
+                    held_custom_e = parent
+                        .spawn((
+                            Sprite {
+                                image: hc_img,
+                                custom_size: Some(hc_sz),
+                                ..default()
+                            },
+                            Transform::from_translation(hc_pos).with_rotation(hc_rot),
+                            hc_vis,
+                        ))
+                        .id();
                     if !u.name.is_empty() {
                         let char_count = u.name.chars().count().clamp(2, 16) as f32;
                         let pill_w = (char_count * 4.4 + 6.0).max(20.0);
@@ -979,6 +1086,7 @@ pub fn sync_unit_sprites(
                     utility: utility_e,
                     badge: badge_e,
                     chat_dot: chat_e,
+                    held_custom: held_custom_e,
                     last_x: anim_x,
                     last_y: anim_y,
                     vis_wx: target_wx,

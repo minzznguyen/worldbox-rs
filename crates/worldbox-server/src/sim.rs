@@ -840,14 +840,29 @@ pub fn action_from_json(action_type: &str, params: &Value) -> Result<AgentAction
                 .unwrap_or("");
             let qty = params.get("qty").and_then(Value::as_u64).unwrap_or(1) as u16;
             let art = params.get("art").and_then(Value::as_str).unwrap_or("");
+            let hold_style = params
+                .get("hold_style")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let equip = params
+                .get("equip")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
             Some(worldbox_core::encode_create_item_spec(
                 name,
                 category,
                 description,
                 qty,
                 art,
+                hold_style,
+                equip,
             ))
         }
+        AgentActionKind::EquipItem => params
+            .get("name")
+            .or_else(|| params.get("item_name"))
+            .and_then(Value::as_str)
+            .map(|s| s.to_string()),
         AgentActionKind::CreateStructure => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let footprint = params

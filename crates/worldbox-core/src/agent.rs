@@ -27,6 +27,7 @@ pub enum AgentActionKind {
     Follow,
     CreateItem,
     CreateStructure,
+    EquipItem,
 }
 
 impl AgentActionKind {
@@ -48,6 +49,7 @@ impl AgentActionKind {
             Self::Follow => "FOLLOW",
             Self::CreateItem => "CREATE_ITEM",
             Self::CreateStructure => "CREATE_STRUCTURE",
+            Self::EquipItem => "EQUIP_ITEM",
         }
     }
 
@@ -70,8 +72,9 @@ impl AgentActionKind {
             "CREATE_ITEM" | "CRAFT_ITEM" | "MAKE_ITEM" => Ok(Self::CreateItem),
             "CREATE_STRUCTURE" | "BUILD_CUSTOM" | "CREATE_BUILDING" | "BUILD_STATUE"
             | "CREATE_MASCOT" => Ok(Self::CreateStructure),
+            "EQUIP_ITEM" | "HOLD_ITEM" | "EQUIP" | "UNEQUIP_ITEM" => Ok(Self::EquipItem),
             other => Err(format!(
-                "Unsupported action_type '{}'. Allowed: MOVE_TO, SAY, STOP, CHILL, CHOP_WOOD, MINE_STONE, BUILD_BOAT, BUILD_HOME, BUILD_WALL, FOLLOW, CREATE_ITEM, CREATE_STRUCTURE, WORK, SOCIALIZE, REST, EXPLORE",
+                "Unsupported action_type '{}'. Allowed: MOVE_TO, SAY, STOP, CHILL, CHOP_WOOD, MINE_STONE, BUILD_BOAT, BUILD_HOME, BUILD_WALL, FOLLOW, CREATE_ITEM, CREATE_STRUCTURE, EQUIP_ITEM, WORK, SOCIALIZE, REST, EXPLORE",
                 other
             )),
         }
@@ -84,19 +87,25 @@ pub fn encode_create_item_spec(
     description: &str,
     qty: u16,
     art: &str,
+    hold_style: &str,
+    equip: bool,
 ) -> String {
     let clean = |s: &str| s.replace('\x1f', " ").trim().to_string();
     format!(
-        "{}\x1f{}\x1f{}\x1f{}\x1f{}",
+        "{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}\x1f{}",
         clean(name),
         clean(category),
         clean(description),
         qty.clamp(1, 64),
-        clean(art)
+        clean(art),
+        clean(hold_style),
+        if equip { "1" } else { "0" }
     )
 }
 
-pub fn decode_create_item_spec(raw: &str) -> Option<(String, String, String, u16, String)> {
+pub fn decode_create_item_spec(
+    raw: &str,
+) -> Option<(String, String, String, u16, String, String, bool)> {
     let mut parts = raw.split('\x1f');
     let name = parts.next()?.trim().to_string();
     let category = parts.next().unwrap_or("artifact").trim().to_string();
@@ -107,10 +116,12 @@ pub fn decode_create_item_spec(raw: &str) -> Option<(String, String, String, u16
         .unwrap_or(1)
         .clamp(1, 64);
     let art = parts.next()?.trim().to_string();
+    let hold_style = parts.next().unwrap_or("").trim().to_string();
+    let equip = parts.next().map(|s| s.trim() != "0").unwrap_or(true);
     if name.is_empty() || art.is_empty() {
         return None;
     }
-    Some((name, category, description, qty, art))
+    Some((name, category, description, qty, art, hold_style, equip))
 }
 
 pub fn encode_create_structure_spec(name: &str, footprint: u8, art: &str) -> String {
@@ -173,6 +184,7 @@ impl AgentAction {
                 .as_deref()
                 .and_then(decode_create_item_spec)
                 .ok_or_else(|| "CREATE_ITEM requires 'name' and 'art' pixel-art expression".to_string())?;
+            World::validate_hold_style(&spec.5, &spec.1)?;
             crate::pixel_art::validate_creation_art(&spec.4, false)?;
         }
         if self.kind == AgentActionKind::CreateStructure {

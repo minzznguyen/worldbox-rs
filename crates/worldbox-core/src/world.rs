@@ -742,6 +742,8 @@ pub struct CustomItem {
     pub description: String,
     pub qty: u16,
     pub art: String,
+    /// Strict hand-hold pose: "sword" | "tool" | "torch" | "mascot" | "shield" | "wear_hat"
+    pub hold_style: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -789,6 +791,7 @@ pub struct Unit {
     pub chill_mode: bool,
     pub agent_controlled: bool,
     pub custom_items: Vec<CustomItem>,
+    pub held_item_id: Option<u32>,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -2308,11 +2311,34 @@ impl World {
             chill_mode: false,
             agent_controlled: false,
             custom_items: Vec::new(),
+            held_item_id: None,
         });
         Some(id)
     }
 
-    /// Crafts or stacks an AI-designed pixel-art custom item into a unit's Minecraft-style inventory grid.
+    pub fn validate_hold_style(raw: &str, category: &str) -> Result<String, String> {
+        let trimmed = raw.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            return Ok(match category {
+                "weapon" => "sword",
+                "tool" => "tool",
+                "armor" => "wear_hat",
+                _ => "mascot",
+            }
+            .to_string());
+        }
+        match trimmed.as_str() {
+            "sword" | "tool" | "torch" | "mascot" | "shield" | "wear_hat" => Ok(trimmed),
+            other => Err(format!(
+                "Invalid hold_style '{}'. Allowed: sword, tool, torch, mascot, shield, wear_hat",
+                other
+            )),
+        }
+    }
+
+    /// Crafts or stacks an AI-designed pixel-art custom item into a unit's Minecraft-style inventory grid,
+    /// optionally equipping it immediately into the unit's 1 active hand slot.
+    #[allow(clippy::too_many_arguments)]
     pub fn give_custom_item(
         &mut self,
         unit_idx: usize,
@@ -2321,6 +2347,8 @@ impl World {
         description: String,
         qty: u16,
         art: String,
+        hold_style: String,
+        equip: bool,
     ) -> Result<u32, String> {
         let clean_name: String = name.trim().chars().take(32).collect();
         if clean_name.is_empty() {
@@ -2333,6 +2361,7 @@ impl World {
                 _ => "artifact".to_string(),
             }
         };
+        let clean_hold = Self::validate_hold_style(&hold_style, &clean_cat)?;
         let clean_desc: String = description.trim().chars().take(120).collect();
         let clean_art = art.trim().to_string();
         crate::pixel_art::validate_creation_art(&clean_art, false)?;
@@ -2349,11 +2378,16 @@ impl World {
         {
             existing.qty = existing.qty.saturating_add(add_qty).min(64);
             existing.art = clean_art;
+            existing.hold_style = clean_hold;
             if !clean_desc.is_empty() {
                 existing.description = clean_desc;
             }
             existing.category = clean_cat;
-            return Ok(existing.id);
+            let eid = existing.id;
+            if equip {
+                self.units[unit_idx].held_item_id = Some(eid);
+            }
+            return Ok(eid);
         }
 
         if self.units[unit_idx].custom_items.len() >= MAX_CUSTOM_ITEMS_PER_UNIT {
@@ -2372,8 +2406,36 @@ impl World {
             description: clean_desc,
             qty: add_qty,
             art: clean_art,
+            hold_style: clean_hold,
         });
+        if equip || self.units[unit_idx].held_item_id.is_none() {
+            self.units[unit_idx].held_item_id = Some(id);
+        }
         Ok(id)
+    }
+
+    /// Equips (or unequips when `item_name` is None/empty) a custom item from the unit's inventory
+    /// into their single active hand slot.
+    pub fn equip_custom_item(
+        &mut self,
+        unit_idx: usize,
+        item_name: Option<&str>,
+    ) -> Result<Option<u32>, String> {
+        if unit_idx >= self.units.len() {
+            return Err("Unit not found".to_string());
+        }
+        let Some(name) = item_name.map(str::trim).filter(|s| !s.is_empty()) else {
+            self.units[unit_idx].held_item_id = None;
+            return Ok(None);
+        };
+        let found = self.units[unit_idx]
+            .custom_items
+            .iter()
+            .find(|it| it.name.eq_ignore_ascii_case(name))
+            .map(|it| it.id)
+            .ok_or_else(|| format!("Item '{}' not found in inventory", name))?;
+        self.units[unit_idx].held_item_id = Some(found);
+        Ok(Some(found))
     }
 
     /// Places or updates an AI-designed pixel-art structure, house, statue, or mascot on the world map.
