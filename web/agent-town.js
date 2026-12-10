@@ -688,6 +688,9 @@
         try {
           const msg = JSON.parse(ev.data);
           if (msg.event === "postgres_changes") {
+            if (authWs && authWs.readyState === WebSocket.OPEN) {
+              authWs.send(JSON.stringify({ type: "sync_now" }));
+            }
             syncLiveAgentsNow();
           }
         } catch {}

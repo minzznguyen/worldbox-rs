@@ -655,6 +655,9 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
                                         .send(Message::Text(json!({ "type": "pong" }).to_string()))
                                         .await;
                                 }
+                                "sync_now" => {
+                                    rt.sync_from_db().await;
+                                }
                                 _ => {}
                             }
                         }
