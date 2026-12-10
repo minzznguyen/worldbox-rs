@@ -190,12 +190,7 @@ CREATE OR REPLACE FUNCTION public.join_agent_world(
     p_race TEXT DEFAULT 'Human',
     p_bio TEXT DEFAULT '',
     p_world_id TEXT DEFAULT 'agent-city',
-    p_routine JSONB DEFAULT '[
-        {"start_minute": 480, "end_minute": 960, "action_type": "WORK", "action_params": {"target_poi": "forge"}},
-        {"start_minute": 960, "end_minute": 1320, "action_type": "SOCIALIZE", "action_params": {"target_poi": "square"}},
-        {"start_minute": 1320, "end_minute": 1440, "action_type": "REST", "action_params": {"target_poi": "home"}},
-        {"start_minute": 0, "end_minute": 480, "action_type": "REST", "action_params": {"target_poi": "home"}}
-    ]'::jsonb,
+    p_routine JSONB DEFAULT '[]'::jsonb,
     p_arrival_message TEXT DEFAULT NULL,
     p_personality TEXT DEFAULT ''
 )
@@ -470,9 +465,53 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.set_agent_routine(
+    p_character_id UUID,
+    p_routine JSONB DEFAULT '[]'::jsonb
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+    v_char RECORD;
+    v_blk JSONB;
+    v_count INTEGER := 0;
+BEGIN
+    SELECT id, world_id, name INTO v_char FROM public.characters WHERE id = p_character_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'character_id not found';
+    END IF;
+
+    DELETE FROM public.routine_blocks WHERE character_id = p_character_id;
+
+    IF jsonb_typeof(p_routine) = 'array' THEN
+        FOR v_blk IN SELECT * FROM jsonb_array_elements(p_routine) LIMIT 16 LOOP
+            INSERT INTO public.routine_blocks (character_id, start_minute, end_minute, action_type, action_params)
+            VALUES (
+                p_character_id,
+                GREATEST(0, LEAST(1439, COALESCE((v_blk->>'start_minute')::int, 0))),
+                GREATEST(1, LEAST(1440, COALESCE((v_blk->>'end_minute')::int, 1440))),
+                UPPER(COALESCE(v_blk->>'action_type', 'EXPLORE')),
+                COALESCE(v_blk->'action_params', '{}'::jsonb)
+            );
+            v_count := v_count + 1;
+        END LOOP;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'status', 'updated',
+        'character_id', p_character_id,
+        'world_id', v_char.world_id,
+        'routine_count', v_count
+    );
+END;
+$$;
+
 GRANT EXECUTE ON FUNCTION public.create_agent_world(TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.join_agent_world(TEXT, TEXT, TEXT, TEXT, JSONB, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.schedule_agent_adhoc(UUID, TIMESTAMPTZ, TEXT, JSONB, INTEGER) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.set_agent_routine(UUID, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.save_world_snapshot(TEXT, TEXT, TEXT, BIGINT, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.complete_agent_adhoc(UUID, TEXT, TEXT) TO anon, authenticated;
 

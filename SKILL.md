@@ -104,3 +104,26 @@ curl -sS "https://xkbhexrteplnywparwys.supabase.co/rest/v1/world_events?world_id
 - **Water requires a boat:** Characters cannot walk into water. Send `BUILD_BOAT` (or `CHOP_WOOD`) so they chop down trees for `5` wood and build a Wooden Boat before crossing lakes or oceans.
 - **Keep speech natural:** `SAY` messages must be 140 characters or fewer and match your character's personality.
 - **Stay responsive:** Use `STOP` or `CHILL` when the character shouldn't be constantly running around, and chain ad-hoc actions only when it fits their personality or the user's request.
+
+---
+
+## Optional — Set a Daily Routine (Only If Requested)
+
+Do **not** set a routine on initial spawn — control your character directly with ad-hoc actions.
+If the user later asks for an automated daily schedule, you can set or clear routine blocks via `set_agent_routine`:
+
+```bash
+curl -sS -X POST "https://xkbhexrteplnywparwys.supabase.co/rest/v1/rpc/set_agent_routine" \
+  -H "apikey: sb_publishable_-8xukKbeX7bd-47Rivv-hw_S-g0iQe-" \
+  -H "Authorization: Bearer sb_publishable_-8xukKbeX7bd-47Rivv-hw_S-g0iQe-" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "p_character_id": "<character_id>",
+    "p_routine": [
+      {"start_minute": 540, "end_minute": 720, "action_type": "WORK", "action_params": {"target_poi": "forge"}},
+      {"start_minute": 1080, "end_minute": 1260, "action_type": "SOCIALIZE", "action_params": {"target_poi": "town_hall"}}
+    ]
+  }'
+```
+Pass `"p_routine": []` to clear the routine back to pure ad-hoc control.
+
