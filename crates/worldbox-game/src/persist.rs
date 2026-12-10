@@ -57,6 +57,15 @@ export function wb_pop_auth_frame() {
   return '';
 }
 
+export function wb_pop_unit_deltas() {
+  if (typeof window !== 'undefined' && typeof window.__wbLatestUnitDeltas === 'string' && window.__wbLatestUnitDeltas.length > 0) {
+    const frame = window.__wbLatestUnitDeltas;
+    window.__wbLatestUnitDeltas = '';
+    return frame;
+  }
+  return '';
+}
+
 export function wb_send_auth_speed(speed) {
   if (typeof window !== 'undefined' && typeof window.__wbSendAuthSpeed === 'function') {
     window.__wbSendAuthSpeed(speed);
@@ -71,6 +80,7 @@ extern "C" {
     fn wb_pop_focus_unit() -> String;
     fn wb_is_authoritative_mode() -> bool;
     fn wb_pop_auth_frame() -> String;
+    fn wb_pop_unit_deltas() -> String;
     fn wb_send_auth_speed(speed: u32);
 }
 
@@ -104,6 +114,11 @@ fn wb_is_authoritative_mode() -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn wb_pop_auth_frame() -> String {
+    String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_unit_deltas() -> String {
     String::new()
 }
 
@@ -426,49 +441,108 @@ pub fn poll_authoritative_frame(
     mut persist: ResMut<PersistRes>,
 ) {
     let raw = wb_pop_auth_frame();
-    if raw.is_empty() {
-        return;
-    }
+    if !raw.is_empty() {
+        let mut lines = raw.lines();
+        let state_b64 = lines.next().unwrap_or("").trim();
+        let theme_line = lines.next().unwrap_or("").trim();
 
-    let mut lines = raw.lines();
-    let state_b64 = lines.next().unwrap_or("").trim();
-    let theme_line = lines.next().unwrap_or("").trim();
+        if !state_b64.is_empty() {
+            if let Ok((world, server_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
+                let new_seed = world.seed;
+                let unit_count = world.units.len();
+                sandbox.world = world;
+                sandbox.sim_speed = server_speed;
+                persist.last_saved_speed = server_speed;
+                persist.last_saved_tick = sandbox.world.tick_count;
 
-    if !state_b64.is_empty() {
-        if let Ok((world, server_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
-            let new_seed = world.seed;
-            let unit_count = world.units.len();
-            sandbox.world = world;
-            sandbox.sim_speed = server_speed;
-            persist.last_saved_speed = server_speed;
-            persist.last_saved_tick = sandbox.world.tick_count;
-
-            if persist.auth_world_seed != new_seed {
-                persist.auth_world_seed = new_seed;
-                sandbox.selected_unit = None;
-                sandbox.selected_dragon = None;
-                sandbox.selected_kingdom = None;
-                sandbox.selected_tile = None;
-                sandbox.selected_home = None;
-                if unit_count >= 2 {
-                    sandbox.pending_camera_focus = false;
-                    sandbox.pending_camera_cmd = Some(crate::CameraCommand::FitWorld);
-                } else {
-                    sandbox.pending_camera_focus = true;
+                if persist.auth_world_seed != new_seed {
+                    persist.auth_world_seed = new_seed;
+                    sandbox.selected_unit = None;
+                    sandbox.selected_dragon = None;
+                    sandbox.selected_kingdom = None;
+                    sandbox.selected_tile = None;
+                    sandbox.selected_home = None;
+                    if unit_count >= 2 {
+                        sandbox.pending_camera_focus = false;
+                        sandbox.pending_camera_cmd = Some(crate::CameraCommand::FitWorld);
+                    } else {
+                        sandbox.pending_camera_focus = true;
+                    }
                 }
+            }
+        }
+
+        if !theme_line.is_empty() && theme_line != sandbox.theme_line {
+            if let Some(theme) = parse_theme_line(theme_line) {
+                clear_color.0 = Color::srgb(
+                    theme.bg_clear[0] as f32 / 255.0,
+                    theme.bg_clear[1] as f32 / 255.0,
+                    theme.bg_clear[2] as f32 / 255.0,
+                );
+                sandbox.theme = theme;
+                sandbox.theme_line = theme_line.to_string();
             }
         }
     }
 
-    if !theme_line.is_empty() && theme_line != sandbox.theme_line {
-        if let Some(theme) = parse_theme_line(theme_line) {
-            clear_color.0 = Color::srgb(
-                theme.bg_clear[0] as f32 / 255.0,
-                theme.bg_clear[1] as f32 / 255.0,
-                theme.bg_clear[2] as f32 / 255.0,
-            );
-            sandbox.theme = theme;
-            sandbox.theme_line = theme_line.to_string();
+    let delta_raw = wb_pop_unit_deltas();
+    if !delta_raw.is_empty() {
+        let mut lines = delta_raw.lines();
+        if let Some(header) = lines.next() {
+            let mut hp = header.split('\t');
+            if let Some(tick) = hp.next().and_then(|s| s.parse::<u64>().ok()) {
+                if tick >= sandbox.world.tick_count {
+                    sandbox.world.tick_count = tick;
+                    persist.last_saved_tick = tick;
+                }
+            }
+            if let Some(spd) = hp.next().and_then(|s| s.parse::<u32>().ok()) {
+                sandbox.sim_speed = spd;
+                persist.last_saved_speed = spd;
+            }
+        }
+        for line in lines {
+            let cols: Vec<&str> = line.split('\t').collect();
+            if cols.len() < 12 {
+                continue;
+            }
+            let Ok(uid) = cols[0].parse::<u32>() else {
+                continue;
+            };
+            if let Some(u) = sandbox.world.units.iter_mut().find(|u| u.id == uid) {
+                if let Ok(x) = cols[1].parse::<f32>() {
+                    u.x = x;
+                }
+                if let Ok(y) = cols[2].parse::<f32>() {
+                    u.y = y;
+                }
+                if let Ok(hp) = cols[3].parse::<f32>() {
+                    u.hp = hp;
+                }
+                if let Ok(wood) = cols[4].parse::<u8>() {
+                    u.wood = wood;
+                }
+                if let Ok(stone) = cols[5].parse::<u8>() {
+                    u.stone = stone;
+                }
+                u.has_boat = cols[6] == "1";
+                if let Ok(af) = cols[7].parse::<u8>() {
+                    u.attack_flash = af;
+                }
+                let hx = cols[8].parse::<i32>().unwrap_or(-1);
+                let hy = cols[9].parse::<i32>().unwrap_or(-1);
+                u.inside_home = if hx >= 0 && hy >= 0 {
+                    Some((hx as usize, hy as usize))
+                } else {
+                    None
+                };
+                if let Ok(rx) = cols[10].parse::<f32>() {
+                    u.home_room_x = rx;
+                }
+                if let Ok(ry) = cols[11].parse::<f32>() {
+                    u.home_room_y = ry;
+                }
+            }
         }
     }
 }

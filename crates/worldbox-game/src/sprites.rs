@@ -47,6 +47,9 @@ pub struct UnitVisual {
     pub chat_dot: Entity,
     pub last_x: f32,
     pub last_y: f32,
+    pub vis_wx: f32,
+    pub vis_wy: f32,
+    pub move_hold: f32,
     pub facing_left: bool,
     pub walk_phase: f32,
 }
@@ -548,7 +551,7 @@ pub fn sync_unit_sprites(
         } else {
             0.0
         };
-        let (target_wx, target_wy, target_wz, root_visible, anim_x, anim_y) =
+        let (target_wx, base_wy, target_wz, root_visible, anim_x, anim_y) =
             if let Some((hx, hy)) = u.inside_home {
                 let bkind = world.buildings[hy * WORLD_W + hx];
                 let open = crate::buildings::is_home_open(&sandbox, hx, hy);
@@ -571,8 +574,9 @@ pub fn sync_unit_sprites(
                 let wx = (u.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
                 let wy = (0.5 - u.y / WORLD_H as f32) * WORLD_SPRITE_H;
                 let wz = 2.0 + (u.y / WORLD_H as f32) * 0.5;
-                (wx, wy + 2.0 + wave_bob, wz, true, u.x, u.y)
+                (wx, wy + 2.0, wz, true, u.x, u.y)
             };
+        let target_wy = base_wy + wave_bob;
         let r_idx = match u.race {
             Race::Human => 0,
             Race::Elf => 1,
@@ -638,12 +642,40 @@ pub fn sync_unit_sprites(
             .unwrap_or(false);
 
         if let Some(vis) = pool.map.get_mut(&u.id) {
+            let gap_x = target_wx - vis.vis_wx;
+            let gap_y = base_wy - vis.vis_wy;
+            let gap_sq = gap_x * gap_x + gap_y * gap_y;
+
+            if gap_sq > 48.0 * 48.0 {
+                // Large jump (respawn or entering/exiting a house): snap cleanly
+                vis.vis_wx = target_wx;
+                vis.vis_wy = base_wy;
+            } else {
+                // 60 FPS smooth exponential glide toward latest authoritative server position
+                let rate = 12.0 * (sandbox.sim_speed.max(1) as f32).sqrt();
+                let alpha = 1.0 - (-rate * dt).exp();
+                vis.vis_wx += gap_x * alpha;
+                vis.vis_wy += gap_y * alpha;
+            }
+
             let dx = anim_x - vis.last_x;
             let dy = anim_y - vis.last_y;
-            let moved = (dx * dx + dy * dy) > 0.0002;
+            let sim_moved = (dx * dx + dy * dy) > 0.0002;
+            let visual_gliding = gap_sq > 0.09;
+
             if dx.abs() > 0.015 {
                 vis.facing_left = dx < 0.0;
+            } else if gap_x.abs() > 0.2 {
+                vis.facing_left = gap_x < 0.0;
             }
+
+            if sim_moved || visual_gliding {
+                vis.move_hold = 0.14;
+            } else {
+                vis.move_hold = (vis.move_hold - dt).max(0.0);
+            }
+
+            let moved = vis.move_hold > 0.0;
             if moved && !on_boat {
                 vis.walk_phase = (vis.walk_phase + dt * 11.0 * (sandbox.sim_speed.max(1) as f32).sqrt())
                     % std::f32::consts::TAU;
@@ -665,7 +697,7 @@ pub fn sync_unit_sprites(
             let flip = vis.facing_left;
 
             if let Ok(mut tf) = tf_q.get_mut(vis.root) {
-                tf.translation = Vec3::new(target_wx, target_wy, target_wz);
+                tf.translation = Vec3::new(vis.vis_wx, vis.vis_wy + wave_bob, target_wz);
             }
             if let Ok(mut v) = vis_q.get_mut(vis.root) {
                 *v = if root_visible {
@@ -949,6 +981,9 @@ pub fn sync_unit_sprites(
                     chat_dot: chat_e,
                     last_x: anim_x,
                     last_y: anim_y,
+                    vis_wx: target_wx,
+                    vis_wy: base_wy,
+                    move_hold: 0.0,
                     facing_left: false,
                     walk_phase: 0.0,
                 },

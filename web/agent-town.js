@@ -27,6 +27,7 @@
   window.__wbFlushSnapshotRequested = false;
   window.__wbAuthoritativeMode = false;
   window.__wbLatestAuthFrame = "";
+  window.__wbLatestUnitDeltas = "";
 
   let latestSnap = null;
   let knownAgentIds = new Set();
@@ -350,6 +351,7 @@
       authWs = null;
     }
     window.__wbLatestAuthFrame = "";
+    window.__wbLatestUnitDeltas = "";
 
     try {
       const wsUrl = `${AUTH_SERVER_WS}/ws/worlds/${encodeURIComponent(wid)}`;
@@ -373,6 +375,17 @@
             window.__wbAuthoritativeMode = true;
             window.__wbRestorePending = false;
             window.__wbLatestAuthFrame = `${msg.state_b64}\n${msg.theme_line || ""}`;
+          } else if (msg.type === "unit_deltas" && Array.isArray(msg.units)) {
+            window.__wbAuthoritativeMode = true;
+            const rows = [`${Number(msg.tick) || 0}\t${Number(msg.sim_speed) || 0}`];
+            for (const u of msg.units) {
+              const hx = Array.isArray(u.inside_home) ? u.inside_home[0] : -1;
+              const hy = Array.isArray(u.inside_home) ? u.inside_home[1] : -1;
+              rows.push(
+                `${u.id}\t${u.x}\t${u.y}\t${u.hp}\t${u.wood}\t${u.stone}\t${u.has_boat ? 1 : 0}\t${u.attack_flash || 0}\t${hx}\t${hy}\t${u.home_room_x || 0}\t${u.home_room_y || 0}`
+              );
+            }
+            window.__wbLatestUnitDeltas = rows.join("\n");
           }
         } catch {}
       };

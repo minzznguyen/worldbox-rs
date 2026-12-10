@@ -44,6 +44,21 @@ pub struct WorldSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnitDelta {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub hp: f32,
+    pub wood: u8,
+    pub stone: u8,
+    pub has_boat: bool,
+    pub attack_flash: u8,
+    pub inside_home: Option<(usize, usize)>,
+    pub home_room_x: f32,
+    pub home_room_y: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BroadcastMessage {
     WorldState {
@@ -53,6 +68,12 @@ pub enum BroadcastMessage {
         theme_line: String,
         state_b64: String,
         clock_hhmm: String,
+    },
+    UnitDeltas {
+        world_id: String,
+        tick: u64,
+        sim_speed: u32,
+        units: Vec<UnitDelta>,
     },
     Tick {
         world_id: String,
@@ -204,7 +225,7 @@ impl WorldRuntime {
 
         let tick_rt = Arc::clone(&runtime);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(200)); // 5 Hz
+            let mut interval = tokio::time::interval(Duration::from_millis(100)); // 10 Hz
             loop {
                 interval.tick().await;
                 tick_rt.step_once().await;
@@ -497,7 +518,7 @@ impl WorldRuntime {
         let has_viewers = self.tx.receiver_count() > 0;
 
         // Poll Supabase for newly joined characters, routines, and due ad-hoc tasks
-        let sync_interval = if has_viewers { 8 } else { 50 };
+        let sync_interval = if has_viewers { 16 } else { 100 };
         if step_num % sync_interval == 0 {
             self.sync_from_db().await;
         }
@@ -506,7 +527,8 @@ impl WorldRuntime {
         let now_epoch = now.timestamp();
         let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
         let sim_speed = *self.sim_speed.read().await;
-        let theme_line = if has_viewers && step_num % 2 == 0 {
+        let send_full_state = has_viewers && step_num % 10 == 0;
+        let theme_line = if send_full_state {
             self.theme_line.read().await.clone()
         } else {
             String::new()
@@ -518,11 +540,11 @@ impl WorldRuntime {
 
             let evs = sched.step(&mut world, now_epoch, minute_of_day);
 
-            // Match browser simulation pace: 20 ticks/sec at 1x (= 4 ticks per 200ms step)
+            // Match browser simulation pace: 20 ticks/sec at 1x (= 2 ticks per 100ms step)
             let ticks_to_run = if world.victory.is_some() {
                 0
             } else {
-                (4 * sim_speed).min(32)
+                (2 * sim_speed).min(16)
             };
             for _ in 0..ticks_to_run {
                 world.tick();
@@ -531,7 +553,7 @@ impl WorldRuntime {
                 }
             }
 
-            let t_msg = if has_viewers && step_num % 2 == 0 {
+            let t_msg = if send_full_state {
                 Some(BroadcastMessage::Tick {
                     world_id: self.world_id.clone(),
                     tick: world.tick_count,
@@ -542,7 +564,7 @@ impl WorldRuntime {
                 None
             };
 
-            let ws_msg = if has_viewers && step_num % 2 == 0 {
+            let ws_msg = if send_full_state {
                 Some(BroadcastMessage::WorldState {
                     world_id: self.world_id.clone(),
                     tick: world.tick_count,
@@ -550,6 +572,30 @@ impl WorldRuntime {
                     theme_line,
                     state_b64: world.to_snapshot_b64_with_speed(sim_speed),
                     clock_hhmm: format_hhmm(minute_of_day),
+                })
+            } else if has_viewers {
+                let units: Vec<UnitDelta> = world
+                    .units
+                    .iter()
+                    .map(|u| UnitDelta {
+                        id: u.id,
+                        x: u.x,
+                        y: u.y,
+                        hp: u.hp,
+                        wood: u.wood,
+                        stone: u.stone,
+                        has_boat: u.has_boat,
+                        attack_flash: u.attack_flash,
+                        inside_home: u.inside_home,
+                        home_room_x: u.home_room_x,
+                        home_room_y: u.home_room_y,
+                    })
+                    .collect();
+                Some(BroadcastMessage::UnitDeltas {
+                    world_id: self.world_id.clone(),
+                    tick: world.tick_count,
+                    sim_speed,
+                    units,
                 })
             } else {
                 None
@@ -566,7 +612,7 @@ impl WorldRuntime {
         }
 
         // Persist authoritative snapshot to Supabase every ~5s (or immediately when dirty)
-        if step_num % 25 == 0 || *self.dirty.read().await {
+        if step_num % 50 == 0 || *self.dirty.read().await {
             self.flush_snapshot(false).await;
         }
 
