@@ -421,6 +421,20 @@
     }
   };
 
+  window.__wbSendAuthEquip = (unitId, itemName) => {
+    if (authWs && authWs.readyState === WebSocket.OPEN) {
+      try {
+        authWs.send(
+          JSON.stringify({
+            type: "equip_item",
+            unit_id: Number(unitId) || 0,
+            item_name: String(itemName || ""),
+          })
+        );
+      } catch {}
+    }
+  };
+
   // Strictly read-only browser camera: the cloud server + database is the ONLY source of truth.
   // The browser never writes snapshots to Supabase or localStorage.
   window.__wbOnWorldSnapshot = () => {};

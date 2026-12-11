@@ -54,6 +54,8 @@ pub struct InspectorActionBtn;
 #[derive(Component)]
 pub struct InspectorActionBtnText;
 
+pub const HAND_SLOT_IDX: usize = 16;
+
 #[derive(Component)]
 pub struct MinecraftInvPanel;
 
@@ -69,10 +71,30 @@ pub struct MinecraftInvSlotQty(pub usize);
 #[derive(Component)]
 pub struct MinecraftInvCaption;
 
-#[derive(Resource, Default)]
+#[derive(Component)]
+pub struct DragCursorIcon;
+
+#[derive(Resource)]
 pub struct InventoryUiRes {
+    pub unit_id: Option<u32>,
+    pub inv_slots: [Option<String>; 16],
+    pub dragging_from: Option<usize>,
+    pub dragging_key: Option<String>,
     pub selected_slot: usize,
     pub icon_cache: HashMap<String, Handle<Image>>,
+}
+
+impl Default for InventoryUiRes {
+    fn default() -> Self {
+        Self {
+            unit_id: None,
+            inv_slots: std::array::from_fn(|_| None),
+            dragging_from: None,
+            dragging_key: None,
+            selected_slot: 0,
+            icon_cache: HashMap::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +134,22 @@ pub enum UiAction {
 }
 
 pub fn setup_ui(mut commands: Commands) {
+    commands.spawn((
+        DragCursorIcon,
+        ImageNode::default(),
+        Node {
+            position_type: PositionType::Absolute,
+            width: Val::Px(34.0),
+            height: Val::Px(34.0),
+            left: Val::Px(0.0),
+            top: Val::Px(0.0),
+            ..default()
+        },
+        GlobalZIndex(100),
+        PickingBehavior::IGNORE,
+        Visibility::Hidden,
+    ));
+
     commands
         .spawn(Node {
             width: Val::Percent(100.0),
@@ -324,20 +362,81 @@ pub fn setup_ui(mut commands: Commands) {
                         },
                         TextColor(TEXT_MAIN),
                     ));
-                    // Minecraft-style 4x4 visual item grid (visible when inspecting a unit)
+                    // Minecraft-style HAND (1x1) + INVENTORY (4x4) drag-and-drop UI
                     insp.spawn((
                         MinecraftInvPanel,
                         Node {
                             display: Display::None,
                             flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(5.0),
+                            row_gap: Val::Px(6.0),
                             margin: UiRect::top(Val::Px(4.0)),
                             ..default()
                         },
                     ))
                     .with_children(|inv| {
+                        // 1x1 HAND Slot
+                        inv.spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: Val::Px(4.0),
+                            ..default()
+                        })
+                        .with_children(|hand_sec| {
+                            hand_sec.spawn((
+                                Text::new("HAND (1x1)"),
+                                TextFont {
+                                    font_size: 10.5,
+                                    ..default()
+                                },
+                                TextColor(Color::srgb(0.45, 0.92, 0.64)),
+                            ));
+                            hand_sec
+                                .spawn((
+                                    Button,
+                                    MinecraftInvSlot(HAND_SLOT_IDX),
+                                    Node {
+                                        width: Val::Px(52.0),
+                                        height: Val::Px(52.0),
+                                        border: UiRect::all(Val::Px(2.0)),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    },
+                                    BackgroundColor(MC_SLOT_BG),
+                                    BorderColor(Color::srgb(0.32, 0.90, 0.56)),
+                                    BorderRadius::all(Val::Px(5.0)),
+                                ))
+                                .with_children(|slot| {
+                                    slot.spawn((
+                                        MinecraftInvSlotIcon(HAND_SLOT_IDX),
+                                        ImageNode::default(),
+                                        Node {
+                                            width: Val::Px(34.0),
+                                            height: Val::Px(34.0),
+                                            ..default()
+                                        },
+                                        Visibility::Hidden,
+                                    ));
+                                    slot.spawn((
+                                        MinecraftInvSlotQty(HAND_SLOT_IDX),
+                                        Text::new(""),
+                                        TextFont {
+                                            font_size: 10.5,
+                                            ..default()
+                                        },
+                                        TextColor(TEXT_MAIN),
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            right: Val::Px(3.0),
+                                            bottom: Val::Px(1.0),
+                                            ..default()
+                                        },
+                                    ));
+                                });
+                        });
+
+                        // 4x4 INVENTORY Grid
                         inv.spawn((
-                            Text::new("INVENTORY"),
+                            Text::new("INVENTORY (4x4)"),
                             TextFont {
                                 font_size: 10.5,
                                 ..default()
@@ -1417,71 +1516,106 @@ fn item_kind_art(kind: ItemKind) -> &'static str {
     }
 }
 
-/// Populates the Inspector's Minecraft-style 4x4 visual inventory grid for the selected unit,
-/// rendering crisp pixel-art icons for Wood, Stone, Boat, gear, and all AI-created custom items.
+/// Populates the Inspector's Minecraft-style HAND (1x1) + INVENTORY (4x4) visual grid for the
+/// selected unit, supporting click-and-hold drag-and-drop between slots and live cloud equip sync.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn sync_minecraft_inventory(
-    sandbox: Res<SandboxRes>,
+    mut sandbox: ResMut<SandboxRes>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
     mut images: ResMut<Assets<Image>>,
     mut inv_ui: ResMut<InventoryUiRes>,
-    mut panel_q: Query<&mut Node, With<MinecraftInvPanel>>,
+    mut panel_q: Query<&mut Node, (With<MinecraftInvPanel>, Without<DragCursorIcon>)>,
     mut slot_q: Query<(&MinecraftInvSlot, &Interaction, &mut BorderColor)>,
-    mut icon_q: Query<(&MinecraftInvSlotIcon, &mut ImageNode, &mut Visibility)>,
+    mut icon_q: Query<
+        (&MinecraftInvSlotIcon, &mut ImageNode, &mut Visibility),
+        Without<DragCursorIcon>,
+    >,
     mut qty_q: Query<(&MinecraftInvSlotQty, &mut Text), Without<MinecraftInvCaption>>,
     mut cap_q: Query<&mut Text, With<MinecraftInvCaption>>,
+    mut drag_q: Query<
+        (&mut Node, &mut ImageNode, &mut Visibility),
+        (With<DragCursorIcon>, Without<MinecraftInvPanel>),
+    >,
 ) {
-    let unit = sandbox
-        .selected_unit
-        .and_then(|uid| sandbox.world.units.iter().find(|u| u.id == uid));
+    let selected_uid = sandbox.selected_unit;
+    let unit_idx = selected_uid
+        .and_then(|uid| sandbox.world.units.iter().position(|u| u.id == uid));
 
     let Ok(mut panel_node) = panel_q.get_single_mut() else {
         return;
     };
 
-    let Some(u) = unit else {
+    let Some(ui_idx) = unit_idx else {
         panel_node.display = Display::None;
+        inv_ui.dragging_from = None;
+        inv_ui.dragging_key = None;
+        if let Ok((_, _, mut dvis)) = drag_q.get_single_mut() {
+            *dvis = Visibility::Hidden;
+        }
         return;
     };
     panel_node.display = Display::Flex;
 
+    let uid = sandbox.world.units[ui_idx].id;
+    if inv_ui.unit_id != Some(uid) {
+        inv_ui.unit_id = Some(uid);
+        inv_ui.inv_slots = std::array::from_fn(|_| None);
+        inv_ui.dragging_from = None;
+        inv_ui.dragging_key = None;
+        inv_ui.selected_slot = HAND_SLOT_IDX;
+    }
+
+    #[derive(Clone)]
     struct SlotEntry {
+        key: String,
         name: String,
         category: String,
         description: String,
         qty: u16,
         art: String,
-        held: bool,
+        custom_id: Option<u32>,
     }
 
-    let mut entries: Vec<SlotEntry> = Vec::with_capacity(16);
+    let u = &sandbox.world.units[ui_idx];
+    let mut catalog: HashMap<String, SlotEntry> = HashMap::new();
+    let mut ordered_keys: Vec<String> = Vec::new();
+    let mut add_entry = |entry: SlotEntry| {
+        ordered_keys.push(entry.key.clone());
+        catalog.insert(entry.key.clone(), entry);
+    };
+
     if u.wood > 0 {
-        entries.push(SlotEntry {
+        add_entry(SlotEntry {
+            key: "wood".to_string(),
             name: "Wood".to_string(),
             category: "resource".to_string(),
             description: "Chopped timber".to_string(),
             qty: u.wood as u16,
             art: ART_WOOD.to_string(),
-            held: false,
+            custom_id: None,
         });
     }
     if u.stone > 0 {
-        entries.push(SlotEntry {
+        add_entry(SlotEntry {
+            key: "stone".to_string(),
             name: "Stone".to_string(),
             category: "resource".to_string(),
             description: "Mined stone".to_string(),
             qty: u.stone as u16,
             art: ART_STONE.to_string(),
-            held: false,
+            custom_id: None,
         });
     }
     if u.has_boat {
-        entries.push(SlotEntry {
+        add_entry(SlotEntry {
+            key: "boat".to_string(),
             name: "Wooden Boat".to_string(),
             category: "vehicle".to_string(),
             description: "Sails across shallow & deep water".to_string(),
             qty: 1,
             art: ART_BOAT.to_string(),
-            held: false,
+            custom_id: None,
         });
     }
     for opt in [
@@ -1493,107 +1627,247 @@ pub fn sync_minecraft_inventory(
         u.inventory.consumable,
     ] {
         if let Some(kind) = opt {
-            if entries.len() >= 16 {
-                break;
-            }
-            entries.push(SlotEntry {
+            add_entry(SlotEntry {
+                key: format!("gear:{}", kind.name()),
                 name: kind.name().to_string(),
                 category: "gear".to_string(),
                 description: "Equipped survival gear".to_string(),
                 qty: 1,
                 art: item_kind_art(kind).to_string(),
-                held: false,
+                custom_id: None,
             });
         }
     }
     for ci in &u.custom_items {
-        if entries.len() >= 16 {
-            break;
-        }
-        entries.push(SlotEntry {
+        add_entry(SlotEntry {
+            key: format!("custom:{}", ci.id),
             name: ci.name.clone(),
             category: ci.category.clone(),
             description: ci.description.clone(),
             qty: ci.qty,
             art: ci.art.clone(),
-            held: u.held_item_id == Some(ci.id),
+            custom_id: Some(ci.id),
         });
     }
 
-    // Track hover / click selection
-    let mut hovered_slot = None;
-    for (slot, interaction, _) in slot_q.iter() {
-        match *interaction {
-            Interaction::Pressed => inv_ui.selected_slot = slot.0,
-            Interaction::Hovered => hovered_slot = Some(slot.0),
-            Interaction::None => {}
+    let mut hand_key: Option<String> = u
+        .held_item_id
+        .map(|hid| format!("custom:{}", hid))
+        .filter(|k| catalog.contains_key(k));
+
+    // Reconcile inv_slots[0..16]: remove missing or hand-equipped keys, place newly acquired items in first free slot
+    for slot in &mut inv_ui.inv_slots {
+        if let Some(k) = slot {
+            if !catalog.contains_key(k) || hand_key.as_deref() == Some(k.as_str()) {
+                *slot = None;
+            }
         }
     }
-    if inv_ui.selected_slot >= entries.len() && !entries.is_empty() {
-        inv_ui.selected_slot = 0;
+    for k in &ordered_keys {
+        if hand_key.as_deref() == Some(k.as_str()) {
+            continue;
+        }
+        let already = inv_ui.inv_slots.iter().any(|s| s.as_deref() == Some(k.as_str()));
+        if !already {
+            if let Some(empty) = inv_ui.inv_slots.iter_mut().find(|s| s.is_none()) {
+                *empty = Some(k.clone());
+            }
+        }
     }
+
+    // Detect currently hovered slot (0..=16)
+    let mut hovered_slot: Option<usize> = None;
+    for (slot, interaction, _) in slot_q.iter() {
+        if matches!(*interaction, Interaction::Hovered | Interaction::Pressed) {
+            hovered_slot = Some(slot.0);
+        }
+    }
+
+    let slot_key_at = |idx: usize, inv_slots: &[Option<String>; 16], hk: &Option<String>| -> Option<String> {
+        if idx == HAND_SLOT_IDX {
+            hk.clone()
+        } else {
+            inv_slots.get(idx).and_then(|s| s.clone())
+        }
+    };
+
+    // Start click-and-hold drag on left mouse press over a filled slot
+    if mouse.just_pressed(MouseButton::Left) {
+        if let Some(src) = hovered_slot {
+            inv_ui.selected_slot = src;
+            if let Some(k) = slot_key_at(src, &inv_ui.inv_slots, &hand_key) {
+                inv_ui.dragging_from = Some(src);
+                inv_ui.dragging_key = Some(k);
+            }
+        }
+    }
+
+    // Complete drop / swap on left mouse release
+    if mouse.just_released(MouseButton::Left) {
+        if let (Some(src), Some(drag_k)) = (inv_ui.dragging_from.take(), inv_ui.dragging_key.take())
+        {
+            if let Some(dst) = hovered_slot {
+                if dst != src {
+                    if src < 16 && dst < 16 {
+                        // Move or swap inside 4x4 INVENTORY
+                        inv_ui.inv_slots.swap(src, dst);
+                        inv_ui.selected_slot = dst;
+                    } else if src < 16 && dst == HAND_SLOT_IDX {
+                        // Drag from INVENTORY -> HAND (1x1)
+                        if let Some(entry) = catalog.get(&drag_k) {
+                            if let Some(cid) = entry.custom_id {
+                                let prev_hand = hand_key.take();
+                                inv_ui.inv_slots[src] = prev_hand;
+                                hand_key = Some(drag_k.clone());
+                                sandbox.world.units[ui_idx].held_item_id = Some(cid);
+                                crate::persist::send_auth_equip(uid, &entry.name);
+                                inv_ui.selected_slot = HAND_SLOT_IDX;
+                            }
+                        }
+                    } else if src == HAND_SLOT_IDX && dst < 16 {
+                        // Drag from HAND (1x1) -> INVENTORY
+                        let dst_key = inv_ui.inv_slots[dst].clone();
+                        if let Some(dk) = dst_key {
+                            if let Some(dst_entry) = catalog.get(&dk) {
+                                if let Some(dst_cid) = dst_entry.custom_id {
+                                    // Swap HAND item with target custom item in inventory
+                                    inv_ui.inv_slots[dst] = Some(drag_k.clone());
+                                    hand_key = Some(dk);
+                                    sandbox.world.units[ui_idx].held_item_id = Some(dst_cid);
+                                    crate::persist::send_auth_equip(uid, &dst_entry.name);
+                                    inv_ui.selected_slot = dst;
+                                }
+                            }
+                        } else {
+                            // Drop HAND item into empty inventory slot (unequip)
+                            inv_ui.inv_slots[dst] = Some(drag_k.clone());
+                            hand_key = None;
+                            sandbox.world.units[ui_idx].held_item_id = None;
+                            crate::persist::send_auth_equip(uid, "");
+                            inv_ui.selected_slot = dst;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Update floating DragCursorIcon while holding mouse button
+    if let Ok((mut dnode, mut dimg, mut dvis)) = drag_q.get_single_mut() {
+        if let Some(ref dk) = inv_ui.dragging_key {
+            if let Some(entry) = catalog.get(dk) {
+                let handle = if let Some(h) = inv_ui.icon_cache.get(&entry.art) {
+                    Some(h.clone())
+                } else if let Some(h) =
+                    crate::buildings::pixel_art_to_image(&mut images, &entry.art, MAX_ITEM_ART_DIM)
+                {
+                    inv_ui.icon_cache.insert(entry.art.clone(), h.clone());
+                    Some(h)
+                } else {
+                    None
+                };
+                if let Some(h) = handle {
+                    dimg.image = h;
+                    if let Ok(win) = windows.get_single() {
+                        if let Some(pos) = win.cursor_position() {
+                            dnode.left = Val::Px(pos.x - 17.0);
+                            dnode.top = Val::Px(pos.y - 17.0);
+                        }
+                    }
+                    *dvis = Visibility::Visible;
+                } else {
+                    *dvis = Visibility::Hidden;
+                }
+            } else {
+                *dvis = Visibility::Hidden;
+            }
+        } else {
+            *dvis = Visibility::Hidden;
+        }
+    }
+
     let active_idx = hovered_slot.unwrap_or(inv_ui.selected_slot);
 
     for (slot, interaction, mut border) in slot_q.iter_mut() {
-        let is_selected = slot.0 == active_idx && slot.0 < entries.len();
-        let is_held = entries.get(slot.0).map(|e| e.held).unwrap_or(false);
-        border.0 = if is_held {
-            Color::srgb(0.32, 0.90, 0.56) // crisp emerald ring for active held item
-        } else if is_selected || *interaction == Interaction::Hovered {
+        let is_hand = slot.0 == HAND_SLOT_IDX;
+        let is_hovered = matches!(*interaction, Interaction::Hovered | Interaction::Pressed);
+        let is_selected = slot.0 == active_idx;
+        border.0 = if is_hovered {
             MC_SLOT_ACTIVE_BORDER
+        } else if is_hand {
+            Color::srgb(0.32, 0.90, 0.56)
+        } else if is_selected {
+            BORDER_HOVER
         } else {
             MC_SLOT_BORDER
         };
     }
 
     for (icon_slot, mut img_node, mut vis) in icon_q.iter_mut() {
-        if let Some(entry) = entries.get(icon_slot.0) {
-            let handle = if let Some(h) = inv_ui.icon_cache.get(&entry.art) {
-                h.clone()
-            } else if let Some(h) =
-                crate::buildings::pixel_art_to_image(&mut images, &entry.art, MAX_ITEM_ART_DIM)
-            {
-                inv_ui.icon_cache.insert(entry.art.clone(), h.clone());
-                h
-            } else if let Some(h) =
-                crate::buildings::pixel_art_to_image(&mut images, ART_FALLBACK_ITEM, MAX_ITEM_ART_DIM)
-            {
-                inv_ui.icon_cache.insert(entry.art.clone(), h.clone());
-                h
-            } else {
+        let lifted = inv_ui.dragging_from == Some(icon_slot.0);
+        let key_opt = slot_key_at(icon_slot.0, &inv_ui.inv_slots, &hand_key);
+        if !lifted {
+            if let Some(entry) = key_opt.as_deref().and_then(|k| catalog.get(k)) {
+                let handle = if let Some(h) = inv_ui.icon_cache.get(&entry.art) {
+                    h.clone()
+                } else if let Some(h) = crate::buildings::pixel_art_to_image(
+                    &mut images,
+                    &entry.art,
+                    MAX_ITEM_ART_DIM,
+                ) {
+                    inv_ui.icon_cache.insert(entry.art.clone(), h.clone());
+                    h
+                } else if let Some(h) = crate::buildings::pixel_art_to_image(
+                    &mut images,
+                    ART_FALLBACK_ITEM,
+                    MAX_ITEM_ART_DIM,
+                ) {
+                    inv_ui.icon_cache.insert(entry.art.clone(), h.clone());
+                    h
+                } else {
+                    continue;
+                };
+                img_node.image = handle;
+                *vis = Visibility::Inherited;
                 continue;
-            };
-            img_node.image = handle;
-            *vis = Visibility::Inherited;
-        } else {
-            *vis = Visibility::Hidden;
+            }
         }
+        *vis = Visibility::Hidden;
     }
 
     for (qty_slot, mut txt) in qty_q.iter_mut() {
-        if let Some(entry) = entries.get(qty_slot.0) {
-            **txt = if entry.qty > 1 {
-                entry.qty.to_string()
-            } else {
-                String::new()
-            };
-        } else {
-            **txt = String::new();
+        let lifted = inv_ui.dragging_from == Some(qty_slot.0);
+        let key_opt = slot_key_at(qty_slot.0, &inv_ui.inv_slots, &hand_key);
+        if !lifted {
+            if let Some(entry) = key_opt.as_deref().and_then(|k| catalog.get(k)) {
+                **txt = if entry.qty > 1 {
+                    entry.qty.to_string()
+                } else {
+                    String::new()
+                };
+                continue;
+            }
         }
+        **txt = String::new();
     }
 
     if let Ok(mut cap) = cap_q.get_single_mut() {
-        if let Some(entry) = entries.get(active_idx) {
-            let prefix = if entry.held { "[HELD] " } else { "" };
+        let active_key = slot_key_at(active_idx, &inv_ui.inv_slots, &hand_key);
+        if let Some(entry) = active_key.as_deref().and_then(|k| catalog.get(k)) {
+            let prefix = if active_idx == HAND_SLOT_IDX {
+                "[HAND] "
+            } else {
+                ""
+            };
             if entry.description.is_empty() {
                 **cap = format!("{}{} ({}) x{}", prefix, entry.name, entry.category, entry.qty);
             } else {
                 **cap = format!("{}{} — {}", prefix, entry.name, entry.description);
             }
-        } else if entries.is_empty() {
-            **cap = "Empty — craft any custom item via SKILL.md".to_string();
+        } else if catalog.is_empty() {
+            **cap = "Empty — drag items between Hand (1x1) and Inventory (4x4)".to_string();
         } else {
-            **cap = "Hover or click a slot to inspect".to_string();
+            **cap = "Click & drag items between Hand (1x1) and Inventory (4x4)".to_string();
         }
     }
 }

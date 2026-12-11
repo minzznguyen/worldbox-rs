@@ -904,6 +904,29 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
                                 "sync_now" => {
                                     rt.sync_from_db().await;
                                 }
+                                "equip_item" => {
+                                    let uid = cmd.get("unit_id").and_then(Value::as_u64).unwrap_or(0) as u32;
+                                    let item_name = cmd
+                                        .get("item_name")
+                                        .and_then(Value::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty());
+                                    let updated = {
+                                        let mut world = rt.world.write().await;
+                                        if let Some(ui) = world.units.iter().position(|u| u.id == uid) {
+                                            world.equip_custom_item(ui, item_name).is_ok()
+                                        } else {
+                                            false
+                                        }
+                                    };
+                                    if updated {
+                                        if rt.tx.receiver_count() > 0 {
+                                            let msg = rt.world_state_message().await;
+                                            let _ = rt.tx.send(msg);
+                                        }
+                                        rt.flush_snapshot(true).await;
+                                    }
+                                }
                                 _ => {}
                             }
                         }
