@@ -683,23 +683,87 @@ pub fn sync_unit_sprites(
             .map(|b| b.speaker_id == u.id)
             .unwrap_or(false);
 
-        let held_custom_info: Option<(Handle<Image>, &str)> = u
+        let elapsed = time.elapsed_secs();
+        let held_custom_info: Option<(Handle<Image>, &str, &str)> = u
             .held_item_id
             .and_then(|hid| u.custom_items.iter().find(|it| it.id == hid))
             .and_then(|it| {
-                let handle = if let Some(h) = pool.custom_item_cache.get(&it.art) {
+                let total_frames = 1 + it.anim_frames.len();
+                let frame_idx = if total_frames > 1 && it.anim_fps > 0 {
+                    ((elapsed * it.anim_fps as f32) as usize) % total_frames
+                } else {
+                    0
+                };
+                let expr: &str = if frame_idx == 0 {
+                    &it.art
+                } else {
+                    &it.anim_frames[frame_idx - 1]
+                };
+                let handle = if let Some(h) = pool.custom_item_cache.get(expr) {
                     h.clone()
                 } else {
                     let h = crate::buildings::pixel_art_to_image(
                         &mut images,
-                        &it.art,
+                        expr,
                         worldbox_core::MAX_ITEM_ART_DIM,
                     )?;
-                    pool.custom_item_cache.insert(it.art.clone(), h.clone());
+                    pool.custom_item_cache.insert(expr.to_string(), h.clone());
                     h
                 };
-                Some((handle, it.hold_style.as_str()))
+                Some((handle, it.hold_style.as_str(), it.anim_motion.as_str()))
             });
+
+        // Evaluate active character emote/pose animation (dance, jump, yoga, wave, spin, custom)
+        let (emote_dy, emote_rot, emote_scale, emote_legs) = if let Some(ref anim) = u.active_anim {
+            let phase = elapsed * (anim.speed.max(1) as f32) * 1.4 + (u.id as f32 * 0.7);
+            let amp = anim.amp_y as f32;
+            let tilt = (anim.tilt_deg as f32).to_radians();
+            let sq = (anim.squash as f32) / 100.0;
+            match anim.style.as_str() {
+                "dance" => {
+                    let bounce = phase.sin().abs();
+                    let dy = bounce * amp;
+                    let rot = Quat::from_rotation_z((phase * 0.5).sin() * tilt);
+                    let sx = 1.0 + (0.5 - bounce) * sq;
+                    let sy = 1.0 + (bounce - 0.5) * sq;
+                    (dy, rot, Vec3::new(sx, sy, 1.0), true)
+                }
+                "jump" => {
+                    let hop = phase.sin().abs();
+                    let dy = hop * amp;
+                    let rot = Quat::from_rotation_z(phase.cos() * tilt * 0.4);
+                    let sx = 1.0 + (0.35 - hop) * sq;
+                    let sy = 1.0 + (hop - 0.35) * sq;
+                    (dy, rot, Vec3::new(sx, sy, 1.0), false)
+                }
+                "yoga" => {
+                    let lev = (phase.sin() * 0.5 + 0.5) * amp;
+                    let rot = Quat::from_rotation_z((phase * 0.5).sin() * tilt);
+                    let breathe = 1.0 + phase.sin() * (sq * 0.5);
+                    (lev, rot, Vec3::new(breathe, 1.0 / breathe.max(0.7), 1.0), false)
+                }
+                "wave" => {
+                    let hop = (phase * 0.5).sin().abs() * amp;
+                    let rot = Quat::from_rotation_z(phase.sin() * tilt);
+                    (hop, rot, Vec3::ONE, false)
+                }
+                "spin" => {
+                    let dy = (phase * 0.5).sin().abs() * amp;
+                    let rot = Quat::from_rotation_z(phase * 1.2);
+                    (dy, rot, Vec3::ONE, true)
+                }
+                _ => {
+                    let hop = phase.sin().abs();
+                    let dy = hop * amp;
+                    let rot = Quat::from_rotation_z(phase.sin() * tilt);
+                    let sx = 1.0 + (0.5 - hop) * sq;
+                    let sy = 1.0 + (hop - 0.5) * sq;
+                    (dy, rot, Vec3::new(sx, sy, 1.0), false)
+                }
+            }
+        } else {
+            (0.0, Quat::IDENTITY, Vec3::ONE, false)
+        };
 
         if let Some(vis) = pool.map.get_mut(&u.id) {
             let gap_x = target_wx - vis.vis_wx;
@@ -735,7 +799,7 @@ pub fn sync_unit_sprites(
                 vis.move_hold = (vis.move_hold - dt).max(0.0);
             }
 
-            let moved = vis.move_hold > 0.0;
+            let moved = vis.move_hold > 0.0 || emote_legs;
             if moved && !on_boat {
                 vis.walk_phase = (vis.walk_phase + dt * 11.0 * (sandbox.sim_speed.max(1) as f32).sqrt())
                     % std::f32::consts::TAU;
@@ -762,7 +826,15 @@ pub fn sync_unit_sprites(
             };
 
             if let Ok(mut tf) = tf_q.get_mut(vis.root) {
-                tf.translation = Vec3::new(vis.vis_wx, vis.vis_wy + wave_bob, target_wz);
+                tf.translation = Vec3::new(vis.vis_wx, vis.vis_wy + wave_bob + emote_dy, target_wz);
+            }
+            if let Ok(mut tf) = tf_q.get_mut(vis.body) {
+                tf.rotation = emote_rot;
+                tf.scale = emote_scale;
+            }
+            if let Ok(mut tf) = tf_q.get_mut(vis.tunic) {
+                tf.rotation = emote_rot;
+                tf.scale = emote_scale;
             }
             if let Ok(mut v) = vis_q.get_mut(vis.root) {
                 *v = if root_visible {
@@ -855,8 +927,20 @@ pub fn sync_unit_sprites(
                     Visibility::Hidden
                 };
             }
-            if let Some((h_img, h_style)) = held_custom_info {
-                let (h_pos, h_rot, h_sz) = hold_pose_transform(h_style, flip, walk_bob);
+            if let Some((h_img, h_style, h_motion)) = held_custom_info {
+                let (mut h_pos, mut h_rot, h_sz) = hold_pose_transform(h_style, flip, walk_bob);
+                let mut h_scale = Vec3::ONE;
+                match h_motion {
+                    "bob" => h_pos.y += (elapsed * 4.0 + u.id as f32).sin() * 0.75,
+                    "hop" => h_pos.y += (elapsed * 6.5 + u.id as f32).sin().abs() * 1.4,
+                    "flicker" => {
+                        let s = 1.0 + (elapsed * 14.0 + u.id as f32).sin() * 0.09;
+                        h_scale = Vec3::new(1.0, s, 1.0);
+                    }
+                    "sway" => h_rot *= Quat::from_rotation_z((elapsed * 3.5).sin() * 0.22),
+                    "spin" => h_rot = Quat::from_rotation_z(elapsed * 3.0),
+                    _ => {}
+                }
                 if let Ok(mut v) = vis_q.get_mut(vis.held_custom) {
                     *v = Visibility::Inherited;
                 }
@@ -867,7 +951,8 @@ pub fn sync_unit_sprites(
                 }
                 if let Ok(mut tf) = tf_q.get_mut(vis.held_custom) {
                     tf.translation = h_pos;
-                    tf.rotation = h_rot;
+                    tf.rotation = h_rot * emote_rot;
+                    tf.scale = h_scale;
                 }
             } else if let Ok(mut v) = vis_q.get_mut(vis.held_custom) {
                 *v = Visibility::Hidden;
@@ -1026,7 +1111,7 @@ pub fn sync_unit_sprites(
                         ))
                         .id();
                     let (hc_img, hc_pos, hc_rot, hc_sz, hc_vis) =
-                        if let Some((img, style)) = held_custom_info {
+                        if let Some((img, style, _motion)) = held_custom_info {
                             let (p, r, s) = hold_pose_transform(style, false, 0.0);
                             (img, p, r, s, Visibility::Inherited)
                         } else {

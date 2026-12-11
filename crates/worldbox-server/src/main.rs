@@ -591,9 +591,9 @@ async fn world_events_handler(
 
 #[derive(Deserialize)]
 struct CreateCreationReq {
-    /// "item", "structure", or "equip"
+    /// "item", "structure", "equip", "unequip", or "animate"
     kind: String,
-    /// Character name (creator / item owner)
+    /// Character name (creator / item owner / animated character)
     character_name: String,
     #[serde(default)]
     name: String,
@@ -615,6 +615,27 @@ struct CreateCreationReq {
     y: Option<usize>,
     /// Optional for structure: 1 (1x1), 2 (2x2), or 3 (3x3)
     footprint: Option<u8>,
+    /// Optional 1..=3 extra keyframes (same WxH as `art`) for living/energetic items or structures
+    anim_frames: Option<Vec<String>>,
+    /// Keyframe playback rate (1..=8 FPS)
+    anim_fps: Option<u8>,
+    /// Procedural 60 FPS object motion: none|bob|flicker|sway|hop|spin
+    anim_motion: Option<String>,
+    /// For kind="animate": dance|jump|yoga|wave|spin|custom|stop
+    style: Option<String>,
+    /// For kind="animate": cycle speed 1..=10
+    speed: Option<u8>,
+    /// For kind="animate": vertical hop/lift amplitude 0..=12
+    amp_y: Option<u8>,
+    /// For kind="animate": max tilt/sway degrees 0..=45
+    tilt_deg: Option<u8>,
+    /// For kind="animate": squash & stretch percentage 0..=30
+    squash: Option<u8>,
+    /// For kind="animate": duration in seconds (1..=120, default 10)
+    duration_secs: Option<u16>,
+    /// For kind="animate": loop until stopped
+    #[serde(rename = "loop", default)]
+    loop_forever: bool,
 }
 
 async fn list_creations_handler(
@@ -639,6 +660,9 @@ async fn list_creations_handler(
                 "y": s.y,
                 "footprint": s.footprint,
                 "art": s.art,
+                "anim_frames": s.anim_frames,
+                "anim_fps": s.anim_fps,
+                "anim_motion": s.anim_motion,
             })
         })
         .collect();
@@ -659,6 +683,9 @@ async fn list_creations_handler(
                         "hold_style": it.hold_style,
                         "equipped": u.held_item_id == Some(it.id),
                         "art": it.art,
+                        "anim_frames": it.anim_frames,
+                        "anim_fps": it.anim_fps,
+                        "anim_motion": it.anim_motion,
                     })
                 })
                 .collect();
@@ -669,6 +696,15 @@ async fn list_creations_handler(
                 "stone": u.stone,
                 "has_boat": u.has_boat,
                 "held_item_id": u.held_item_id,
+                "active_anim": u.active_anim.as_ref().map(|a| json!({
+                    "name": a.name,
+                    "style": a.style,
+                    "speed": a.speed,
+                    "amp_y": a.amp_y,
+                    "tilt_deg": a.tilt_deg,
+                    "squash": a.squash,
+                    "remaining_ticks": a.remaining_ticks,
+                })),
                 "custom_items": items,
             })
         })
@@ -722,13 +758,16 @@ async fn create_creation_handler(
                         body.art.clone(),
                         hold_style,
                         equip,
+                        body.anim_frames.unwrap_or_default(),
+                        body.anim_fps.unwrap_or(0),
+                        body.anim_motion.unwrap_or_else(|| "none".to_string()),
                     )
                     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-                let applied_hold = world.units[ui]
+                let applied = world.units[ui]
                     .custom_items
                     .iter()
                     .find(|it| it.id == id)
-                    .map(|it| it.hold_style.clone())
+                    .map(|it| (it.hold_style.clone(), it.anim_frames.len() + 1, it.anim_motion.clone()))
                     .unwrap_or_default();
                 json!({
                     "ok": true,
@@ -736,7 +775,9 @@ async fn create_creation_handler(
                     "id": id,
                     "character_name": body.character_name,
                     "name": body.name,
-                    "hold_style": applied_hold,
+                    "hold_style": applied.0,
+                    "frames": applied.1,
+                    "anim_motion": applied.2,
                     "equipped": world.units[ui].held_item_id == Some(id),
                 })
             }
@@ -770,6 +811,61 @@ async fn create_creation_handler(
                     "name": item_name,
                 })
             }
+            "animate" | "emote" | "pose" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                let style_str = body
+                    .style
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(if body.name.trim().is_empty() {
+                        "dance"
+                    } else {
+                        body.name.as_str()
+                    });
+                let anim = world
+                    .set_unit_animation(
+                        ui,
+                        style_str,
+                        if body.name.trim().is_empty() {
+                            None
+                        } else {
+                            Some(body.name.as_str())
+                        },
+                        body.speed,
+                        body.amp_y,
+                        body.tilt_deg,
+                        body.squash,
+                        body.duration_secs,
+                        body.loop_forever,
+                    )
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                json!({
+                    "ok": true,
+                    "kind": "animate",
+                    "character_name": body.character_name,
+                    "active_anim": anim.map(|a| json!({
+                        "name": a.name,
+                        "style": a.style,
+                        "speed": a.speed,
+                        "amp_y": a.amp_y,
+                        "tilt_deg": a.tilt_deg,
+                        "squash": a.squash,
+                        "remaining_ticks": a.remaining_ticks,
+                    })),
+                })
+            }
             "structure" | "custom_structure" | "house" | "building" | "statue" | "mascot" => {
                 let (default_x, default_y) = world
                     .units
@@ -787,14 +883,17 @@ async fn create_creation_handler(
                         ty,
                         body.footprint.unwrap_or(2),
                         body.art.clone(),
+                        body.anim_frames.unwrap_or_default(),
+                        body.anim_fps.unwrap_or(0),
+                        body.anim_motion.unwrap_or_else(|| "none".to_string()),
                     )
                     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
                 let placed = world
                     .custom_structures
                     .iter()
                     .find(|s| s.id == id)
-                    .map(|s| (s.x, s.y, s.footprint))
-                    .unwrap_or((tx, ty, body.footprint.unwrap_or(2)));
+                    .map(|s| (s.x, s.y, s.footprint, s.anim_frames.len() + 1, s.anim_motion.clone()))
+                    .unwrap_or((tx, ty, body.footprint.unwrap_or(2), 1, "none".to_string()));
                 json!({
                     "ok": true,
                     "kind": "structure",
@@ -804,13 +903,15 @@ async fn create_creation_handler(
                     "x": placed.0,
                     "y": placed.1,
                     "footprint": placed.2,
+                    "frames": placed.3,
+                    "anim_motion": placed.4,
                 })
             }
             other => {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
-                        "Unsupported creation kind '{}'. Use 'item', 'structure', or 'equip'",
+                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', or 'animate'",
                         other
                     ),
                 ));

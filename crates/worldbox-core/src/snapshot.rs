@@ -8,12 +8,12 @@ use crate::agent::{
 use crate::rng::Rng;
 use crate::world::{
     BlastEffect, BuildingKind, CustomItem, CustomStructure, Dragon, DragonScale, DragonState,
-    Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit, VictoryInfo, World, WorldEvent,
-    TICKS_PER_YEAR, WORLD_H, WORLD_W,
+    Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit, UnitAnim, VictoryInfo, World,
+    WorldEvent, TICKS_PER_YEAR, WORLD_H, WORLD_W,
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 7;
+const SNAPSHOT_VERSION: u8 = 8;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -164,8 +164,28 @@ impl World {
                 w.u16(item.qty);
                 w.str(&item.art);
                 w.str(&item.hold_style);
+                let af_len = item.anim_frames.len().min(u8::MAX as usize) as u8;
+                w.u8(af_len);
+                for f in item.anim_frames.iter().take(af_len as usize) {
+                    w.str(f);
+                }
+                w.u8(item.anim_fps);
+                w.str(&item.anim_motion);
             }
             w.u32(u.held_item_id.unwrap_or(0));
+            match &u.active_anim {
+                Some(a) => {
+                    w.u8(1);
+                    w.str(&a.name);
+                    w.str(&a.style);
+                    w.u8(a.speed);
+                    w.u8(a.amp_y);
+                    w.u8(a.tilt_deg);
+                    w.u8(a.squash);
+                    w.u16(a.remaining_ticks);
+                }
+                None => w.u8(0),
+            }
         }
 
         // Dragons
@@ -213,7 +233,7 @@ impl World {
             w.str(&ev.text);
         }
 
-        // Custom AI-created structures / statues / mascots (v6)
+        // Custom AI-created structures / statues / mascots (v6+v8)
         w.u32(self.next_custom_id);
         let cs_len = self.custom_structures.len().min(u16::MAX as usize) as u16;
         w.u16(cs_len);
@@ -225,6 +245,13 @@ impl World {
             w.u16(cs.y as u16);
             w.u8(cs.footprint);
             w.str(&cs.art);
+            let af_len = cs.anim_frames.len().min(u8::MAX as usize) as u8;
+            w.u8(af_len);
+            for f in cs.anim_frames.iter().take(af_len as usize) {
+                w.str(f);
+            }
+            w.u8(cs.anim_fps);
+            w.str(&cs.anim_motion);
         }
 
         w.into_bytes()
@@ -266,7 +293,7 @@ impl World {
         let ver = r.u8()?;
         let sim_speed: u32 = match ver {
             1 => 1,
-            2 | 3 | 4 | 5 | 6 | 7 => r.u8()? as u32,
+            2 | 3 | 4 | 5 | 6 | 7 | 8 => r.u8()? as u32,
             other => return Err(format!("Unsupported snapshot version {}", other)),
         };
         let width = r.u16()? as usize;
@@ -424,6 +451,18 @@ impl World {
                     } else {
                         "mascot".to_string()
                     };
+                    let (anim_frames, anim_fps, anim_motion) = if ver >= 8 {
+                        let af_count = r.u8()? as usize;
+                        let mut frames = Vec::with_capacity(af_count);
+                        for _ in 0..af_count {
+                            frames.push(r.str()?);
+                        }
+                        let fps = r.u8()?;
+                        let motion = r.str()?;
+                        (frames, fps, motion)
+                    } else {
+                        (Vec::new(), 0, "none".to_string())
+                    };
                     items.push(CustomItem {
                         id,
                         name,
@@ -432,6 +471,9 @@ impl World {
                         qty,
                         art,
                         hold_style,
+                        anim_frames,
+                        anim_fps,
+                        anim_motion,
                     });
                 }
                 items
@@ -441,6 +483,19 @@ impl World {
             let held_item_id = if ver >= 7 {
                 let raw = r.u32()?;
                 if raw == 0 { None } else { Some(raw) }
+            } else {
+                None
+            };
+            let active_anim = if ver >= 8 && r.u8()? != 0 {
+                Some(UnitAnim {
+                    name: r.str()?,
+                    style: r.str()?,
+                    speed: r.u8()?,
+                    amp_y: r.u8()?,
+                    tilt_deg: r.u8()?,
+                    squash: r.u8()?,
+                    remaining_ticks: r.u16()?,
+                })
             } else {
                 None
             };
@@ -479,6 +534,7 @@ impl World {
                 agent_controlled,
                 custom_items,
                 held_item_id,
+                active_anim,
             });
         }
 
@@ -549,20 +605,42 @@ impl World {
             events.push(WorldEvent { year, text });
         }
 
-        // Custom structures (v6)
+        // Custom structures (v6+v8)
         let (next_custom_id, custom_structures) = if ver >= 6 {
             let ncid = r.u32()?;
             let cs_count = r.u16()? as usize;
             let mut structs = Vec::with_capacity(cs_count);
             for _ in 0..cs_count {
+                let id = r.u32()?;
+                let name = r.str()?;
+                let creator = r.str()?;
+                let x = (r.u16()? as usize).min(WORLD_W - 1);
+                let y = (r.u16()? as usize).min(WORLD_H - 1);
+                let footprint = r.u8()?.clamp(1, 3);
+                let art = r.str()?;
+                let (anim_frames, anim_fps, anim_motion) = if ver >= 8 {
+                    let af_count = r.u8()? as usize;
+                    let mut frames = Vec::with_capacity(af_count);
+                    for _ in 0..af_count {
+                        frames.push(r.str()?);
+                    }
+                    let fps = r.u8()?;
+                    let motion = r.str()?;
+                    (frames, fps, motion)
+                } else {
+                    (Vec::new(), 0, "none".to_string())
+                };
                 structs.push(CustomStructure {
-                    id: r.u32()?,
-                    name: r.str()?,
-                    creator: r.str()?,
-                    x: (r.u16()? as usize).min(WORLD_W - 1),
-                    y: (r.u16()? as usize).min(WORLD_H - 1),
-                    footprint: r.u8()?.clamp(1, 3),
-                    art: r.str()?,
+                    id,
+                    name,
+                    creator,
+                    x,
+                    y,
+                    footprint,
+                    art,
+                    anim_frames,
+                    anim_fps,
+                    anim_motion,
                 });
             }
             (ncid.max(1), structs)
@@ -783,6 +861,7 @@ impl World {
                         u.detour_ticks = 0;
                         u.target_x = u.x;
                         u.target_y = u.y;
+                        u.active_anim = None;
                         custom_log = Some(format!("{} stopped and is holding position.", ev.character_name));
                     }
                     AgentActionKind::Chill => {
@@ -976,6 +1055,9 @@ impl World {
                                 art,
                                 hold_style,
                                 equip,
+                                Vec::new(),
+                                0,
+                                "none".to_string(),
                             ) {
                                 Ok(_) => {
                                     self.blasts.push(BlastEffect {
@@ -1049,6 +1131,9 @@ impl World {
                                 ty,
                                 footprint,
                                 art,
+                                Vec::new(),
+                                0,
+                                "none".to_string(),
                             ) {
                                 Ok(_) => {
                                     self.blasts.push(BlastEffect {

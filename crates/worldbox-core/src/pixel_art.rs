@@ -267,6 +267,97 @@ pub fn validate_creation_art(expr: &str, is_structure: bool) -> Result<PixelArt,
     Ok(art)
 }
 
+pub const MAX_EXTRA_ANIM_FRAMES: usize = 3; // 4 total frames (base + 3 keyframes)
+pub const MAX_ANIM_FPS: u8 = 8;
+
+/// Strict validation of procedural 60 FPS object motion styles.
+pub fn validate_anim_motion(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "none" || trimmed == "static" {
+        return Ok("none".to_string());
+    }
+    match trimmed.as_str() {
+        "bob" | "flicker" | "sway" | "hop" | "spin" => Ok(trimmed),
+        other => Err(format!(
+            "Invalid anim_motion '{}'. Allowed: none, bob, flicker, sway, hop, spin",
+            other
+        )),
+    }
+}
+
+/// Strict Dragon-grade validator for multi-frame pixel-art animations:
+/// - Maximum 3 extra keyframes (4 total frames) and 1..=8 FPS
+/// - Every frame must match base frame's exact WxH dimensions
+/// - Every frame must pass `validate_creation_art`
+/// - Every frame must share >=40% silhouette overlap with base frame (prevents buggy teleporting frames)
+/// - Every extra frame must differ from the base frame (prevents wasteful duplicate static frames)
+pub fn validate_animation_frames(
+    base_expr: &str,
+    extra_frames: &[String],
+    fps: u8,
+    is_structure: bool,
+) -> Result<(Vec<String>, u8), String> {
+    let base = validate_creation_art(base_expr, is_structure)?;
+    if extra_frames.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    if extra_frames.len() > MAX_EXTRA_ANIM_FRAMES {
+        return Err(format!(
+            "Too many animation frames: got {} extra frames (max {} extra = 4 total)",
+            extra_frames.len(),
+            MAX_EXTRA_ANIM_FRAMES
+        ));
+    }
+    let clean_fps = if fps == 0 { 4 } else { fps };
+    if clean_fps > MAX_ANIM_FPS {
+        return Err(format!(
+            "anim_fps {} is too fast; allowed range is 1..={} FPS",
+            clean_fps, MAX_ANIM_FPS
+        ));
+    }
+
+    let base_opaque: usize = base.pixels.iter().filter(|p| p[3] > 0).count().max(1);
+    let mut cleaned = Vec::with_capacity(extra_frames.len());
+    for (idx, raw_frame) in extra_frames.iter().enumerate() {
+        let f_str = raw_frame.trim().to_string();
+        let frame = validate_creation_art(&f_str, is_structure)
+            .map_err(|e| format!("Animation frame {} invalid: {}", idx + 1, e))?;
+        if frame.width != base.width || frame.height != base.height {
+            return Err(format!(
+                "Animation frame {} dimensions {}x{} must match base frame {}x{}",
+                idx + 1,
+                frame.width,
+                frame.height,
+                base.width,
+                base.height
+            ));
+        }
+        if frame.pixels == base.pixels {
+            return Err(format!(
+                "Animation frame {} is identical to frame 0 — omit duplicate frames or animate a visible part (e.g. tail, ears, flame)",
+                idx + 1
+            ));
+        }
+        let overlap = base
+            .pixels
+            .iter()
+            .zip(frame.pixels.iter())
+            .filter(|(a, b)| a[3] > 0 && b[3] > 0)
+            .count();
+        let overlap_pct = (overlap * 100) / base_opaque;
+        if overlap_pct < 40 {
+            return Err(format!(
+                "Animation frame {} silhouette drifted too far ({}% overlap with frame 0; need >=40% so the object stays coherent)",
+                idx + 1,
+                overlap_pct
+            ));
+        }
+        cleaned.push(f_str);
+    }
+
+    Ok((cleaned, clean_fps))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +397,71 @@ mod tests {
             let art = parse_pixel_art(expr, MAX_ITEM_ART_DIM).expect("builtin art valid");
             assert_eq!((art.width, art.height), (8, 8));
         }
+    }
+
+    #[test]
+    fn animation_validator_accepts_dragon_grade_frames_and_rejects_buggy_ones() {
+        // Valid 8x8 flickering fire stick: same stick base, flickering top flame
+        let f0 = "8x8|#1a1c24,#8b5a2b,#ff6b00,#fff257|0*3 4 3 0*3/0*2 3 4 4 3 0*2/0*2 1 3 3 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 1 1 0*2";
+        let f1 = "8x8|#1a1c24,#8b5a2b,#ff6b00,#fff257|0*2 3 4 0*4/0*2 4 4 3 0*3/0*2 1 3 3 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 1 1 0*2";
+
+        let (frames, fps) = validate_animation_frames(f0, &[f1.to_string()], 5, false)
+            .expect("valid dragon-grade 2-frame animation");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(fps, 5);
+
+        // Reject duplicate static frame
+        assert!(validate_animation_frames(f0, &[f0.to_string()], 4, false).is_err());
+
+        // Reject >8 FPS
+        assert!(validate_animation_frames(f0, &[f1.to_string()], 9, false).is_err());
+
+        // Reject dimension mismatch (8x8 vs 6x6)
+        let wrong_dim = "6x6|#1a1c24,#ff6b00|0 1*4 0/1 2*4 1/1 2*4 1/1 2*4 1/1 2*4 1/0 1*4 0";
+        assert!(validate_animation_frames(f0, &[wrong_dim.to_string()], 4, false).is_err());
+
+        // Reject teleporting / low-overlap frame (<40% silhouette overlap)
+        let teleported = "8x8|#1a1c24,#8b5a2b,#ff6b00,#fff257|0*8/0*8/0*8/0*8/0*8/0*8/1*8/2*8";
+        assert!(validate_animation_frames(f0, &[teleported.to_string()], 4, false).is_err());
+
+        // Reject >3 extra frames (5 total)
+        assert!(validate_animation_frames(
+            f0,
+            &[f1.to_string(), f1.to_string(), f1.to_string(), f1.to_string()],
+            4,
+            false
+        )
+        .is_err());
+
+        // Validate anim_motion allow-list
+        assert_eq!(validate_anim_motion("").unwrap(), "none");
+        assert_eq!(validate_anim_motion("flicker").unwrap(), "flicker");
+        assert_eq!(validate_anim_motion("hop").unwrap(), "hop");
+        assert!(validate_anim_motion("explode_wildly").is_err());
+    }
+
+    #[test]
+    fn unit_anim_validates_presets_and_math_bounds() {
+        let dance = crate::world::UnitAnim::from_params("dance", None, None, None, None, None, Some(10), false)
+            .expect("dance preset")
+            .expect("non-stop anim");
+        assert_eq!(dance.style, "dance");
+        assert!(dance.remaining_ticks > 0);
+
+        let loop_yoga = crate::world::UnitAnim::from_params("yoga", Some("Morning Yoga"), None, None, None, None, None, true)
+            .expect("yoga loop")
+            .expect("non-stop anim");
+        assert_eq!(loop_yoga.remaining_ticks, u16::MAX);
+
+        let stopped = crate::world::UnitAnim::from_params("stop", None, None, None, None, None, None, false)
+            .expect("stop clears anim");
+        assert!(stopped.is_none());
+
+        // Out-of-bounds params must be rejected
+        assert!(crate::world::UnitAnim::from_params("custom", None, Some(11), None, None, None, None, false).is_err());
+        assert!(crate::world::UnitAnim::from_params("custom", None, None, Some(20), None, None, None, false).is_err());
+        assert!(crate::world::UnitAnim::from_params("custom", None, None, None, Some(90), None, None, false).is_err());
+        assert!(crate::world::UnitAnim::from_params("custom", None, None, None, None, Some(50), None, false).is_err());
+        assert!(crate::world::UnitAnim::from_params("backflip_1000", None, None, None, None, None, None, false).is_err());
     }
 }

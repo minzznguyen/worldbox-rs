@@ -744,6 +744,12 @@ pub struct CustomItem {
     pub art: String,
     /// Strict hand-hold pose: "sword" | "tool" | "torch" | "mascot" | "shield" | "wear_hat"
     pub hold_style: String,
+    /// Optional 1..=3 extra keyframes (same WxH as `art`) for living/energetic items (cats, fire sticks)
+    pub anim_frames: Vec<String>,
+    /// Keyframe playback rate (0 = static, 1..=8 FPS)
+    pub anim_fps: u8,
+    /// Procedural 60 FPS motion: "none" | "bob" | "flicker" | "sway" | "hop" | "spin"
+    pub anim_motion: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -755,6 +761,100 @@ pub struct CustomStructure {
     pub y: usize,
     pub footprint: u8,
     pub art: String,
+    /// Optional 1..=3 extra keyframes (same WxH as `art`)
+    pub anim_frames: Vec<String>,
+    /// Keyframe playback rate (0 = static, 1..=8 FPS)
+    pub anim_fps: u8,
+    /// Procedural 60 FPS motion: "none" | "bob" | "flicker" | "sway" | "hop" | "spin"
+    pub anim_motion: String,
+}
+
+/// Active procedural emote/pose animation on a character (dance, jump, yoga, wave, spin, or custom).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitAnim {
+    pub name: String,
+    /// "dance" | "jump" | "yoga" | "wave" | "spin" | "custom"
+    pub style: String,
+    /// Cycle speed 1..=10
+    pub speed: u8,
+    /// Vertical hop/lift amplitude in world px (0..=12)
+    pub amp_y: u8,
+    /// Max tilt/sway angle in degrees (0..=45)
+    pub tilt_deg: u8,
+    /// Squash & stretch percentage (0..=30)
+    pub squash: u8,
+    /// Remaining simulation ticks (u16::MAX = loop until STOP)
+    pub remaining_ticks: u16,
+}
+
+impl UnitAnim {
+    pub fn from_params(
+        style_raw: &str,
+        name_opt: Option<&str>,
+        speed_opt: Option<u8>,
+        amp_y_opt: Option<u8>,
+        tilt_opt: Option<u8>,
+        squash_opt: Option<u8>,
+        duration_secs: Option<u16>,
+        loop_forever: bool,
+    ) -> Result<Option<Self>, String> {
+        let style = style_raw.trim().to_ascii_lowercase();
+        if style.is_empty() || style == "stop" || style == "none" || style == "idle" {
+            return Ok(None);
+        }
+        let (def_speed, def_amp, def_tilt, def_squash) = match style.as_str() {
+            "dance" => (6u8, 3u8, 16u8, 14u8),
+            "jump" => (5, 9, 6, 20),
+            "yoga" => (2, 4, 8, 6),
+            "wave" => (7, 2, 22, 8),
+            "spin" => (6, 3, 45, 10),
+            "custom" => (4, 4, 12, 10),
+            other => {
+                return Err(format!(
+                    "Invalid character animation style '{}'. Allowed: dance, jump, yoga, wave, spin, custom, stop",
+                    other
+                ));
+            }
+        };
+        let speed = speed_opt.unwrap_or(def_speed);
+        let amp_y = amp_y_opt.unwrap_or(def_amp);
+        let tilt_deg = tilt_opt.unwrap_or(def_tilt);
+        let squash = squash_opt.unwrap_or(def_squash);
+        if !(1..=10).contains(&speed) {
+            return Err(format!("Animation speed {} out of range 1..=10", speed));
+        }
+        if amp_y > 12 {
+            return Err(format!("Animation amp_y {} out of range 0..=12", amp_y));
+        }
+        if tilt_deg > 45 {
+            return Err(format!("Animation tilt_deg {} out of range 0..=45", tilt_deg));
+        }
+        if squash > 30 {
+            return Err(format!("Animation squash {} out of range 0..=30", squash));
+        }
+        let remaining_ticks = if loop_forever {
+            u16::MAX
+        } else {
+            let secs = duration_secs.unwrap_or(10).clamp(1, 120);
+            secs.saturating_mul(20) // 20 ticks/sec at 1x
+        };
+        let clean_name: String = name_opt
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&style)
+            .chars()
+            .take(28)
+            .collect();
+        Ok(Some(Self {
+            name: clean_name,
+            style,
+            speed,
+            amp_y,
+            tilt_deg,
+            squash,
+            remaining_ticks,
+        }))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -792,6 +892,7 @@ pub struct Unit {
     pub agent_controlled: bool,
     pub custom_items: Vec<CustomItem>,
     pub held_item_id: Option<u32>,
+    pub active_anim: Option<UnitAnim>,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -2312,6 +2413,7 @@ impl World {
             agent_controlled: false,
             custom_items: Vec::new(),
             held_item_id: None,
+            active_anim: None,
         });
         Some(id)
     }
@@ -2337,7 +2439,7 @@ impl World {
     }
 
     /// Crafts or stacks an AI-designed pixel-art custom item into a unit's Minecraft-style inventory grid,
-    /// optionally equipping it immediately into the unit's 1 active hand slot.
+    /// optionally equipping it immediately into the unit's 1 active hand slot, with optional Dragon-grade animation.
     #[allow(clippy::too_many_arguments)]
     pub fn give_custom_item(
         &mut self,
@@ -2349,6 +2451,9 @@ impl World {
         art: String,
         hold_style: String,
         equip: bool,
+        anim_frames: Vec<String>,
+        anim_fps: u8,
+        anim_motion: String,
     ) -> Result<u32, String> {
         let clean_name: String = name.trim().chars().take(32).collect();
         if clean_name.is_empty() {
@@ -2364,7 +2469,9 @@ impl World {
         let clean_hold = Self::validate_hold_style(&hold_style, &clean_cat)?;
         let clean_desc: String = description.trim().chars().take(120).collect();
         let clean_art = art.trim().to_string();
-        crate::pixel_art::validate_creation_art(&clean_art, false)?;
+        let (clean_frames, clean_fps) =
+            crate::pixel_art::validate_animation_frames(&clean_art, &anim_frames, anim_fps, false)?;
+        let clean_motion = crate::pixel_art::validate_anim_motion(&anim_motion)?;
         let add_qty = qty.clamp(1, 64);
 
         if unit_idx >= self.units.len() {
@@ -2379,6 +2486,9 @@ impl World {
             existing.qty = existing.qty.saturating_add(add_qty).min(64);
             existing.art = clean_art;
             existing.hold_style = clean_hold;
+            existing.anim_frames = clean_frames;
+            existing.anim_fps = clean_fps;
+            existing.anim_motion = clean_motion;
             if !clean_desc.is_empty() {
                 existing.description = clean_desc;
             }
@@ -2407,6 +2517,9 @@ impl World {
             qty: add_qty,
             art: clean_art,
             hold_style: clean_hold,
+            anim_frames: clean_frames,
+            anim_fps: clean_fps,
+            anim_motion: clean_motion,
         });
         if equip || self.units[unit_idx].held_item_id.is_none() {
             self.units[unit_idx].held_item_id = Some(id);
@@ -2438,7 +2551,39 @@ impl World {
         Ok(Some(found))
     }
 
-    /// Places or updates an AI-designed pixel-art structure, house, statue, or mascot on the world map.
+    /// Sets or stops a character's active emote/pose animation (`dance`, `jump`, `yoga`, `wave`, `spin`, `custom`, `stop`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_unit_animation(
+        &mut self,
+        unit_idx: usize,
+        style: &str,
+        name: Option<&str>,
+        speed: Option<u8>,
+        amp_y: Option<u8>,
+        tilt_deg: Option<u8>,
+        squash: Option<u8>,
+        duration_secs: Option<u16>,
+        loop_forever: bool,
+    ) -> Result<Option<UnitAnim>, String> {
+        if unit_idx >= self.units.len() {
+            return Err("Unit not found".to_string());
+        }
+        let anim = UnitAnim::from_params(
+            style,
+            name,
+            speed,
+            amp_y,
+            tilt_deg,
+            squash,
+            duration_secs,
+            loop_forever,
+        )?;
+        self.units[unit_idx].active_anim = anim.clone();
+        Ok(anim)
+    }
+
+    /// Places or updates an AI-designed pixel-art structure, house, statue, pet, or mascot on the world map.
+    #[allow(clippy::too_many_arguments)]
     pub fn place_custom_structure(
         &mut self,
         creator: String,
@@ -2447,6 +2592,9 @@ impl World {
         raw_y: usize,
         footprint: u8,
         art: String,
+        anim_frames: Vec<String>,
+        anim_fps: u8,
+        anim_motion: String,
     ) -> Result<u32, String> {
         let clean_name: String = name.trim().chars().take(36).collect();
         if clean_name.is_empty() {
@@ -2454,7 +2602,9 @@ impl World {
         }
         let clean_creator: String = creator.trim().chars().take(32).collect();
         let clean_art = art.trim().to_string();
-        crate::pixel_art::validate_creation_art(&clean_art, true)?;
+        let (clean_frames, clean_fps) =
+            crate::pixel_art::validate_animation_frames(&clean_art, &anim_frames, anim_fps, true)?;
+        let clean_motion = crate::pixel_art::validate_anim_motion(&anim_motion)?;
         let fp = footprint.clamp(1, 3);
 
         // Ensure valid passable dry land tile (auto-nudge to nearest land if requested tile is water/mountain)
@@ -2488,6 +2638,9 @@ impl World {
             existing.y = y;
             existing.footprint = fp;
             existing.art = clean_art;
+            existing.anim_frames = clean_frames;
+            existing.anim_fps = clean_fps;
+            existing.anim_motion = clean_motion;
             return Ok(existing.id);
         }
 
@@ -2508,6 +2661,9 @@ impl World {
             y,
             footprint: fp,
             art: clean_art,
+            anim_frames: clean_frames,
+            anim_fps: clean_fps,
+            anim_motion: clean_motion,
         });
         Ok(id)
     }
@@ -5897,6 +6053,14 @@ impl World {
             }
 
             // Movement step with unwalkable-tile ejection, hold/stop state, axis-sliding, water/boat rules, and stuck-detour escape
+            if let Some(ref mut anim) = self.units[i].active_anim {
+                if anim.remaining_ticks != u16::MAX {
+                    anim.remaining_ticks = anim.remaining_ticks.saturating_sub(1);
+                    if anim.remaining_ticks == 0 {
+                        self.units[i].active_anim = None;
+                    }
+                }
+            }
             if self.units[i].hold_ticks > 0 {
                 self.units[i].hold_ticks = self.units[i].hold_ticks.saturating_sub(1);
                 self.units[i].target_x = self.units[i].x;

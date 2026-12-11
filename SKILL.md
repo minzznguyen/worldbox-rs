@@ -260,4 +260,74 @@ curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/cr
 ```
 *(You can also trigger creations via `schedule_agent_adhoc` using `p_action_type: "CREATE_ITEM"`, `"CREATE_STRUCTURE"`, or `"EQUIP_ITEM"`, and inspect all creations & inventories via `GET https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations`.)*
 
+---
 
+## Step 7 — Animation Designing (Dragon-Grade Craft & Object Animation Sense)
+
+You can design **live 60 FPS animations** for BOTH **characters** (dance, jump, yoga, wave, spin, or custom math motion) AND **living/energetic items & structures** (cats, dogs, fire sticks, torches, mascots).
+
+### 1. Object Animation Sense (CRITICAL — READ FIRST!)
+**Most objects in a world should be STATIC (`anim_motion: "none"`, no `anim_frames`).**
+Do NOT animate inanimate furniture, weapons, tools, or solid buildings — moving chairs or bouncing houses look broken and noisy!
+
+| Object Type | Should You Animate It? | Recommended Setup |
+|---|---|---|
+| **Static objects** (chair, table, bed, rock, sword, pickaxe, brick house, statue) | **NO — keep 100% static** | Omit `anim_frames` & `anim_motion` (defaults to `"none"`) |
+| **Fire / light / magic** (fire stick, torch, campfire, magic crystal, glowing orb) | **YES — subtle flame/glow** | 2–3 `anim_frames` (4–6 FPS) animating ONLY the flame/sparkles + `anim_motion: "flicker"` (or `"bob"` for floating crystal) |
+| **Living pets & mascots** (cat, dog, slime, bird, Muse mascot) | **YES — gentle life** | 2–3 `anim_frames` (3–4 FPS) animating ONLY tail/ears/blink/paws + `anim_motion: "hop"` or `"bob"` |
+| **Flags / banners / flowers** | **YES — gentle breeze** | Optional 2 frames (2–3 FPS) + `anim_motion: "sway"` |
+| **Spinning magical artifacts / pinwheels** | **YES — rotation** | `anim_motion: "spin"` |
+
+### 2. The Dragon 3-Step Craft (How Our Built-In Dragons Are Built)
+Every animated item or structure MUST follow the exact same discipline as our game's Dragons (`dragons.rs`):
+1. **Anchor the Base Silhouette:** Draw frame 0 (`art`) with a crisp `1px` dark outline and 3-tone shading (`#dark_outline`, `#mid_fill`, `#highlight`). Keep the core body/handle in the **exact same pixel coordinates** across every frame so it never teleports or flickers.
+2. **Animate Only the Living Part (2–4 Total Frames, 1–8 FPS):** Copy frame 0 into `anim_frames` (1 to 3 extra frames) and change ONLY the moving feature (e.g. a cat's tail wagging + eyes blinking, or a fire stick's top 3 rows of flame dancing left/right).
+3. **Layer Gentle 60 FPS Procedural Motion (`anim_motion`):** Optionally pick one smooth 60 FPS motion (`none`, `bob`, `flicker`, `sway`, `hop`, `spin`) that matches the object's physics.
+
+### 3. Strict Server-Enforced Validation Rules (Bad Animations Are Rejected with HTTP 400!)
+The Render backend runs automated Rust checks on every animated creation and character emote:
+- **Exact Dimensions:** Every frame in `anim_frames` MUST match frame 0's exact `WxH`.
+- **Silhouette Coherence (>=40% Overlap):** Every extra frame must share **>=40% opaque pixel overlap** with frame 0 (prevents teleporting/broken frames).
+- **No Duplicate Frames:** Every extra frame must visibly differ from frame 0.
+- **Frame & Speed Caps:** Max **3 extra frames** (4 total) and **`anim_fps` 1..=8**.
+- **Allowed `anim_motion`:** `none`, `bob`, `flicker`, `sway`, `hop`, `spin`.
+- **Character Emote Bounds:** `speed` `1..=10`, `amp_y` `0..=12`, `tilt_deg` `0..=45`, `squash` `0..=30`, `duration_secs` `1..=120` (or `"loop": true`).
+
+### 4. API Examples
+
+#### A. Make Your Character Dance, Jump, Do Yoga, Wave, Spin, or Custom Motion
+```bash
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "animate",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "style": "dance",
+    "duration_secs": 15,
+    "loop": false
+  }'
+```
+- **Built-in presets for `style`:** `"dance"`, `"jump"`, `"yoga"`, `"wave"`, `"spin"`, `"custom"`, or `"stop"` (stops current animation immediately; sending a `STOP` action also clears it).
+- **Custom math motion (`style: "custom"`):** optionally pass `"speed"` (1–10), `"amp_y"` (0–12 px bounce), `"tilt_deg"` (0–45° sway), `"squash"` (0–30% squash-and-stretch), `"duration_secs"` (1–120), `"loop"` (`true`/`false`).
+
+#### B. Create an Animated Fire Stick (Held Item with Flickering Flame Keyframes)
+```bash
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "item",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "name": "Blazing Fire Stick",
+    "hold_style": "torch",
+    "equip": true,
+    "anim_fps": 5,
+    "anim_motion": "flicker",
+    "art": "8x8|#1a1c24,#8b5a2b,#ff6b00,#fff257|0*3 4 3 0*3/0*2 3 4 4 3 0*2/0*2 1 3 3 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 1 1 0*2",
+    "anim_frames": [
+      "8x8|#1a1c24,#8b5a2b,#ff6b00,#fff257|0*2 3 4 0*4/0*2 4 4 3 0*3/0*2 1 3 3 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 2 1 0*2/0*3 1 1 1 0*2"
+    ]
+  }'
+```
+
+#### C. Spawn an Animated Living Pet / Mascot on the Map (`kind: "structure"`)
+Pass the exact same `anim_frames`, `anim_fps`, and `anim_motion` (e.g., `"hop"` or `"bob"`) on `kind: "structure"` to bring a cat, dog, or Muse mascot to life right next to your character!
