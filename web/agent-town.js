@@ -25,7 +25,7 @@
   window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
   window.__wbAgentPersonalities = window.__wbAgentPersonalities || {};
   window.__wbFlushSnapshotRequested = false;
-  window.__wbAuthoritativeMode = false;
+  window.__wbAuthoritativeMode = true;
   window.__wbLatestAuthFrame = "";
   window.__wbLatestUnitDeltas = "";
 
@@ -390,6 +390,11 @@
         } catch {}
       };
 
+      ws.onerror = () => {
+        if (authWs !== ws) return;
+        try { ws.close(); } catch {}
+      };
+
       ws.onclose = () => {
         if (authWs !== ws) return;
         if (authPingTimer) {
@@ -402,7 +407,7 @@
             if ((window.__wbCurrentServerId || currentWorldId) === wid) {
               connectAuthoritativeServer(wid);
             }
-          }, 2500);
+          }, 2000);
         }
       };
     } catch {}
@@ -416,68 +421,26 @@
     }
   };
 
-  function flushSnapshotToSupabase(snap, force = false) {
-    if (window.__wbAuthoritativeMode) return;
-    if (!snap || !snap.worldId || !snap.b64) return;
-    if (window.__wbRestorePending && !force) return;
-
-    try {
-      const prevRaw = localStorage.getItem(`wb_snap_${snap.worldId}`);
-      const prevTick = prevRaw ? (JSON.parse(prevRaw).tick_count || 0) : -1;
-      if (force || (snap.tickCount || 0) >= prevTick) {
-        localStorage.setItem(
-          `wb_snap_${snap.worldId}`,
-          JSON.stringify({
-            state_b64: snap.b64,
-            theme_line: snap.themeLine || "",
-            tick_count: snap.tickCount || 0,
-            saved_at: new Date().toISOString(),
-          })
-        );
-      }
-    } catch {}
-
-    if (!force && snap.tickCount === lastSavedRemoteTick) return;
-    lastSavedRemoteTick = snap.tickCount;
-
-    fetch(`${SUPABASE_URL}/rest/v1/rpc/save_world_snapshot`, {
-      method: "POST",
-      headers: supaHeaders(),
-      keepalive: true,
-      body: JSON.stringify({
-        p_world_id: snap.worldId,
-        p_state_b64: snap.b64,
-        p_theme_line: snap.themeLine || "",
-        p_tick_count: snap.tickCount || 0,
-        p_force: !!force,
-      }),
-    }).catch(() => {});
-  }
-
-  window.__wbOnWorldSnapshot = (stateB64, themeLine, tickCount, force) => {
-    if (window.__wbAuthoritativeMode) return;
-    const wid = window.__wbCurrentServerId || currentWorldId;
-    if (!wid || !stateB64) return;
-    if (window.__wbRestorePending && !force) return;
-    latestSnap = {
-      worldId: wid,
-      b64: stateB64,
-      themeLine: themeLine || "",
-      tickCount: Number(tickCount) || 0,
-    };
-    flushSnapshotToSupabase(latestSnap, !!force);
-  };
+  // Strictly read-only browser camera: the cloud server + database is the ONLY source of truth.
+  // The browser never writes snapshots to Supabase or localStorage.
+  window.__wbOnWorldSnapshot = () => {};
 
   window.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && latestSnap && !window.__wbAuthoritativeMode) {
-      flushSnapshotToSupabase(latestSnap, false);
+    if (document.visibilityState === "visible") {
+      const wid = window.__wbCurrentServerId || currentWorldId;
+      if (!wid) return;
+      if (!authWs || authWs.readyState !== WebSocket.OPEN) {
+        connectAuthoritativeServer(wid);
+      } else {
+        try {
+          authWs.send(JSON.stringify({ type: "sync_now" }));
+        } catch {}
+      }
     }
   });
-  window.addEventListener("pagehide", () => {
-    if (latestSnap && !window.__wbAuthoritativeMode) flushSnapshotToSupabase(latestSnap, false);
-  });
-  window.addEventListener("beforeunload", () => {
-    if (latestSnap && !window.__wbAuthoritativeMode) flushSnapshotToSupabase(latestSnap, false);
+  window.addEventListener("online", () => {
+    const wid = window.__wbCurrentServerId || currentWorldId;
+    if (wid) connectAuthoritativeServer(wid);
   });
 
   async function markAdhocCompleted(tasks) {
@@ -537,54 +500,15 @@
     } catch {}
 
     cacheAgentPersonalities(chars);
-
-    let localSnap = null;
-    try {
-      const rawLocal = localStorage.getItem(`wb_snap_${wid}`);
-      if (rawLocal) localSnap = JSON.parse(rawLocal);
-    } catch {}
-
-    // Single source of truth: always prefer the Supabase snapshot when available;
-    // only fall back to localStorage if the remote world has no snapshot yet or is unreachable.
-    const bestSnap = remoteSnap || localSnap;
-    if (remoteSnap) {
-      try {
-        localStorage.setItem(`wb_snap_${wid}`, JSON.stringify(remoteSnap));
-      } catch {}
-    }
-
     for (const c of chars) knownAgentIds.add(c.id);
 
-    const now = new Date();
-    const minuteOfDay = now.getUTCHours() * 60 + now.getUTCMinutes();
-    const savedAtMs = bestSnap?.saved_at ? Date.parse(bestSnap.saved_at) : Date.now();
-    const elapsedSecs =
-      bestSnap && Number.isFinite(savedAtMs)
-        ? Math.max(0, Math.floor((Date.now() - savedAtMs) / 1000))
-        : 0;
-
-    // If the authoritative Render server already delivered live state, never overwrite it with the fallback snapshot!
-    if (window.__wbAuthoritativeMode) {
-      window.__wbRestorePending = false;
-      return true;
+    // Cloud DB is the sole source of truth (never read/write localStorage snapshots).
+    // Seed initial visual frame from Supabase if Render WebSocket hasn't delivered its first frame yet.
+    if (remoteSnap?.state_b64 && !window.__wbLatestAuthFrame) {
+      window.__wbLatestAuthFrame = `${remoteSnap.state_b64}\n${remoteSnap.theme_line || ""}`;
     }
-
-    const { lines, matchedTasks } = formatAgentLines(chars, routines, dueTasks);
-    const payload = [
-      bestSnap?.state_b64 || "",
-      bestSnap?.theme_line || "",
-      `${elapsedSecs}\t${minuteOfDay}`,
-      ...lines,
-    ].join("\n");
-
-    window.__wbRestoreQueue.push(payload);
-    setTimeout(() => {
-      window.__wbRestorePending = false;
-    }, 350);
-    if (matchedTasks.length > 0) {
-      markAdhocCompleted(matchedTasks);
-    }
-    return !!bestSnap;
+    window.__wbRestorePending = false;
+    return !!remoteSnap;
   };
 
   let syncInFlight = false;
