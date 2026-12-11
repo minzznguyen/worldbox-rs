@@ -631,4 +631,92 @@ mod tests {
         assert_eq!(world.world_items.len(), 1);
         assert_eq!(world.units[ui].custom_items.len(), 1);
     }
+
+    #[test]
+    fn house_requires_distinct_interior_art_and_big_footprint() {
+        let mut world =
+            crate::world::World::generate_with_config(9, &crate::world::WorldGenConfig::classic());
+        let exterior = "16x16|#1a1c24,#b84a39,#e06d53,#d9b99b,#8b5a2b,#ffe066|symx:0*7 1/0*6 1 2/0*5 1 2 3/0*4 1 2 3 3/0*3 1 2 3*2 2/0*2 1 2 3*3 2/0 1 2 3*4 2/1 1*7/0 1 4*6/0 1 4 1 6 1 4*2/0 1 4 1 6 1 4*2/0 1 4 1*3 4 1/0 1 4*4 1 5/0 1 4*4 1 5/0 1 4*4 1 5/0 1*7";
+        let interior = "16x16|#1a1c24,#5c4033,#c99a6b,#a67c52,#cc4444,#f5f5f5,#4a7c59,#ffe066|1*16/1 2*14 1/1 2 1 5 5 5 1 3*4 1 8 8 1 1/1 2 1 6 6 5 1 3*4 1 2 2 1 1/1 2 1 5 5 5 1 3*4 1*4 1/1 2 1*5 3*8 1/1 2 3*4 7*4 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7*4 3*4 1/1 2 3*12 1/1 2 1*3 3*6 1*3 2 1/1 2 1 4 1 3*6 1 4 1 2 1/1 2 1*3 3*6 1*3 2 1/1 2*5 4*4 2*5 1/1*6 4*4 1*6";
+
+        // House WITHOUT interior_art MUST be rejected
+        assert!(world
+            .place_custom_structure(
+                "Bob".to_string(),
+                "Bob's House".to_string(),
+                50,
+                50,
+                3,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                None,
+            )
+            .is_err());
+
+        // House with interior_art == exterior art MUST be rejected
+        assert!(world
+            .place_custom_structure(
+                "Bob".to_string(),
+                "Bob's House".to_string(),
+                50,
+                50,
+                3,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(exterior.to_string()),
+            )
+            .is_err());
+
+        // House with footprint: 1 MUST be rejected
+        assert!(world
+            .place_custom_structure(
+                "Bob".to_string(),
+                "Bob's House".to_string(),
+                50,
+                50,
+                1,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(interior.to_string()),
+            )
+            .is_err());
+
+        // Outdoor statue/mascot without interior_art IS allowed
+        assert!(world
+            .place_custom_structure(
+                "Muse".to_string(),
+                "Muse Mascot Statue".to_string(),
+                52,
+                50,
+                2,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                None,
+            )
+            .is_ok());
+
+        // Proper house with footprint 3 + distinct interior_art IS allowed
+        assert!(world
+            .place_custom_structure(
+                "Bob".to_string(),
+                "Bob's House".to_string(),
+                50,
+                50,
+                3,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(interior.to_string()),
+            )
+            .is_ok());
+    }
 }

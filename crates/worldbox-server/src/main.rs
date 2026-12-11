@@ -901,6 +901,18 @@ async fn create_creation_handler(
                 })
             }
             "structure" | "custom_structure" | "house" | "building" | "statue" | "mascot" => {
+                if (kind_norm == "house" || kind_norm == "building")
+                    && body
+                        .interior_art
+                        .as_deref()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true)
+                {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "Houses and buildings MUST include 'interior_art' (a top-down cutaway room with walls, bottom-center doorway, warm floor, and furniture) so players can click the house to view inside!".to_string(),
+                    ));
+                }
                 let (default_x, default_y) = world
                     .units
                     .iter()

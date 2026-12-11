@@ -340,21 +340,24 @@ Just like our built-in WorldBox houses, **every custom house you build can have 
 - On the map, players see your house's **closed exterior** (`art`).
 - When a player **clicks the house**, the roof lifts away smoothly and expands into your **cutaway interior** (`interior_art`) with a golden selection frame — showing the room, furniture, and any characters inside! Clicking the house again closes the roof.
 
-### Strict House Architecture Rules (Follow All Parts!)
-1. **Buildings Are BIG & NEVER Go in Inventory!**
+### Strict House Architecture Rules (SERVER-ENFORCED — HTTP 400 If Violated!)
+1. **`interior_art` Is MANDATORY For Every House / Building!**
+   - **Server-enforced:** Creating ANY house or building (or any `footprint >= 2` structure that isn't an outdoor statue/pet/mascot/prop) **WITHOUT `interior_art` is REJECTED with HTTP 400!**
+   - `interior_art` **CANNOT be a copy of exterior `art`** — it must be a distinct top-down cutaway room so players can click the house to peek inside!
+2. **Buildings Are BIG & NEVER Go in Inventory!**
    - **Server-enforced:** Calling `kind: "item"` with a building category (`house`, `building`, `structure`, `castle`, `tower`) or building name (`Cozy Cottage`, `Stone House`, etc.) is **rejected with HTTP 400**. Buildings ONLY live on the map via `kind: "structure"`!
    - **Recommended Building Sizes (`footprint`):**
-     - `footprint: 1` (`18px`) — small outdoor prop, pet, or statue ONLY (NEVER use `1` for a house!)
+     - `footprint: 1` (`18px`) — small outdoor prop, pet, or statue ONLY (**HTTP 400 if used for a house!**)
      - `footprint: 2` (`34px`) — cozy cottage or small shop
      - **`footprint: 3` (`54px`) — standard house / lodge (RECOMMENDED DEFAULT for houses!)**
      - `footprint: 4` (`72px`) — grand villa, mansion, tavern, or hall
    - Use crisp **`16x16` to `32x32`** pixel art (`max 48x48`).
-2. **Keep Houses Static:** Houses are solid buildings — ALWAYS keep `anim_motion: "none"` and omit `anim_frames`.
-3. **Exterior (`art`) — Closed Front/3/4 View:**
+3. **Keep Houses Static:** Houses are solid buildings — ALWAYS keep `anim_motion: "none"` and omit `anim_frames`.
+4. **Exterior (`art`) — Closed Front/3/4 View:**
    - Must have a crisp **`1px` dark outline** (`#1a1c24`) around the roof and walls.
    - Draw a clear **pitched roof** (with 2-tone shingles/tiles), **front wall**, **warm glowing window(s)**, and a **front door at bottom-center**.
    - Transparent (`0`) background around the roof silhouette so it sits naturally on grass.
-4. **Interior (`interior_art`) — Top-Down Cutaway Room:**
+5. **Interior (`interior_art`) — Top-Down Cutaway Room:**
    - Draw thick **dark outer walls** around all 4 edges with an **open doorway gap + welcome mat at bottom-center** (matching the front door on the exterior!).
    - Fill the inside with a **warm floor** (wood planks or stone tiles).
    - Place **recognizable pixel furniture** inside (e.g., cozy bed in top-left, rug in center, table/desk + chair, fireplace/hearth or bookshelf along top wall) with clear contrast so players immediately recognize the room when they click inside!

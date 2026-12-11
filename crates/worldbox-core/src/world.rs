@@ -2667,13 +2667,57 @@ impl World {
         let clean_interior = match interior_art {
             Some(raw) if !raw.trim().is_empty() => {
                 let trimmed = raw.trim().to_string();
-                crate::pixel_art::validate_creation_art(&trimmed, true)
+                let parsed_int = crate::pixel_art::validate_creation_art(&trimmed, true)
                     .map_err(|e| format!("interior_art invalid: {}", e))?;
+                if let Ok(parsed_ext) = crate::pixel_art::validate_creation_art(&clean_art, true) {
+                    if parsed_int.pixels == parsed_ext.pixels
+                        && parsed_int.width == parsed_ext.width
+                        && parsed_int.height == parsed_ext.height
+                    {
+                        return Err(
+                            "interior_art cannot be identical to exterior art — draw a top-down cutaway room inside (outer walls, bottom-center doorway, warm floor, and furniture)!"
+                                .to_string(),
+                        );
+                    }
+                }
                 trimmed
             }
             _ => String::new(),
         };
         let fp = footprint.clamp(1, 4);
+
+        // Strictly enforce that houses/buildings MUST design an interior_art cutaway and have footprint >= 2!
+        let name_lower = clean_name.to_ascii_lowercase();
+        let words: Vec<&str> = name_lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let house_words = [
+            "house", "home", "cottage", "cabin", "villa", "mansion", "castle", "tower", "tavern",
+            "inn", "shop", "store", "barn", "hall", "temple", "palace", "fortress", "hut", "shack",
+            "lodge", "studio", "library", "bakery", "cafe", "office", "base", "hq", "shed",
+            "workshop", "forge", "building", "palace", "manor", "bungalow",
+        ];
+        let outdoor_prop_words = [
+            "statue", "monument", "fountain", "tree", "mascot", "pet", "cat", "dog", "bird",
+            "slime", "dragon", "garden", "pond", "bridge", "sign", "arch", "campfire", "bench",
+            "well", "rock", "crystal", "flag", "banner", "flower", "bush", "fence", "post",
+            "lantern", "lamp", "torch", "mailbox", "totem", "obelisk",
+        ];
+        let is_house_or_building = words.iter().any(|w| house_words.contains(w))
+            || (fp >= 2 && !words.iter().any(|w| outdoor_prop_words.contains(w)));
+        if is_house_or_building && clean_interior.is_empty() {
+            return Err(format!(
+                "Building '{}' MUST include 'interior_art' (a top-down cutaway room with outer walls, bottom-center doorway, warm floor, and furniture) so players can click the house to view inside!",
+                clean_name
+            ));
+        }
+        if words.iter().any(|w| house_words.contains(w)) && fp < 2 {
+            return Err(format!(
+                "House/building '{}' is too small (footprint: 1). Use footprint 2 (cottage), 3 (standard house — recommended), or 4 (grand villa)!",
+                clean_name
+            ));
+        }
 
         // Ensure valid passable dry land tile (auto-nudge to nearest land if requested tile is water/mountain)
         let cx = raw_x.clamp(2, WORLD_W - 3);
