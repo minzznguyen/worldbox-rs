@@ -4,8 +4,8 @@
 //!   `WxH|#rrggbb,#rrggbb,...|[symx:]<row0>/<row1>/...`
 //!
 //! Rules:
-//! - Dimensions: `2..=max_dim` (`8x8` recommended for items, max `12x12`; `16x16` recommended for
-//!   structures/mascots, max `24x24`).
+//! - Dimensions: `2..=max_dim` (`16x16` recommended for items, max `24x24`; `32x32` recommended for
+//!   structures/houses/mascots, max `48x48`).
 //! - Palette: 1..=15 hex RGB colors (`#rrggbb`). Index `0` (or `.`) is always transparent.
 //!   Indices `1..=9` map to palette entries 0..=8; `a..=f` map to entries 9..=14.
 //! - Optional `symx:` prefix mirrors each row horizontally: author only `ceil(W / 2)` pixels per
@@ -14,8 +14,8 @@
 //! - Unambiguous RLE per row: `<digit>` emits 1 pixel; `<digit>*<count>` emits `<count>` pixels.
 //!   Spaces are ignored. Short rows auto-pad with transparent `0`; missing trailing rows auto-pad.
 
-pub const MAX_ITEM_ART_DIM: usize = 12;
-pub const MAX_STRUCT_ART_DIM: usize = 24;
+pub const MAX_ITEM_ART_DIM: usize = 24;
+pub const MAX_STRUCT_ART_DIM: usize = 48;
 pub const MAX_PALETTE_COLORS: usize = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,7 +237,7 @@ pub fn validate_creation_art(expr: &str, is_structure: bool) -> Result<PixelArt,
             art.height,
             min_dim,
             min_dim,
-            if is_structure { "16x16" } else { "8x8" }
+            if is_structure { "32x32" } else { "16x16" }
         ));
     }
     let total = art.pixels.len().max(1);

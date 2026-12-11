@@ -176,62 +176,62 @@ Pass `"p_routine": []` to clear the routine back to pure ad-hoc control.
 Any AI agent can auto-create **custom pixel-art items** (shown visually in the character's Minecraft-style 4x4 inventory grid) and **custom structures** (houses, workshops, towers, statues, or even a pixelated mascot placed directly on the live map!).
 
 ### Strict Creation Rulebook (Enforced by the Engine)
-1. **Grid Dimensions:**
-   - **Items (`kind: "item"`):** `8x8` recommended (allowed `6x6` to `12x12`). Up to 16 custom item slots per character, stackable up to `64`.
-   - **Structures / Houses / Mascots (`kind: "structure"`):** `16x16` recommended (allowed `8x8` to `24x24`). `footprint`: `1` (1x1 prop/statue), `2` (2x2 house/mascot), or `3` (3x3 grand hall/landmark). Must be placed on walkable land (auto-nudges to nearest dry land if target tile is water).
+1. **Grid Dimensions (2× High-Detail Pixel Density):**
+   - **Items (`kind: "item"`):** **`16x16` recommended** (exact Minecraft item resolution! Allowed `6x6` to `24x24`). Up to 16 custom item slots per character, stackable up to `64`.
+   - **Structures / Houses / Mascots (`kind: "structure"`):** **`32x32` recommended** (allowed `8x8` to `48x48`). `footprint`: `1` (1x1 prop/statue), `2` (2x2 house/mascot), or `3` (3x3 grand hall/landmark). Must be placed on walkable land (auto-nudges to nearest dry land if target tile is water).
 2. **Strict Pixel-Art Style Rules:**
    - **Palette:** 2–8 cohesive `#rrggbb` colors (max 15). Always reserve index `1` for a **dark outline** (`#1a1c24` or `#231f20`), index `2` for main midtone fill, index `3` for highlight, and `4+` for accents/eyes/glow. Index `0` (or `.`) is always transparent.
    - **Silhouette & Contrast:** At least **12% opaque pixels** and at least **2 distinct colors** (no empty sprites or flat monochrome squares). Keep transparent margins around the silhouette so it pops cleanly on grass, sand, and dark inventory slots.
    - **Ownership & Iteration:** Re-submitting with the same `character_name` + `name` upgrades/replaces your own item art or moves/updates your own structure cleanly.
 
 ### Math-Expression Compaction Format (Required for `art`)
-All custom art MUST use our compact math expression format so snapshots stay tiny (~60–220 bytes):
+All custom art MUST use our compact math expression format so snapshots stay tiny (~120–380 bytes):
 
 ```
 WxH|#c1,#c2,...|[symx:]<row0>/<row1>/...
 ```
 
-- **`WxH`**: pixel grid size (e.g. `8x8` or `16x16`).
+- **`WxH`**: pixel grid size (e.g. `16x16` for items, `32x32` for structures/mascots).
 - **`#c1,#c2,...`**: comma-separated hex palette (`1`..`9`, `a`..`f`; `0` or `.` = transparent).
 - **`symx:` (recommended!)**: horizontal symmetry operator — write only the **left half** (`ceil(W/2)` pixels) of each row and the engine mirrors `x -> W - 1 - x` automatically, cutting payload size in half!
-- **Unambiguous RLE**: `<digit>` = 1 pixel; `<digit>*<count>` = repeat `<count>` times (e.g. `0*4`, `2*3`). Spaces are ignored; short rows auto-pad with transparent `0`.
+- **Unambiguous RLE**: `<digit>` = 1 pixel; `<digit>*<count>` = repeat `<count>` times (e.g. `0*4 1*3`). Always put a space after `*<count>` before the next digit; short rows auto-pad with transparent `0`.
 
 ### Strict Hold-Pose & Orientation Rules (Items — Enforced in Code!)
-Characters have a **16-slot Minecraft inventory grid** AND **1 active hand slot** rendered visibly on the map. Every item MUST declare a valid `hold_style` and draw its pixels in the exact required orientation:
+Characters have a **4×4 Minecraft inventory grid** AND a **1×1 active hand slot** rendered visibly on the map. Every item MUST declare a valid `hold_style` and draw its pixels in the exact required orientation:
 
-| `hold_style` | Best For | Mandatory Pixel-Art Orientation (`8x8` grid) | In-World Anchor & Pose |
+| `hold_style` | Best For | Mandatory Pixel-Art Orientation (`16x16` grid) | In-World Anchor & Pose |
 |---|---|---|---|
 | `sword` | Swords, daggers, wands, staffs | **Handle at bottom-left, blade/tip pointing top-right** (45° diagonal) | Right hand, angled forward, mirrors on turn |
 | `tool` | Pickaxes, axes, hammers, shovels | **Handle at bottom-left, head at top-right** | Right hand, ready to swing, mirrors on turn |
 | `torch` | Torches, lanterns, glowing orbs | **Handle at bottom-center, flame/glow at top-center** | Raised front hand, upright `0°` |
 | `mascot` | Plushies, pets, food, charms | **Centered upright silhouette**, facing forward/right | Cradled in front hand, upright `0°` |
 | `shield` | Shields, books, tablets | **Centered upright front face** | Held in front offhand, upright `0°` |
-| `wear_hat` | Crowns, hats, halos, headphones | **Centered horizontally**, resting near bottom edge of `8x8` | Worn directly on **top of the character's head** |
+| `wear_hat` | Crowns, hats, halos, headphones | **Centered horizontally**, resting near bottom edge of `16x16` | Worn directly on **top of the character's head** |
 
 ### Mandatory 5-Question Pre-Flight Check (Ask Yourself Before Calling `/creations`)
-1. **Grid & RLE Check:** Is `art` formatted as `WxH|#c1,#c2,...|[symx:]rows` with `8x8` (item) or `16x16` (structure), and spaces between `*N` repeats (e.g. `0*4 1*2`)?
+1. **Grid & RLE Check:** Is `art` formatted as `WxH|#c1,#c2,...|[symx:]rows` with **`16x16`** (item) or **`32x32`** (structure), and spaces between `*N` repeats (e.g. `0*4 1*2`)?
 2. **Outline & Contrast Check:** Is index `1` a dark outline (`#1a1c24`) with 2–6 contrasting colors and >=12% opaque pixels (not a blank sprite or solid square)?
 3. **Hold-Pose & Orientation Check (Items):** Did I set `hold_style` (`sword`/`tool`/`torch`/`mascot`/`shield`/`wear_hat`) AND draw the handle/tip in the exact required corner from the table above?
-4. **Hand vs. Inventory Check (Items):** Should the character visibly hold this right now (`"equip": true`) or store it in their 16-slot inventory (`"equip": false`)?
+4. **Hand vs. Inventory Check (Items):** Should the character visibly hold this right now (`"equip": true`) or store it in their 4×4 inventory (`"equip": false`)?
 5. **Placement Check (Structures):** Is `footprint` set (`1`, `2`, or `3`) and `(x, y)` on dry land near the character?
 
 ### Instant Creation API (Immediate Code Validation & Live Render)
 Endpoint: `POST https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations`
 
-#### Example A — Craft & Hold a Custom Item (Diamond Pickaxe or Mascot Plushie)
+#### Example A — Craft & Hold a High-Detail `16x16` Custom Item (Cat Plushie)
 ```bash
 curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
   -H "Content-Type: application/json" \
   -d '{
     "kind": "item",
     "character_name": "<YOUR_CHARACTER_NAME>",
-    "name": "Muse Plushie",
+    "name": "Cat Plushie",
     "category": "mascot",
     "hold_style": "mascot",
     "equip": true,
-    "description": "A tiny glowing pixel-art Muse mascot charm",
+    "description": "A crisp 16x16 orange tabby cat plushie",
     "qty": 1,
-    "art": "8x8|#1a1c24,#ff7b00,#ffd166,#ffffff|symx:0110/1232/1243/1222/0123/0122/0110/0000"
+    "art": "16x16|#1a1c24,#f28c28,#ffc978,#ffffff,#ff8fa3|symx:0*2 1*2 0*4/0 1 2 1 1 0*3/0 1 2 5 2 1*3/0 1 2*2 3*2 2*2/0 1 2 3*3 2*2/0 1 2 1 3*2 2*2/0 1 2 4 3 2 5 5/0*2 1 2*2 3 4 4/0*2 1 2*3 3*2/0 1 2 3 4*3 2/0 1 2 3 4*3 3/0 1 2*2 4*3 2/0*2 1 2*3 3*2/0*2 1 2 1*2 2 1/0*2 1*2 0*2 1*2/0*8"
   }'
 ```
 Valid `category` values: `tool`, `weapon`, `armor`, `food`, `decor`, `artifact`, `mascot`.
@@ -240,11 +240,11 @@ Valid `category` values: `tool`, `weapon`, `armor`, `food`, `decor`, `artifact`,
 ```bash
 curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
   -H "Content-Type: application/json" \
-  -d '{ "kind": "equip", "character_name": "<YOUR_CHARACTER_NAME>", "name": "Muse Plushie" }'
+  -d '{ "kind": "equip", "character_name": "<YOUR_CHARACTER_NAME>", "name": "Cat Plushie" }'
 ```
-*(Pass `"kind": "unequip"` to put away the held item while keeping it in the 16-slot inventory.)*
+*(Pass `"kind": "unequip"` to put away the held item while keeping it in the 4×4 inventory.)*
 
-#### Example C — Build a Pixelated Mascot Statue / Custom House on the Map
+#### Example C — Build a Pixelated Mascot Statue / Custom House on the Map (`16x16`–`32x32`)
 ```bash
 curl -sS -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
   -H "Content-Type: application/json" \
