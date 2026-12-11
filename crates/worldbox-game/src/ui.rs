@@ -968,6 +968,9 @@ pub fn handle_ui_buttons(
                         .and_then(|u| u.inside_home);
                     if inside.is_some() {
                         sandbox.world.exit_home(uid);
+                        if crate::persist::is_authoritative_mode() {
+                            crate::persist::send_auth_toggle_home(uid, false, 0, 0);
+                        }
                     } else if let Some((hx, hy)) = sandbox
                         .selected_home
                         .or_else(|| sandbox.world.find_nearest_home_for_unit(uid))
@@ -975,6 +978,9 @@ pub fn handle_ui_buttons(
                         if sandbox.world.enter_home(uid, hx, hy) {
                             sandbox.selected_home = Some((hx, hy));
                             sandbox.selected_tile = Some((hx, hy));
+                            if crate::persist::is_authoritative_mode() {
+                                crate::persist::send_auth_toggle_home(uid, true, hx as u32, hy as u32);
+                            }
                         }
                     }
                 } else if let Some((hx, hy)) = sandbox.selected_home {
@@ -989,6 +995,9 @@ pub fn handle_ui_buttons(
                         if sandbox.world.enter_home(uid, hx, hy) {
                             sandbox.selected_unit = Some(uid);
                             sandbox.selected_tile = Some((hx, hy));
+                            if crate::persist::is_authoritative_mode() {
+                                crate::persist::send_auth_toggle_home(uid, true, hx as u32, hy as u32);
+                            }
                         }
                     }
                 }
@@ -1206,7 +1215,12 @@ pub fn sync_hud(
                     let ugx = (u.x as usize).clamp(0, worldbox_core::WORLD_W - 1);
                     let ugy = (u.y as usize).clamp(0, worldbox_core::WORLD_H - 1);
                     let loc = if let Some((hx, hy)) = u.inside_home {
-                        let bname = world.buildings[hy * worldbox_core::WORLD_W + hx].name();
+                        let bname = world
+                            .custom_house_at(hx, hy)
+                            .map(|cs| cs.name.as_str())
+                            .unwrap_or_else(|| {
+                                world.buildings[hy * worldbox_core::WORLD_W + hx].name()
+                            });
                         if u.home_activity.is_empty() {
                             format!("Inside {}", bname)
                         } else {

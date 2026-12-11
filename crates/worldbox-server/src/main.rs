@@ -1306,6 +1306,36 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
                                         rt.flush_snapshot(true).await;
                                     }
                                 }
+                                "toggle_home" => {
+                                    let uid = cmd.get("unit_id").and_then(Value::as_u64).unwrap_or(0) as u32;
+                                    let enter = cmd.get("enter").and_then(Value::as_bool).unwrap_or(true);
+                                    let hx = cmd.get("hx").and_then(Value::as_u64).unwrap_or(0) as usize;
+                                    let hy = cmd.get("hy").and_then(Value::as_u64).unwrap_or(0) as usize;
+                                    let updated = {
+                                        let mut world = rt.world.write().await;
+                                        if enter {
+                                            let target = if hx > 0 || hy > 0 {
+                                                Some((hx, hy))
+                                            } else {
+                                                world.find_nearest_home_for_unit(uid)
+                                            };
+                                            if let Some((tx, ty)) = target {
+                                                world.enter_home(uid, tx, ty)
+                                            } else {
+                                                false
+                                            }
+                                        } else {
+                                            world.exit_home(uid)
+                                        }
+                                    };
+                                    if updated {
+                                        if rt.tx.receiver_count() > 0 {
+                                            let msg = rt.world_state_message().await;
+                                            let _ = rt.tx.send(msg);
+                                        }
+                                        rt.flush_snapshot(true).await;
+                                    }
+                                }
                                 _ => {}
                             }
                         }

@@ -3568,12 +3568,21 @@ impl World {
         best.map(|(bx, by, b, _)| (bx, by, b))
     }
 
-    /// Find the nearest enterable home (`House` preferred, then `TownHall`) for a unit.
+    /// Find the nearest enterable home (AI custom house, built-in `House`, or `TownHall`) for a unit.
     pub fn find_nearest_home_for_unit(&self, unit_id: u32) -> Option<(usize, usize)> {
         let u = self.units.iter().find(|u| u.id == unit_id)?;
         let kid = u.kingdom_id;
         let mut best_house: Option<(usize, usize, f32)> = None;
         let mut best_hall: Option<(usize, usize, f32)> = None;
+        for cs in &self.custom_structures {
+            if cs.interior_art.is_empty() {
+                continue;
+            }
+            let d2 = (cs.x as f32 + 0.5 - u.x).powi(2) + (cs.y as f32 + 0.5 - u.y).powi(2);
+            if best_house.map(|p| d2 < p.2).unwrap_or(true) {
+                best_house = Some((cs.x, cs.y, d2));
+            }
+        }
         for (idx, &b) in self.buildings.iter().enumerate() {
             if !b.is_enterable() {
                 continue;
@@ -3626,7 +3635,8 @@ impl World {
             u.home_room_y = 0.80;
             u.home_target_x = tx;
             u.home_target_y = ty;
-            u.home_timer = 260;
+            // Agent-controlled characters stay inside until commanded to exit (u16::MAX = no auto-evict)
+            u.home_timer = if u.agent_controlled { u16::MAX } else { 260 };
             u.home_activity = act;
             entered_name = Some(u.name.clone());
         }
@@ -4871,7 +4881,9 @@ impl World {
                         self.units[i].home_activity = nact;
                     }
 
-                    self.units[i].home_timer = self.units[i].home_timer.saturating_sub(1);
+                    if self.units[i].home_timer != u16::MAX {
+                        self.units[i].home_timer = self.units[i].home_timer.saturating_sub(1);
+                    }
                     let t_left = self.units[i].home_timer;
                     if t_left > 0 && t_left <= 25 {
                         self.units[i].home_target_x = 0.50;
@@ -5973,7 +5985,20 @@ impl World {
                         self.units[i].target_x = self.units[i].x;
                         self.units[i].target_y = self.units[i].y;
                     } else if self.units[i].agent_controlled {
-                        // Agent-controlled characters only move when given an ad-hoc command
+                        // Agent-controlled characters only move when given an ad-hoc command.
+                        // If they just walked onto an enterable house's tile, step inside onto the interior floor plane!
+                        let tx = (self.units[i].target_x as usize).min(WORLD_W - 1);
+                        let ty = (self.units[i].target_y as usize).min(WORLD_H - 1);
+                        let at_target = (self.units[i].x - self.units[i].target_x).powi(2)
+                            + (self.units[i].y - self.units[i].target_y).powi(2)
+                            <= 1.35 * 1.35;
+                        if at_target
+                            && (self.custom_house_at(tx, ty).is_some()
+                                || self.buildings[ty * WORLD_W + tx].is_enterable())
+                        {
+                            let uid = self.units[i].id;
+                            self.enter_home(uid, tx, ty);
+                        }
                     } else if self.units[i].detour_ticks == 0 {
                         let eff_spread: f32 = if self.units[i].chill_mode {
                             (spread as f32).min(4.5)

@@ -77,6 +77,12 @@ export function wb_send_auth_equip(unitId, itemName) {
     window.__wbSendAuthEquip(unitId, itemName);
   }
 }
+
+export function wb_send_auth_toggle_home(unitId, enter, hx, hy) {
+  if (typeof window !== 'undefined' && typeof window.__wbSendAuthToggleHome === 'function') {
+    window.__wbSendAuthToggleHome(unitId, enter, hx, hy);
+  }
+}
 "#)]
 extern "C" {
     fn wb_pop_restore_payload() -> String;
@@ -89,6 +95,7 @@ extern "C" {
     fn wb_pop_unit_deltas() -> String;
     fn wb_send_auth_speed(speed: u32);
     fn wb_send_auth_equip(unit_id: u32, item_name: &str);
+    fn wb_send_auth_toggle_home(unit_id: u32, enter: bool, hx: u32, hy: u32);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -135,12 +142,19 @@ fn wb_send_auth_speed(_speed: u32) {}
 #[cfg(not(target_arch = "wasm32"))]
 fn wb_send_auth_equip(_unit_id: u32, _item_name: &str) {}
 
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_send_auth_toggle_home(_unit_id: u32, _enter: bool, _hx: u32, _hy: u32) {}
+
 pub fn is_authoritative_mode() -> bool {
     wb_is_authoritative_mode()
 }
 
 pub fn send_auth_equip(unit_id: u32, item_name: &str) {
     wb_send_auth_equip(unit_id, item_name);
+}
+
+pub fn send_auth_toggle_home(unit_id: u32, enter: bool, hx: u32, hy: u32) {
+    wb_send_auth_toggle_home(unit_id, enter, hx, hy);
 }
 
 #[derive(Resource)]
