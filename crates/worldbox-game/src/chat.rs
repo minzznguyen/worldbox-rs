@@ -533,16 +533,19 @@ pub fn position_floating_bubble(
     };
 
     let world_anchor = if let Some((hx, hy)) = unit.inside_home {
-        let bkind = sandbox.world.buildings[hy * WORLD_W + hx];
         if crate::buildings::is_home_open(&sandbox, hx, hy) {
-            crate::buildings::indoor_unit_world_pos(
+            crate::buildings::indoor_unit_world_pos_for_world(
+                &sandbox.world,
                 hx,
                 hy,
-                bkind,
                 unit.home_room_x,
                 unit.home_room_y,
             )
+        } else if let Some(cs) = sandbox.world.custom_house_at(hx, hy) {
+            let (center, sz) = crate::buildings::custom_structure_world_bounds(cs, false);
+            center + Vec2::new(0.0, sz.y * 0.45)
         } else {
+            let bkind = sandbox.world.buildings[hy * WORLD_W + hx];
             crate::buildings::building_world_center(hx, hy, bkind)
                 + Vec2::new(0.0, crate::buildings::building_world_size(bkind).y * 0.45)
         }

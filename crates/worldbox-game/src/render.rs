@@ -454,11 +454,10 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
         if let Some(u) = world.units.iter().find(|u| u.id == uid) {
             if let Some((hx, hy)) = u.inside_home {
                 if crate::buildings::is_home_open(&sandbox, hx, hy) {
-                    let bkind = world.buildings[hy * WORLD_W + hx];
-                    let pos = crate::buildings::indoor_unit_world_pos(
+                    let pos = crate::buildings::indoor_unit_world_pos_for_world(
+                        world,
                         hx,
                         hy,
-                        bkind,
                         u.home_room_x,
                         u.home_room_y,
                     );
@@ -476,12 +475,22 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
         }
     }
 
-    // 3b. Undertale selection frame around inspected open Home cutaway
+    // 3b. Undertale selection frame around inspected open Home cutaway (built-in or AI Custom House)
     if let Some((hx, hy)) = sandbox.selected_home {
-        let bkind = world.buildings[hy * WORLD_W + hx];
-        if bkind.is_enterable() {
-            let center = crate::buildings::building_world_center(hx, hy, bkind);
-            let sz = crate::buildings::open_home_world_size(bkind);
+        let frame_bounds = if let Some(cs) = world.custom_house_at(hx, hy) {
+            Some(crate::buildings::custom_structure_world_bounds(cs, true))
+        } else {
+            let bkind = world.buildings[hy * WORLD_W + hx];
+            if bkind.is_enterable() {
+                Some((
+                    crate::buildings::building_world_center(hx, hy, bkind),
+                    crate::buildings::open_home_world_size(bkind),
+                ))
+            } else {
+                None
+            }
+        };
+        if let Some((center, sz)) = frame_bounds {
             let half = sz * 0.5;
             let corners = [
                 center + Vec2::new(-half.x, -half.y),

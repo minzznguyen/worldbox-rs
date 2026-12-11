@@ -615,6 +615,8 @@ struct CreateCreationReq {
     y: Option<usize>,
     /// Optional for structure: 1 (1x1), 2 (2x2), or 3 (3x3)
     footprint: Option<u8>,
+    /// Optional cutaway interior pixel-art expression for enterable houses (click house on map to view inside!)
+    interior_art: Option<String>,
     /// Optional 1..=3 extra keyframes (same WxH as `art`) for living/energetic items or structures
     anim_frames: Option<Vec<String>>,
     /// Keyframe playback rate (1..=8 FPS)
@@ -663,6 +665,8 @@ async fn list_creations_handler(
                 "anim_frames": s.anim_frames,
                 "anim_fps": s.anim_fps,
                 "anim_motion": s.anim_motion,
+                "interior_art": s.interior_art,
+                "enterable": !s.interior_art.is_empty(),
             })
         })
         .collect();
@@ -886,14 +890,31 @@ async fn create_creation_handler(
                         body.anim_frames.unwrap_or_default(),
                         body.anim_fps.unwrap_or(0),
                         body.anim_motion.unwrap_or_else(|| "none".to_string()),
+                        body.interior_art.clone(),
                     )
                     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
                 let placed = world
                     .custom_structures
                     .iter()
                     .find(|s| s.id == id)
-                    .map(|s| (s.x, s.y, s.footprint, s.anim_frames.len() + 1, s.anim_motion.clone()))
-                    .unwrap_or((tx, ty, body.footprint.unwrap_or(2), 1, "none".to_string()));
+                    .map(|s| {
+                        (
+                            s.x,
+                            s.y,
+                            s.footprint,
+                            s.anim_frames.len() + 1,
+                            s.anim_motion.clone(),
+                            !s.interior_art.is_empty(),
+                        )
+                    })
+                    .unwrap_or((
+                        tx,
+                        ty,
+                        body.footprint.unwrap_or(2),
+                        1,
+                        "none".to_string(),
+                        false,
+                    ));
                 json!({
                     "ok": true,
                     "kind": "structure",
@@ -905,13 +926,98 @@ async fn create_creation_handler(
                     "footprint": placed.2,
                     "frames": placed.3,
                     "anim_motion": placed.4,
+                    "enterable": placed.5,
+                })
+            }
+            "enter_home" | "enter_house" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                let uid = world.units[ui].id;
+                let (hx, hy) = if let (Some(x), Some(y)) = (body.x, body.y) {
+                    (x, y)
+                } else if !body.name.trim().is_empty() {
+                    world
+                        .custom_structures
+                        .iter()
+                        .rev()
+                        .find(|s| {
+                            !s.interior_art.is_empty()
+                                && s.name.eq_ignore_ascii_case(body.name.trim())
+                        })
+                        .map(|s| (s.x, s.y))
+                        .ok_or_else(|| {
+                            (
+                                StatusCode::NOT_FOUND,
+                                format!("Enterable house '{}' not found", body.name),
+                            )
+                        })?
+                } else {
+                    world
+                        .custom_structures
+                        .iter()
+                        .rev()
+                        .find(|s| !s.interior_art.is_empty())
+                        .map(|s| (s.x, s.y))
+                        .ok_or_else(|| {
+                            (
+                                StatusCode::NOT_FOUND,
+                                "No enterable house found; specify x/y or house name".to_string(),
+                            )
+                        })?
+                };
+                if !world.enter_home(uid, hx, hy) {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        format!("No enterable house at ({}, {})", hx, hy),
+                    ));
+                }
+                json!({
+                    "ok": true,
+                    "kind": "enter_home",
+                    "character_name": body.character_name,
+                    "x": hx,
+                    "y": hy,
+                })
+            }
+            "exit_home" | "exit_house" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                let uid = world.units[ui].id;
+                let exited = world.exit_home(uid);
+                json!({
+                    "ok": true,
+                    "kind": "exit_home",
+                    "character_name": body.character_name,
+                    "exited": exited,
                 })
             }
             other => {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
-                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', or 'animate'",
+                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'enter_home', or 'exit_home'",
                         other
                     ),
                 ));

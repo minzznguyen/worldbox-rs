@@ -464,4 +464,61 @@ mod tests {
         assert!(crate::world::UnitAnim::from_params("custom", None, None, None, None, Some(50), None, false).is_err());
         assert!(crate::world::UnitAnim::from_params("backflip_1000", None, None, None, None, None, None, false).is_err());
     }
+
+    #[test]
+    fn custom_house_interior_validates_enters_and_roundtrips_snapshot() {
+        let exterior = "16x16|#1a1c24,#b84a39,#e06d53,#d9b99b,#8b5a2b,#ffe066|symx:0*7 1/0*6 1 2/0*5 1 2 3/0*4 1 2 3 3/0*3 1 2 3*2 2/0*2 1 2 3*3 2/0 1 2 3*4 2/1 1*7/0 1 4*6/0 1 4 1 6 1 4*2/0 1 4 1 6 1 4*2/0 1 4 1*3 4 1/0 1 4*4 1 5/0 1 4*4 1 5/0 1 4*4 1 5/0 1*7";
+        let interior = "16x16|#1a1c24,#5c4033,#c99a6b,#a67c52,#cc4444,#f5f5f5,#4a7c59,#ffe066|1*16/1 2*14 1/1 2 1 5 5 5 1 3*4 1 8 8 1 1/1 2 1 6 6 5 1 3*4 1 2 2 1 1/1 2 1 5 5 5 1 3*4 1*4 1/1 2 1*5 3*8 1/1 2 3*4 7*4 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7*4 3*4 1/1 2 3*12 1/1 2 1*3 3*6 1*3 2 1/1 2 1 4 1 3*6 1 4 1 2 1/1 2 1*3 3*6 1*3 2 1/1 2*5 4*4 2*5 1/1*6 4*4 1*6";
+
+        // Both SKILL.md house examples must pass strict validation
+        assert!(validate_creation_art(exterior, true).is_ok());
+        assert!(validate_creation_art(interior, true).is_ok());
+
+        let mut world = crate::world::World::generate_with_config(42, &crate::world::WorldGenConfig::classic());
+        let cid = world
+            .place_custom_structure(
+                "Muse".to_string(),
+                "Cozy Cottage".to_string(),
+                50,
+                50,
+                2,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(interior.to_string()),
+            )
+            .expect("valid custom house with interior");
+        let cs = world.custom_structures.iter().find(|s| s.id == cid).unwrap();
+        let (hx, hy) = (cs.x, cs.y);
+        assert!(world.custom_house_at(hx, hy).is_some());
+        let uid = world
+            .spawn_unit(
+                crate::world::Race::Human,
+                hx as f32 + 0.5,
+                hy as f32 + 0.5,
+                crate::world::Traits::default(),
+            )
+            .expect("spawned unit on walkable house tile");
+
+        // Unit can enter and exit custom house
+        assert!(world.enter_home(uid, hx, hy));
+        assert_eq!(
+            world.units.iter().find(|u| u.id == uid).unwrap().inside_home,
+            Some((hx, hy))
+        );
+
+        // Snapshot v9 roundtrip preserves interior_art and inside_home
+        let b64 = world.to_snapshot_b64();
+        let restored = crate::world::World::from_snapshot_b64(&b64).expect("decode v9 snapshot");
+        let rcs = restored.custom_house_at(hx, hy).expect("restored custom house");
+        assert_eq!(rcs.interior_art, interior);
+        assert_eq!(
+            restored.units.iter().find(|u| u.id == uid).unwrap().inside_home,
+            Some((hx, hy))
+        );
+
+        assert!(world.exit_home(uid));
+        assert!(world.units.iter().find(|u| u.id == uid).unwrap().inside_home.is_none());
+    }
 }

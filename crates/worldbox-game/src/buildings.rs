@@ -113,6 +113,43 @@ pub fn indoor_unit_world_pos(
     )
 }
 
+/// World center and sprite dimensions for a custom structure (expands slightly when cutaway interior is open).
+#[inline]
+pub fn custom_structure_world_bounds(
+    cs: &worldbox_core::CustomStructure,
+    is_open: bool,
+) -> (Vec2, Vec2) {
+    let base_dim = match cs.footprint {
+        1 => 18.0,
+        2 => 30.0,
+        _ => 42.0,
+    };
+    let base = tile_to_world_pos(cs.x as f32 + 0.5, cs.y as f32 + 0.5);
+    let center = base + Vec2::new(0.0, base_dim * 0.28);
+    let dim = if is_open { base_dim * 1.32 } else { base_dim };
+    (center, Vec2::splat(dim))
+}
+
+/// Maps normalized room coordinates `(room_x, room_y)` into world space for either a custom house or built-in home.
+#[inline]
+pub fn indoor_unit_world_pos_for_world(
+    world: &worldbox_core::World,
+    hx: usize,
+    hy: usize,
+    room_x: f32,
+    room_y: f32,
+) -> Vec2 {
+    if let Some(cs) = world.custom_house_at(hx, hy) {
+        let (center, open_sz) = custom_structure_world_bounds(cs, true);
+        return Vec2::new(
+            center.x + (room_x - 0.5) * open_sz.x * 0.78,
+            center.y + (0.5 - room_y) * open_sz.y * 0.72,
+        );
+    }
+    let bkind = world.buildings[hy * WORLD_W + hx];
+    indoor_unit_world_pos(hx, hy, bkind, room_x, room_y)
+}
+
 fn make_rgba_image(
     images: &mut Assets<Image>,
     w: usize,
@@ -934,8 +971,8 @@ pub fn sync_building_sprites(
 
 #[derive(Resource, Default)]
 pub struct CustomStructurePool {
-    /// custom_structure.id -> (art_expr, root_entity, sprite_entity, x, y, footprint, frame_count)
-    pub map: HashMap<u32, (String, Entity, Entity, usize, usize, u8, usize)>,
+    /// custom_structure.id -> (art_expr, interior_expr, root_entity, sprite_entity, x, y, footprint, frame_count)
+    pub map: HashMap<u32, (String, String, Entity, Entity, usize, usize, u8, usize)>,
     /// art_expr -> cached crisp nearest-neighbor Bevy texture
     pub image_cache: HashMap<String, Handle<Image>>,
 }
@@ -950,8 +987,8 @@ pub fn pixel_art_to_image(
     Some(make_rgba_image(images, art.width, art.height, art.pixels))
 }
 
-/// Renders all AI-created custom structures, houses, statues, pets, and pixelated mascots directly on the map,
-/// driving multi-frame keyframe playback and 60 FPS procedural `anim_motion` (`bob`, `flicker`, `sway`, `hop`, `spin`).
+/// Renders all AI-created custom structures, houses (exterior + clickable cutaway interior), statues, pets, and mascots
+/// directly on the map, driving multi-frame keyframe playback and 60 FPS procedural `anim_motion`.
 pub fn sync_custom_structures(
     time: Res<Time>,
     mut commands: Commands,
@@ -965,12 +1002,13 @@ pub fn sync_custom_structures(
     let elapsed = time.elapsed_secs();
     let alive_ids: HashSet<u32> = world.custom_structures.iter().map(|s| s.id).collect();
 
-    // Despawn removed structures or structures whose base art/position/frame count changed
+    // Despawn removed structures or structures whose base art/interior/position/frame count changed
     let mut to_remove = Vec::new();
-    for (&id, (cached_art, entity, _, cx, cy, cfp, cf_len)) in &pool.map {
+    for (&id, (cached_art, cached_int, entity, _, cx, cy, cfp, cf_len)) in &pool.map {
         let still_same = world.custom_structures.iter().any(|s| {
             s.id == id
                 && s.art == *cached_art
+                && s.interior_art == *cached_int
                 && s.x == *cx
                 && s.y == *cy
                 && s.footprint == *cfp
@@ -986,16 +1024,26 @@ pub fn sync_custom_structures(
     }
 
     for cs in &world.custom_structures {
-        let total_frames = 1 + cs.anim_frames.len();
-        let frame_idx = if total_frames > 1 && cs.anim_fps > 0 {
-            ((elapsed * cs.anim_fps as f32) as usize) % total_frames
+        let is_open = !cs.interior_art.is_empty() && is_home_open(&sandbox, cs.x, cs.y);
+        let (center, target_size) = custom_structure_world_bounds(cs, is_open);
+        let target_z = if is_open {
+            2.55
         } else {
-            0
+            1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5
         };
-        let frame_expr: &str = if frame_idx == 0 {
-            &cs.art
+
+        let total_frames = 1 + cs.anim_frames.len();
+        let frame_expr: &str = if is_open {
+            &cs.interior_art
+        } else if total_frames > 1 && cs.anim_fps > 0 {
+            let frame_idx = ((elapsed * cs.anim_fps as f32) as usize) % total_frames;
+            if frame_idx == 0 {
+                &cs.art
+            } else {
+                &cs.anim_frames[frame_idx - 1]
+            }
         } else {
-            &cs.anim_frames[frame_idx - 1]
+            &cs.art
         };
 
         let img = if let Some(h) = pool.image_cache.get(frame_expr) {
@@ -1009,65 +1057,65 @@ pub fn sync_custom_structures(
             continue;
         };
 
-        if let Some(&(_, _, sprite_e, _, _, _, _)) = pool.map.get(&cs.id) {
-            if total_frames > 1 {
-                if let Ok(mut sp) = sp_q.get_mut(sprite_e) {
-                    sp.image = img;
-                }
+        if let Some(&(_, _, root_e, sprite_e, _, _, _, _)) = pool.map.get(&cs.id) {
+            if let Ok(mut sp) = sp_q.get_mut(sprite_e) {
+                sp.image = img;
+                sp.custom_size = Some(target_size);
+            }
+            if let Ok(mut rtf) = tf_q.get_mut(root_e) {
+                rtf.translation.z = target_z;
             }
             if let Ok(mut tf) = tf_q.get_mut(sprite_e) {
-                let phase = elapsed + cs.id as f32 * 0.9;
-                match cs.anim_motion.as_str() {
-                    "bob" => {
-                        tf.translation = Vec3::new(0.0, (phase * 3.2).sin() * 1.6, 0.0);
-                        tf.rotation = Quat::IDENTITY;
-                        tf.scale = Vec3::ONE;
-                    }
-                    "hop" => {
-                        let hop = (phase * 5.2).sin().abs();
-                        tf.translation = Vec3::new(0.0, hop * 3.0, 0.0);
-                        tf.rotation = Quat::IDENTITY;
-                        tf.scale = Vec3::new(1.0 + (0.4 - hop) * 0.14, 1.0 + (hop - 0.4) * 0.14, 1.0);
-                    }
-                    "flicker" => {
-                        let s = 1.0 + (phase * 13.0).sin() * 0.08;
-                        tf.translation = Vec3::ZERO;
-                        tf.rotation = Quat::IDENTITY;
-                        tf.scale = Vec3::new(1.0, s, 1.0);
-                    }
-                    "sway" => {
-                        tf.translation = Vec3::ZERO;
-                        tf.rotation = Quat::from_rotation_z((phase * 2.8).sin() * 0.14);
-                        tf.scale = Vec3::ONE;
-                    }
-                    "spin" => {
-                        tf.translation = Vec3::ZERO;
-                        tf.rotation = Quat::from_rotation_z(phase * 1.8);
-                        tf.scale = Vec3::ONE;
-                    }
-                    _ => {
-                        tf.translation = Vec3::ZERO;
-                        tf.rotation = Quat::IDENTITY;
-                        tf.scale = Vec3::ONE;
+                if is_open {
+                    tf.translation = Vec3::ZERO;
+                    tf.rotation = Quat::IDENTITY;
+                    tf.scale = Vec3::ONE;
+                } else {
+                    let phase = elapsed + cs.id as f32 * 0.9;
+                    match cs.anim_motion.as_str() {
+                        "bob" => {
+                            tf.translation = Vec3::new(0.0, (phase * 3.2).sin() * 1.6, 0.0);
+                            tf.rotation = Quat::IDENTITY;
+                            tf.scale = Vec3::ONE;
+                        }
+                        "hop" => {
+                            let hop = (phase * 5.2).sin().abs();
+                            tf.translation = Vec3::new(0.0, hop * 3.0, 0.0);
+                            tf.rotation = Quat::IDENTITY;
+                            tf.scale = Vec3::new(1.0 + (0.4 - hop) * 0.14, 1.0 + (hop - 0.4) * 0.14, 1.0);
+                        }
+                        "flicker" => {
+                            let s = 1.0 + (phase * 13.0).sin() * 0.08;
+                            tf.translation = Vec3::ZERO;
+                            tf.rotation = Quat::IDENTITY;
+                            tf.scale = Vec3::new(1.0, s, 1.0);
+                        }
+                        "sway" => {
+                            tf.translation = Vec3::ZERO;
+                            tf.rotation = Quat::from_rotation_z((phase * 2.8).sin() * 0.14);
+                            tf.scale = Vec3::ONE;
+                        }
+                        "spin" => {
+                            tf.translation = Vec3::ZERO;
+                            tf.rotation = Quat::from_rotation_z(phase * 1.8);
+                            tf.scale = Vec3::ONE;
+                        }
+                        _ => {
+                            tf.translation = Vec3::ZERO;
+                            tf.rotation = Quat::IDENTITY;
+                            tf.scale = Vec3::ONE;
+                        }
                     }
                 }
             }
             continue;
         }
 
-        let dim = match cs.footprint {
-            1 => 18.0,
-            2 => 30.0,
-            _ => 42.0,
-        };
-        let base = tile_to_world_pos(cs.x as f32 + 0.5, cs.y as f32 + 0.5);
-        let center = base + Vec2::new(0.0, dim * 0.28);
-        let z = 1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5;
         let mut sprite_e = Entity::PLACEHOLDER;
 
         let root = commands
             .spawn((
-                Transform::from_xyz(center.x, center.y, z),
+                Transform::from_xyz(center.x, center.y, target_z),
                 Visibility::Visible,
             ))
             .with_children(|parent| {
@@ -1075,7 +1123,7 @@ pub fn sync_custom_structures(
                     .spawn((
                         Sprite {
                             image: img,
-                            custom_size: Some(Vec2::splat(dim)),
+                            custom_size: Some(target_size),
                             ..default()
                         },
                         Transform::from_xyz(0.0, 0.0, 0.0),
@@ -1084,7 +1132,7 @@ pub fn sync_custom_structures(
                 if !cs.name.is_empty() {
                     let char_count = cs.name.chars().count().clamp(2, 22) as f32;
                     let pill_w = (char_count * 3.8 + 8.0).max(24.0);
-                    let label_y = dim * 0.5 + 6.5;
+                    let label_y = target_size.y * 0.5 + 6.5;
                     parent.spawn((
                         Sprite {
                             color: Color::srgba(0.11, 0.12, 0.15, 0.80),
@@ -1110,6 +1158,7 @@ pub fn sync_custom_structures(
             cs.id,
             (
                 cs.art.clone(),
+                cs.interior_art.clone(),
                 root,
                 sprite_e,
                 cs.x,

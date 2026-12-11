@@ -402,11 +402,10 @@ pub fn map_pointer_input(
             for u in &sandbox.world.units {
                 if let Some((hx, hy)) = u.inside_home {
                     if crate::buildings::is_home_open(&sandbox, hx, hy) {
-                        let bkind = sandbox.world.buildings[hy * WORLD_W + hx];
-                        let pos = crate::buildings::indoor_unit_world_pos(
+                        let pos = crate::buildings::indoor_unit_world_pos_for_world(
+                            &sandbox.world,
                             hx,
                             hy,
-                            bkind,
                             u.home_room_x,
                             u.home_room_y,
                         );
@@ -451,6 +450,45 @@ pub fn map_pointer_input(
                 sandbox.selected_tile = Some((gx, gy));
                 let owner = sandbox.world.owner[sandbox.world.idx(gx, gy)];
                 sandbox.selected_kingdom = if owner != 0 { Some(owner) } else { uk };
+                clear_drag_if_released(&mut sandbox);
+                return;
+            }
+
+            // 2b. Check clickable AI-created Custom Houses (with cutaway interior_art)
+            let mut hit_custom_house: Option<(usize, usize)> = None;
+            let mut best_ch_d2 = f32::MAX;
+            for cs in &sandbox.world.custom_structures {
+                if cs.interior_art.is_empty() {
+                    continue;
+                }
+                let is_open = crate::buildings::is_home_open(&sandbox, cs.x, cs.y);
+                let (center, sz) = crate::buildings::custom_structure_world_bounds(cs, is_open);
+                let half = sz * 0.54;
+                if (world_pos.x - center.x).abs() <= half.x
+                    && (world_pos.y - center.y).abs() <= half.y
+                {
+                    let d2 = world_pos.distance_squared(center);
+                    if d2 < best_ch_d2 {
+                        best_ch_d2 = d2;
+                        hit_custom_house = Some((cs.x, cs.y));
+                    }
+                }
+            }
+
+            if let Some((hx, hy)) = hit_custom_house {
+                sandbox.selected_dragon = None;
+                sandbox.selected_tile = Some((hx, hy));
+                if sandbox.selected_home == Some((hx, hy)) {
+                    // Clicking an already-open custom house closes its roof back to exterior
+                    sandbox.selected_home = None;
+                    sandbox.selected_unit = None;
+                } else {
+                    sandbox.selected_home = Some((hx, hy));
+                    let residents = sandbox.world.units_in_home(hx, hy);
+                    sandbox.selected_unit = residents.first().copied();
+                }
+                let owner = sandbox.world.owner[sandbox.world.idx(hx, hy)];
+                sandbox.selected_kingdom = if owner != 0 { Some(owner) } else { None };
                 clear_drag_if_released(&mut sandbox);
                 return;
             }

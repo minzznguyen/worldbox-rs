@@ -595,12 +595,11 @@ pub fn sync_unit_sprites(
         };
         let (target_wx, base_wy, target_wz, root_visible, anim_x, anim_y) =
             if let Some((hx, hy)) = u.inside_home {
-                let bkind = world.buildings[hy * WORLD_W + hx];
                 let open = crate::buildings::is_home_open(&sandbox, hx, hy);
-                let pos = crate::buildings::indoor_unit_world_pos(
+                let pos = crate::buildings::indoor_unit_world_pos_for_world(
+                    world,
                     hx,
                     hy,
-                    bkind,
                     u.home_room_x,
                     u.home_room_y,
                 );

@@ -13,7 +13,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 8;
+const SNAPSHOT_VERSION: u8 = 9;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -252,6 +252,7 @@ impl World {
             }
             w.u8(cs.anim_fps);
             w.str(&cs.anim_motion);
+            w.str(&cs.interior_art);
         }
 
         w.into_bytes()
@@ -293,7 +294,7 @@ impl World {
         let ver = r.u8()?;
         let sim_speed: u32 = match ver {
             1 => 1,
-            2 | 3 | 4 | 5 | 6 | 7 | 8 => r.u8()? as u32,
+            2..=SNAPSHOT_VERSION => r.u8()? as u32,
             other => return Err(format!("Unsupported snapshot version {}", other)),
         };
         let width = r.u16()? as usize;
@@ -630,6 +631,7 @@ impl World {
                 } else {
                     (Vec::new(), 0, "none".to_string())
                 };
+                let interior_art = if ver >= 9 { r.str()? } else { String::new() };
                 structs.push(CustomStructure {
                     id,
                     name,
@@ -641,6 +643,7 @@ impl World {
                     anim_frames,
                     anim_fps,
                     anim_motion,
+                    interior_art,
                 });
             }
             (ncid.max(1), structs)
@@ -1134,6 +1137,7 @@ impl World {
                                 Vec::new(),
                                 0,
                                 "none".to_string(),
+                                None,
                             ) {
                                 Ok(_) => {
                                     self.blasts.push(BlastEffect {

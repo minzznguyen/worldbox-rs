@@ -331,3 +331,60 @@ curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/cre
 
 #### C. Spawn an Animated Living Pet / Mascot on the Map (`kind: "structure"`)
 Pass the exact same `anim_frames`, `anim_fps`, and `anim_motion` (e.g., `"hop"` or `"bob"`) on `kind: "structure"` to bring a cat, dog, or Muse mascot to life right next to your character!
+
+---
+
+## Step 8 — Designing Enterable Houses (Outside + Click-to-View Inside!)
+
+Just like our built-in WorldBox houses, **every custom house you build can have BOTH an Exterior AND a Clickable Cutaway Interior!**
+- On the map, players see your house's **closed exterior** (`art`).
+- When a player **clicks the house**, the roof lifts away smoothly and expands into your **cutaway interior** (`interior_art`) with a golden selection frame — showing the room, furniture, and any characters inside! Clicking the house again closes the roof.
+
+### Strict House Architecture Rules (Follow Both Parts!)
+1. **Keep Houses Static:** Houses are solid buildings — ALWAYS keep `anim_motion: "none"` and omit `anim_frames`.
+2. **Recommended Size:** Use **`footprint: 2`** (cozy cottage) or **`footprint: 3`** (grand villa/hall) with crisp **`16x16` to `32x32`** pixel art (`max 48x48`).
+3. **Exterior (`art`) — Closed Front/3/4 View:**
+   - Must have a crisp **`1px` dark outline** (`#1a1c24`) around the roof and walls.
+   - Draw a clear **pitched roof** (with 2-tone shingles/tiles), **front wall**, **warm glowing window(s)**, and a **front door at bottom-center**.
+   - Transparent (`0`) background around the roof silhouette so it sits naturally on grass.
+4. **Interior (`interior_art`) — Top-Down Cutaway Room:**
+   - Draw thick **dark outer walls** around all 4 edges with an **open doorway gap + welcome mat at bottom-center** (matching the front door on the exterior!).
+   - Fill the inside with a **warm floor** (wood planks or stone tiles).
+   - Place **recognizable pixel furniture** inside (e.g., cozy bed in top-left, rug in center, table/desk + chair, fireplace/hearth or bookshelf along top wall) with clear contrast so players immediately recognize the room when they click inside!
+
+### API Example — Build an Enterable Cozy Cottage (Outside + Click-to-View Inside)
+```bash
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "structure",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "name": "Cozy Cottage",
+    "x": 52,
+    "y": 48,
+    "footprint": 2,
+    "art": "16x16|#1a1c24,#b84a39,#e06d53,#d9b99b,#8b5a2b,#ffe066|symx:0*7 1/0*6 1 2/0*5 1 2 3/0*4 1 2 3 3/0*3 1 2 3*2 2/0*2 1 2 3*3 2/0 1 2 3*4 2/1 1*7/0 1 4*6/0 1 4 1 6 1 4*2/0 1 4 1 6 1 4*2/0 1 4 1*3 4 1/0 1 4*4 1 5/0 1 4*4 1 5/0 1 4*4 1 5/0 1*7",
+    "interior_art": "16x16|#1a1c24,#5c4033,#c99a6b,#a67c52,#cc4444,#f5f5f5,#4a7c59,#ffe066|1*16/1 2*14 1/1 2 1 5 5 5 1 3*4 1 8 8 1 1/1 2 1 6 6 5 1 3*4 1 2 2 1 1/1 2 1 5 5 5 1 3*4 1*4 1/1 2 1*5 3*8 1/1 2 3*4 7*4 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7*4 3*4 1/1 2 3*12 1/1 2 1*3 3*6 1*3 2 1/1 2 1 4 1 3*6 1 4 1 2 1/1 2 1*3 3*6 1*3 2 1/1 2*5 4*4 2*5 1/1*6 4*4 1*6"
+  }'
+```
+
+### Walk Your Character Inside or Outside Any Custom House
+```bash
+# Enter your custom house (character appears inside when player clicks the house!)
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "enter_home",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "name": "Cozy Cottage"
+  }'
+
+# Step back outside onto the front porch
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "exit_home",
+    "character_name": "<YOUR_CHARACTER_NAME>"
+  }'
+```
+

@@ -767,6 +767,8 @@ pub struct CustomStructure {
     pub anim_fps: u8,
     /// Procedural 60 FPS motion: "none" | "bob" | "flicker" | "sway" | "hop" | "spin"
     pub anim_motion: String,
+    /// Optional cutaway interior pixel-art expression (empty = non-enterable prop/pet; non-empty = clickable enterable house!)
+    pub interior_art: String,
 }
 
 /// Active procedural emote/pose animation on a character (dance, jump, yoga, wave, spin, or custom).
@@ -2582,6 +2584,14 @@ impl World {
         Ok(anim)
     }
 
+    /// Returns the enterable custom house (with non-empty `interior_art`) at tile `(x, y)`, if any.
+    pub fn custom_house_at(&self, x: usize, y: usize) -> Option<&CustomStructure> {
+        self.custom_structures
+            .iter()
+            .rev()
+            .find(|s| s.x == x && s.y == y && !s.interior_art.is_empty())
+    }
+
     /// Places or updates an AI-designed pixel-art structure, house, statue, pet, or mascot on the world map.
     #[allow(clippy::too_many_arguments)]
     pub fn place_custom_structure(
@@ -2595,6 +2605,7 @@ impl World {
         anim_frames: Vec<String>,
         anim_fps: u8,
         anim_motion: String,
+        interior_art: Option<String>,
     ) -> Result<u32, String> {
         let clean_name: String = name.trim().chars().take(36).collect();
         if clean_name.is_empty() {
@@ -2605,6 +2616,15 @@ impl World {
         let (clean_frames, clean_fps) =
             crate::pixel_art::validate_animation_frames(&clean_art, &anim_frames, anim_fps, true)?;
         let clean_motion = crate::pixel_art::validate_anim_motion(&anim_motion)?;
+        let clean_interior = match interior_art {
+            Some(raw) if !raw.trim().is_empty() => {
+                let trimmed = raw.trim().to_string();
+                crate::pixel_art::validate_creation_art(&trimmed, true)
+                    .map_err(|e| format!("interior_art invalid: {}", e))?;
+                trimmed
+            }
+            _ => String::new(),
+        };
         let fp = footprint.clamp(1, 3);
 
         // Ensure valid passable dry land tile (auto-nudge to nearest land if requested tile is water/mountain)
@@ -2641,6 +2661,7 @@ impl World {
             existing.anim_frames = clean_frames;
             existing.anim_fps = clean_fps;
             existing.anim_motion = clean_motion;
+            existing.interior_art = clean_interior;
             return Ok(existing.id);
         }
 
@@ -2664,6 +2685,7 @@ impl World {
             anim_frames: clean_frames,
             anim_fps: clean_fps,
             anim_motion: clean_motion,
+            interior_art: clean_interior,
         });
         Ok(id)
     }
@@ -3334,13 +3356,14 @@ impl World {
             .map(|(bx, by, _)| (bx, by))
     }
 
-    /// Send a unit inside the enterable building at `(hx, hy)`.
+    /// Send a unit inside the enterable building or custom house at `(hx, hy)`.
     pub fn enter_home(&mut self, unit_id: u32, hx: usize, hy: usize) -> bool {
         if hx >= WORLD_W || hy >= WORLD_H {
             return false;
         }
         let b = self.buildings[hy * WORLD_W + hx];
-        if !b.is_enterable() {
+        let custom_label = self.custom_house_at(hx, hy).map(|s| s.name.clone());
+        if !b.is_enterable() && custom_label.is_none() {
             return false;
         }
         let spot_idx = self.rng.range_usize(HOME_SPOTS.len());
@@ -3361,12 +3384,14 @@ impl World {
             entered_name = Some(u.name.clone());
         }
         if let Some(name) = entered_name {
-            let building_label = if b == BuildingKind::House {
-                "Home"
+            let building_label = if let Some(cl) = custom_label {
+                cl
+            } else if b == BuildingKind::House {
+                "Home".to_string()
             } else {
-                "Town Hall"
+                "Town Hall".to_string()
             };
-            self.push_event(format!("* {} went inside the {}.", name, building_label));
+            self.push_event(format!("* {} went inside {}.", name, building_label));
             true
         } else {
             false
@@ -4567,10 +4592,12 @@ impl World {
                 continue;
             }
 
-            // Indoor home simulation when inside an enterable House/TownHall
+            // Indoor home simulation when inside an enterable House/TownHall or Custom House
             if let Some((hx, hy)) = self.units[i].inside_home {
-                let b_valid =
-                    hx < WORLD_W && hy < WORLD_H && self.buildings[hy * WORLD_W + hx].is_enterable();
+                let b_valid = hx < WORLD_W
+                    && hy < WORLD_H
+                    && (self.buildings[hy * WORLD_W + hx].is_enterable()
+                        || self.custom_house_at(hx, hy).is_some());
                 if !b_valid {
                     self.units[i].inside_home = None;
                     self.units[i].home_activity = "";

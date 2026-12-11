@@ -1238,24 +1238,21 @@ pub fn sync_hud(
                 }
             }
             if let Some((hx, hy)) = sandbox.selected_home {
-                let bkind = world.buildings[hy * worldbox_core::WORLD_W + hx];
-                if bkind.is_enterable() {
+                if let Some(cs) = world.custom_house_at(hx, hy) {
                     if !out.is_empty() {
                         out.push('\n');
                     }
-                    let bhp = world.building_hp[hy * worldbox_core::WORLD_W + hx];
                     out.push_str(&format!(
-                        "* HOME ({},{}): {}  HP {}/{}\n* Inside ({} resident{}):",
+                        "* HOUSE ({},{}): {} (by {})\n* Inside ({} resident{}):",
                         hx,
                         hy,
-                        bkind.name(),
-                        bhp,
-                        bkind.max_hp(),
+                        cs.name,
+                        cs.creator,
                         residents_in_selected_home.len(),
                         if residents_in_selected_home.len() == 1 { "" } else { "s" }
                     ));
                     if residents_in_selected_home.is_empty() {
-                        out.push_str("\n  (Empty - click Send Inside Home below)");
+                        out.push_str("\n  (Empty - click house again to close roof)");
                     } else {
                         for &rid in &residents_in_selected_home {
                             if let Some(ru) = world.units.iter().find(|u| u.id == rid) {
@@ -1272,6 +1269,42 @@ pub fn sync_hud(
                         }
                     }
                     out.push('\n');
+                } else {
+                    let bkind = world.buildings[hy * worldbox_core::WORLD_W + hx];
+                    if bkind.is_enterable() {
+                        if !out.is_empty() {
+                            out.push('\n');
+                        }
+                        let bhp = world.building_hp[hy * worldbox_core::WORLD_W + hx];
+                        out.push_str(&format!(
+                            "* HOME ({},{}): {}  HP {}/{}\n* Inside ({} resident{}):",
+                            hx,
+                            hy,
+                            bkind.name(),
+                            bhp,
+                            bkind.max_hp(),
+                            residents_in_selected_home.len(),
+                            if residents_in_selected_home.len() == 1 { "" } else { "s" }
+                        ));
+                        if residents_in_selected_home.is_empty() {
+                            out.push_str("\n  (Empty - click Send Inside Home below)");
+                        } else {
+                            for &rid in &residents_in_selected_home {
+                                if let Some(ru) = world.units.iter().find(|u| u.id == rid) {
+                                    out.push_str(&format!(
+                                        "\n  * {} - {}",
+                                        ru.name,
+                                        if ru.home_activity.is_empty() {
+                                            "Resting indoors"
+                                        } else {
+                                            ru.home_activity
+                                        }
+                                    ));
+                                }
+                            }
+                        }
+                        out.push('\n');
+                    }
                 }
             }
             if let Some(kid) = sandbox.selected_kingdom {
