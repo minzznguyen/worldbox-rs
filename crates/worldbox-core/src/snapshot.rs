@@ -9,11 +9,11 @@ use crate::rng::Rng;
 use crate::world::{
     BlastEffect, BuildingKind, CustomItem, CustomStructure, Dragon, DragonScale, DragonState,
     Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit, UnitAnim, VictoryInfo, World,
-    WorldEvent, TICKS_PER_YEAR, WORLD_H, WORLD_W,
+    WorldEvent, WorldItem, TICKS_PER_YEAR, WORLD_H, WORLD_W,
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 9;
+const SNAPSHOT_VERSION: u8 = 10;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -253,6 +253,39 @@ impl World {
             w.u8(cs.anim_fps);
             w.str(&cs.anim_motion);
             w.str(&cs.interior_art);
+        }
+
+        // Placed / dropped world items (outdoors or inside houses) (v10)
+        let wi_len = self.world_items.len().min(u16::MAX as usize) as u16;
+        w.u16(wi_len);
+        for wi in self.world_items.iter().take(wi_len as usize) {
+            w.u32(wi.id);
+            w.f32(wi.x);
+            w.f32(wi.y);
+            match wi.inside_home {
+                Some((hx, hy, rx, ry)) => {
+                    w.u8(1);
+                    w.u16(hx as u16);
+                    w.u16(hy as u16);
+                    w.f32(rx);
+                    w.f32(ry);
+                }
+                None => w.u8(0),
+            }
+            w.u32(wi.item.id);
+            w.str(&wi.item.name);
+            w.str(&wi.item.category);
+            w.str(&wi.item.description);
+            w.u16(wi.item.qty);
+            w.str(&wi.item.art);
+            w.str(&wi.item.hold_style);
+            let af_len = wi.item.anim_frames.len().min(u8::MAX as usize) as u8;
+            w.u8(af_len);
+            for f in wi.item.anim_frames.iter().take(af_len as usize) {
+                w.str(f);
+            }
+            w.u8(wi.item.anim_fps);
+            w.str(&wi.item.anim_motion);
         }
 
         w.into_bytes()
@@ -617,7 +650,7 @@ impl World {
                 let creator = r.str()?;
                 let x = (r.u16()? as usize).min(WORLD_W - 1);
                 let y = (r.u16()? as usize).min(WORLD_H - 1);
-                let footprint = r.u8()?.clamp(1, 3);
+                let footprint = r.u8()?.clamp(1, 4);
                 let art = r.str()?;
                 let (anim_frames, anim_fps, anim_motion) = if ver >= 8 {
                     let af_count = r.u8()? as usize;
@@ -651,6 +684,61 @@ impl World {
             (1, Vec::new())
         };
 
+        // Placed / dropped world items (v10)
+        let world_items = if ver >= 10 {
+            let wi_count = r.u16()? as usize;
+            let mut items = Vec::with_capacity(wi_count);
+            for _ in 0..wi_count {
+                let id = r.u32()?;
+                let x = r.f32()?;
+                let y = r.f32()?;
+                let inside_home = if r.u8()? != 0 {
+                    let hx = (r.u16()? as usize).min(WORLD_W - 1);
+                    let hy = (r.u16()? as usize).min(WORLD_H - 1);
+                    let rx = r.f32()?.clamp(0.15, 0.85);
+                    let ry = r.f32()?.clamp(0.15, 0.85);
+                    Some((hx, hy, rx, ry))
+                } else {
+                    None
+                };
+                let item_id = r.u32()?;
+                let name = r.str()?;
+                let category = r.str()?;
+                let description = r.str()?;
+                let qty = r.u16()?;
+                let art = r.str()?;
+                let hold_style = r.str()?;
+                let af_count = r.u8()? as usize;
+                let mut anim_frames = Vec::with_capacity(af_count);
+                for _ in 0..af_count {
+                    anim_frames.push(r.str()?);
+                }
+                let anim_fps = r.u8()?;
+                let anim_motion = r.str()?;
+                items.push(WorldItem {
+                    id,
+                    item: CustomItem {
+                        id: item_id,
+                        name,
+                        category,
+                        description,
+                        qty,
+                        art,
+                        hold_style,
+                        anim_frames,
+                        anim_fps,
+                        anim_motion,
+                    },
+                    x,
+                    y,
+                    inside_home,
+                });
+            }
+            items
+        } else {
+            Vec::new()
+        };
+
         let mut world = Self {
             width,
             height,
@@ -669,6 +757,7 @@ impl World {
             attack_anims: Vec::new(),
             events,
             custom_structures,
+            world_items,
             victory,
             tick_count,
             next_unit_id,

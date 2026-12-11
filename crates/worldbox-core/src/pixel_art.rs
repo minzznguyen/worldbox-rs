@@ -521,4 +521,114 @@ mod tests {
         assert!(world.exit_home(uid));
         assert!(world.units.iter().find(|u| u.id == uid).unwrap().inside_home.is_none());
     }
+
+    #[test]
+    fn buildings_rejected_from_inventory_and_world_items_roundtrip() {
+        let mut world =
+            crate::world::World::generate_with_config(7, &crate::world::WorldGenConfig::classic());
+        let exterior = "16x16|#1a1c24,#b84a39,#e06d53,#d9b99b,#8b5a2b,#ffe066|symx:0*7 1/0*6 1 2/0*5 1 2 3/0*4 1 2 3 3/0*3 1 2 3*2 2/0*2 1 2 3*3 2/0 1 2 3*4 2/1 1*7/0 1 4*6/0 1 4 1 6 1 4*2/0 1 4 1 6 1 4*2/0 1 4 1*3 4 1/0 1 4*4 1 5/0 1 4*4 1 5/0 1 4*4 1 5/0 1*7";
+        let interior = "16x16|#1a1c24,#5c4033,#c99a6b,#a67c52,#cc4444,#f5f5f5,#4a7c59,#ffe066|1*16/1 2*14 1/1 2 1 5 5 5 1 3*4 1 8 8 1 1/1 2 1 6 6 5 1 3*4 1 2 2 1 1/1 2 1 5 5 5 1 3*4 1*4 1/1 2 1*5 3*8 1/1 2 3*4 7*4 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7*4 3*4 1/1 2 3*12 1/1 2 1*3 3*6 1*3 2 1/1 2 1 4 1 3*6 1 4 1 2 1/1 2 1*3 3*6 1*3 2 1/1 2*5 4*4 2*5 1/1*6 4*4 1*6";
+        let cid = world
+            .place_custom_structure(
+                "Muse".to_string(),
+                "Grand Villa".to_string(),
+                50,
+                50,
+                4,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(interior.to_string()),
+            )
+            .expect("footprint 4 grand villa");
+        let cs = world.custom_structures.iter().find(|s| s.id == cid).unwrap();
+        assert_eq!(cs.footprint, 4);
+        let (hx, hy) = (cs.x, cs.y);
+
+        let uid = world
+            .spawn_unit(
+                crate::world::Race::Human,
+                hx as f32 + 0.5,
+                hy as f32 + 0.5,
+                crate::world::Traits::default(),
+            )
+            .expect("spawned unit");
+        let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+
+        // Buildings MUST be rejected from inventory
+        assert!(world
+            .give_custom_item(
+                ui,
+                "Stone House".to_string(),
+                "decor".to_string(),
+                "".to_string(),
+                1,
+                ART_TORCH.to_string(),
+                "torch".to_string(),
+                true,
+                Vec::new(),
+                0,
+                "none".to_string(),
+            )
+            .is_err());
+        assert!(world
+            .give_custom_item(
+                ui,
+                "My Base".to_string(),
+                "building".to_string(),
+                "".to_string(),
+                1,
+                ART_TORCH.to_string(),
+                "torch".to_string(),
+                true,
+                Vec::new(),
+                0,
+                "none".to_string(),
+            )
+            .is_err());
+
+        // Handheld items like "House Key" and "Fire Torch" ARE allowed
+        world
+            .give_custom_item(
+                ui,
+                "House Key".to_string(),
+                "artifact".to_string(),
+                "Opens the villa".to_string(),
+                2,
+                ART_TORCH.to_string(),
+                "torch".to_string(),
+                true,
+                Vec::new(),
+                0,
+                "none".to_string(),
+            )
+            .expect("handheld House Key allowed");
+
+        // Drop 1 outdoors and place 1 inside the house
+        let out_id = world
+            .drop_or_place_item(ui, "House Key", Some(hx as f32 + 1.5), Some(hy as f32 + 0.5), None)
+            .expect("drop outdoors");
+        let in_id = world
+            .drop_or_place_item(ui, "House Key", None, None, Some((hx, hy, 0.72, 0.35)))
+            .expect("place inside house");
+        assert!(world.units[ui].custom_items.is_empty());
+        assert!(world.units[ui].held_item_id.is_none());
+        assert_eq!(world.world_items.len(), 2);
+
+        // Snapshot v10 roundtrip preserves both outdoor and indoor WorldItems
+        let b64 = world.to_snapshot_b64();
+        let restored = crate::world::World::from_snapshot_b64(&b64).expect("decode v10 snapshot");
+        assert_eq!(restored.world_items.len(), 2);
+        assert!(restored.world_items.iter().any(|w| w.id == out_id && w.inside_home.is_none()));
+        assert!(restored
+            .world_items
+            .iter()
+            .any(|w| w.id == in_id && w.inside_home == Some((hx, hy, 0.72, 0.35))));
+
+        // Pick up returns item to inventory
+        world.pickup_world_item(ui, "House Key").expect("pickup item");
+        assert_eq!(world.world_items.len(), 1);
+        assert_eq!(world.units[ui].custom_items.len(), 1);
+    }
 }

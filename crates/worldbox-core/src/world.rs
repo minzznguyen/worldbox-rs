@@ -771,6 +771,20 @@ pub struct CustomStructure {
     pub interior_art: String,
 }
 
+pub const MAX_WORLD_ITEMS: usize = 256;
+
+/// An item dropped/placed outdoors on the map OR placed inside an enterable house's cutaway room.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldItem {
+    pub id: u32,
+    pub item: CustomItem,
+    /// World tile X (or host house tile X when `inside_home` is Some)
+    pub x: f32,
+    pub y: f32,
+    /// None = outdoors on the map; Some((hx, hy, room_x, room_y)) = placed inside house at (hx, hy)
+    pub inside_home: Option<(usize, usize, f32, f32)>,
+}
+
 /// Active procedural emote/pose animation on a character (dance, jump, yoga, wave, spin, or custom).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitAnim {
@@ -1365,6 +1379,7 @@ pub struct World {
     pub attack_anims: Vec<AttackAnim>,
     pub events: Vec<WorldEvent>,
     pub custom_structures: Vec<CustomStructure>,
+    pub world_items: Vec<WorldItem>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
     pub(crate) next_unit_id: u32,
@@ -1539,6 +1554,7 @@ impl World {
             attack_anims: Vec::new(),
             events: Vec::new(),
             custom_structures: Vec::new(),
+            world_items: Vec::new(),
             victory: None,
             tick_count: 0,
             next_unit_id: 1,
@@ -2461,10 +2477,42 @@ impl World {
         if clean_name.is_empty() {
             return Err("Custom item requires a non-empty 'name'".to_string());
         }
+        let raw_cat = category.trim().to_ascii_lowercase();
+        let building_cats = [
+            "building", "house", "structure", "villa", "castle", "tower", "mansion", "barn",
+            "cottage", "hall", "shop",
+        ];
+        if building_cats.contains(&raw_cat.as_str()) {
+            return Err(
+                "Buildings cannot be placed in inventory — build them on the map with kind: 'structure' (footprint 2..=4, with exterior art + interior_art)!"
+                    .to_string(),
+            );
+        }
+        let name_lower = clean_name.to_ascii_lowercase();
+        let name_words: Vec<&str> = name_lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let building_words = [
+            "house", "cottage", "mansion", "castle", "villa", "building", "barn", "fortress",
+            "palace", "cabin", "shack", "tower", "tavern", "inn", "warehouse", "temple",
+        ];
+        let handheld_qualifiers = [
+            "mini", "tiny", "toy", "model", "blueprint", "key", "plush", "plushie", "card",
+            "scroll", "painting", "charm", "figurine", "doll", "map", "plan", "badge", "ring",
+            "book", "sign", "lamp", "lantern", "mug", "cup",
+        ];
+        if name_words.iter().any(|w| building_words.contains(w))
+            && !name_words.iter().any(|w| handheld_qualifiers.contains(w))
+        {
+            return Err(format!(
+                "'{}' is a building and cannot be placed in inventory — build it on the map with kind: 'structure' (footprint 2..=4, with exterior art + interior_art)!",
+                clean_name
+            ));
+        }
         let clean_cat: String = {
-            let c = category.trim().to_ascii_lowercase();
-            match c.as_str() {
-                "tool" | "weapon" | "armor" | "food" | "decor" | "artifact" | "mascot" => c,
+            match raw_cat.as_str() {
+                "tool" | "weapon" | "armor" | "food" | "decor" | "artifact" | "mascot" => raw_cat,
                 _ => "artifact".to_string(),
             }
         };
@@ -2625,7 +2673,7 @@ impl World {
             }
             _ => String::new(),
         };
-        let fp = footprint.clamp(1, 3);
+        let fp = footprint.clamp(1, 4);
 
         // Ensure valid passable dry land tile (auto-nudge to nearest land if requested tile is water/mountain)
         let cx = raw_x.clamp(2, WORLD_W - 3);
@@ -2687,6 +2735,161 @@ impl World {
             anim_motion: clean_motion,
             interior_art: clean_interior,
         });
+        Ok(id)
+    }
+
+    /// Drops or places an item from a character's inventory into the outside world OR inside an enterable house.
+    pub fn drop_or_place_item(
+        &mut self,
+        unit_idx: usize,
+        item_name: &str,
+        x_opt: Option<f32>,
+        y_opt: Option<f32>,
+        inside_home: Option<(usize, usize, f32, f32)>,
+    ) -> Result<u32, String> {
+        if unit_idx >= self.units.len() {
+            return Err("Unit not found".to_string());
+        }
+        let target_name = item_name.trim();
+        let inv_idx = if target_name.is_empty() {
+            let held = self.units[unit_idx].held_item_id;
+            held.and_then(|hid| {
+                self.units[unit_idx]
+                    .custom_items
+                    .iter()
+                    .position(|it| it.id == hid)
+            })
+            .or_else(|| {
+                if self.units[unit_idx].custom_items.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                }
+            })
+        } else {
+            self.units[unit_idx]
+                .custom_items
+                .iter()
+                .position(|it| it.name.eq_ignore_ascii_case(target_name))
+        }
+        .ok_or_else(|| {
+            format!(
+                "Item '{}' not found in {}'s inventory",
+                target_name, self.units[unit_idx].name
+            )
+        })?;
+
+        let mut dropped_item = self.units[unit_idx].custom_items[inv_idx].clone();
+        dropped_item.qty = 1;
+
+        let (wx, wy, clean_inside) = if let Some((hx, hy, rx, ry)) = inside_home {
+            if hx >= WORLD_W
+                || hy >= WORLD_H
+                || (!self.buildings[hy * WORLD_W + hx].is_enterable()
+                    && self.custom_house_at(hx, hy).is_none())
+            {
+                return Err(format!("No enterable house at ({}, {})", hx, hy));
+            }
+            (
+                hx as f32 + 0.5,
+                hy as f32 + 0.5,
+                Some((hx, hy, rx.clamp(0.15, 0.85), ry.clamp(0.15, 0.85))),
+            )
+        } else {
+            let ux = x_opt.unwrap_or(self.units[unit_idx].x + 0.8);
+            let uy = y_opt.unwrap_or(self.units[unit_idx].y + 0.4);
+            (
+                ux.clamp(1.5, WORLD_W as f32 - 2.5),
+                uy.clamp(1.5, WORLD_H as f32 - 2.5),
+                None,
+            )
+        };
+
+        if self.world_items.len() >= MAX_WORLD_ITEMS {
+            return Err(format!(
+                "World reached maximum of {} placed/dropped items",
+                MAX_WORLD_ITEMS
+            ));
+        }
+
+        // Deduct 1 from inventory (removing stack & clearing held_item_id if depleted)
+        let removed_id = self.units[unit_idx].custom_items[inv_idx].id;
+        if self.units[unit_idx].custom_items[inv_idx].qty > 1 {
+            self.units[unit_idx].custom_items[inv_idx].qty -= 1;
+        } else {
+            self.units[unit_idx].custom_items.remove(inv_idx);
+            if self.units[unit_idx].held_item_id == Some(removed_id) {
+                self.units[unit_idx].held_item_id = None;
+            }
+        }
+
+        let wid = self.next_custom_id;
+        self.next_custom_id = self.next_custom_id.saturating_add(1);
+        dropped_item.id = wid;
+        let uname = self.units[unit_idx].name.clone();
+        let iname = dropped_item.name.clone();
+        self.world_items.push(WorldItem {
+            id: wid,
+            item: dropped_item,
+            x: wx,
+            y: wy,
+            inside_home: clean_inside,
+        });
+        if clean_inside.is_some() {
+            self.push_event(format!("{} placed '{}' inside the house.", uname, iname));
+        } else {
+            self.push_event(format!(
+                "{} dropped '{}' outdoors at ({:.0},{:.0}).",
+                uname, iname, wx, wy
+            ));
+        }
+        Ok(wid)
+    }
+
+    /// Picks up a dropped/placed WorldItem (outdoors or inside a house) into a character's inventory.
+    pub fn pickup_world_item(
+        &mut self,
+        unit_idx: usize,
+        item_name: &str,
+    ) -> Result<u32, String> {
+        if unit_idx >= self.units.len() {
+            return Err("Unit not found".to_string());
+        }
+        let target_name = item_name.trim();
+        let ux = self.units[unit_idx].x;
+        let uy = self.units[unit_idx].y;
+        let wi_idx = self
+            .world_items
+            .iter()
+            .enumerate()
+            .filter(|(_, wi)| {
+                target_name.is_empty() || wi.item.name.eq_ignore_ascii_case(target_name)
+            })
+            .min_by(|(_, a), (_, b)| {
+                let da = (a.x - ux).powi(2) + (a.y - uy).powi(2);
+                let db = (b.x - ux).powi(2) + (b.y - uy).powi(2);
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|(i, _)| i)
+            .ok_or_else(|| format!("No placed/dropped item '{}' found in the world", target_name))?;
+
+        let wi = self.world_items[wi_idx].clone();
+        let id = self.give_custom_item(
+            unit_idx,
+            wi.item.name.clone(),
+            wi.item.category.clone(),
+            wi.item.description.clone(),
+            wi.item.qty.max(1),
+            wi.item.art.clone(),
+            wi.item.hold_style.clone(),
+            false,
+            wi.item.anim_frames.clone(),
+            wi.item.anim_fps,
+            wi.item.anim_motion.clone(),
+        )?;
+        self.world_items.remove(wi_idx);
+        let uname = self.units[unit_idx].name.clone();
+        self.push_event(format!("{} picked up '{}'.", uname, wi.item.name));
         Ok(id)
     }
 

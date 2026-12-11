@@ -638,6 +638,11 @@ struct CreateCreationReq {
     /// For kind="animate": loop until stopped
     #[serde(rename = "loop", default)]
     loop_forever: bool,
+    /// For kind="drop_item"|"place_item": optional house name to place the item INSIDE that house!
+    house_name: Option<String>,
+    /// For kind="drop_item"|"place_item" inside a house: normalized room coords 0.15..=0.85 (default 0.5, 0.55)
+    room_x: Option<f32>,
+    room_y: Option<f32>,
 }
 
 async fn list_creations_handler(
@@ -713,10 +718,35 @@ async fn list_creations_handler(
             })
         })
         .collect();
+    let world_items: Vec<Value> = world
+        .world_items
+        .iter()
+        .map(|wi| {
+            json!({
+                "id": wi.id,
+                "name": wi.item.name,
+                "category": wi.item.category,
+                "description": wi.item.description,
+                "x": wi.x,
+                "y": wi.y,
+                "inside_home": wi.inside_home.map(|(hx, hy, rx, ry)| json!({
+                    "x": hx,
+                    "y": hy,
+                    "room_x": rx,
+                    "room_y": ry,
+                })),
+                "art": wi.item.art,
+                "anim_frames": wi.item.anim_frames,
+                "anim_fps": wi.item.anim_fps,
+                "anim_motion": wi.item.anim_motion,
+            })
+        })
+        .collect();
     Ok(Json(json!({
         "world_id": rt.world_id,
         "structures": structures,
         "inventories": inventories,
+        "world_items": world_items,
     })))
 }
 
@@ -1013,11 +1043,141 @@ async fn create_creation_handler(
                     "exited": exited,
                 })
             }
+            "drop_item" | "place_item" | "drop" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+
+                // If item is not yet in inventory and `art` was provided, craft it first (still enforcing no-buildings-in-inventory!)
+                let has_item = !body.name.trim().is_empty()
+                    && world.units[ui]
+                        .custom_items
+                        .iter()
+                        .any(|it| it.name.eq_ignore_ascii_case(body.name.trim()));
+                if !has_item && !body.art.trim().is_empty() {
+                    world
+                        .give_custom_item(
+                            ui,
+                            body.name.clone(),
+                            body.category.clone().unwrap_or_else(|| "decor".to_string()),
+                            body.description.clone().unwrap_or_default(),
+                            1,
+                            body.art.clone(),
+                            body.hold_style.clone().unwrap_or_default(),
+                            false,
+                            body.anim_frames.clone().unwrap_or_default(),
+                            body.anim_fps.unwrap_or(0),
+                            body.anim_motion.clone().unwrap_or_else(|| "none".to_string()),
+                        )
+                        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                }
+
+                // Resolve inside-house placement if house_name is given, OR if character is currently inside a home and no outdoor x/y was requested
+                let inside_home = if let Some(ref hname) = body.house_name {
+                    let htrim = hname.trim();
+                    if htrim.is_empty() {
+                        None
+                    } else {
+                        let (hx, hy) = world
+                            .custom_structures
+                            .iter()
+                            .rev()
+                            .find(|s| {
+                                !s.interior_art.is_empty() && s.name.eq_ignore_ascii_case(htrim)
+                            })
+                            .map(|s| (s.x, s.y))
+                            .ok_or_else(|| {
+                                (
+                                    StatusCode::NOT_FOUND,
+                                    format!("Enterable house '{}' not found", htrim),
+                                )
+                            })?;
+                        Some((
+                            hx,
+                            hy,
+                            body.room_x.unwrap_or(0.50),
+                            body.room_y.unwrap_or(0.55),
+                        ))
+                    }
+                } else if body.x.is_none() && body.y.is_none() {
+                    world.units[ui].inside_home.map(|(hx, hy)| {
+                        (
+                            hx,
+                            hy,
+                            body.room_x.unwrap_or(world.units[ui].home_room_x),
+                            body.room_y.unwrap_or(world.units[ui].home_room_y),
+                        )
+                    })
+                } else {
+                    None
+                };
+
+                let wid = world
+                    .drop_or_place_item(
+                        ui,
+                        &body.name,
+                        body.x.map(|v| v as f32 + 0.5),
+                        body.y.map(|v| v as f32 + 0.5),
+                        inside_home,
+                    )
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                let placed = world.world_items.iter().find(|w| w.id == wid);
+                json!({
+                    "ok": true,
+                    "kind": "place_item",
+                    "id": wid,
+                    "character_name": body.character_name,
+                    "name": placed.map(|w| w.item.name.clone()).unwrap_or(body.name.clone()),
+                    "x": placed.map(|w| w.x).unwrap_or(0.0),
+                    "y": placed.map(|w| w.y).unwrap_or(0.0),
+                    "inside_home": placed.and_then(|w| w.inside_home).map(|(hx, hy, rx, ry)| json!({
+                        "x": hx,
+                        "y": hy,
+                        "room_x": rx,
+                        "room_y": ry,
+                    })),
+                })
+            }
+            "pickup_item" | "pickup" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                let id = world
+                    .pickup_world_item(ui, &body.name)
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                json!({
+                    "ok": true,
+                    "kind": "pickup_item",
+                    "id": id,
+                    "character_name": body.character_name,
+                    "name": body.name,
+                })
+            }
             other => {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
-                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'enter_home', or 'exit_home'",
+                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
                         other
                     ),
                 ));

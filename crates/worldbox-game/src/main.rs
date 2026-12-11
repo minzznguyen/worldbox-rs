@@ -150,6 +150,7 @@ fn main() {
         .init_resource::<chat::ChatRes>()
         .init_resource::<persist::PersistRes>()
         .init_resource::<buildings::CustomStructurePool>()
+        .init_resource::<buildings::WorldItemPool>()
         .init_resource::<ui::InventoryUiRes>()
         .add_systems(
             Startup,
@@ -166,26 +167,33 @@ fn main() {
         .add_systems(
             Update,
             (
-                ui::handle_ui_buttons,
-                chat::poll_world_theme,
-                persist::poll_authoritative_frame,
-                persist::poll_world_restore,
-                persist::poll_live_agent_sync,
-                input::camera_controls,
-                input::map_pointer_input,
-                step_simulation,
-                persist::drive_world_autosave,
-                chat::drive_civilian_chat,
-                render::update_world_texture,
-                buildings::sync_building_sprites,
-                buildings::sync_custom_structures,
-                sprites::sync_unit_sprites,
-                dragons::sync_dragon_sprites,
-                render::draw_effects_and_gizmos,
-                chat::position_floating_bubble,
-                ui::sync_hud,
-                ui::sync_minecraft_inventory,
-                ui::sync_zoom_label,
+                (
+                    ui::handle_ui_buttons,
+                    chat::poll_world_theme,
+                    persist::poll_authoritative_frame,
+                    persist::poll_world_restore,
+                    persist::poll_live_agent_sync,
+                    input::camera_controls,
+                    input::map_pointer_input,
+                    step_simulation,
+                    persist::drive_world_autosave,
+                    chat::drive_civilian_chat,
+                )
+                    .chain(),
+                (
+                    render::update_world_texture,
+                    buildings::sync_building_sprites,
+                    buildings::sync_custom_structures,
+                    buildings::sync_world_items,
+                    sprites::sync_unit_sprites,
+                    dragons::sync_dragon_sprites,
+                    render::draw_effects_and_gizmos,
+                    chat::position_floating_bubble,
+                    ui::sync_hud,
+                    ui::sync_minecraft_inventory,
+                    ui::sync_zoom_label,
+                )
+                    .chain(),
             )
                 .chain(),
         )

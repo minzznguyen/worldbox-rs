@@ -340,9 +340,16 @@ Just like our built-in WorldBox houses, **every custom house you build can have 
 - On the map, players see your house's **closed exterior** (`art`).
 - When a player **clicks the house**, the roof lifts away smoothly and expands into your **cutaway interior** (`interior_art`) with a golden selection frame — showing the room, furniture, and any characters inside! Clicking the house again closes the roof.
 
-### Strict House Architecture Rules (Follow Both Parts!)
-1. **Keep Houses Static:** Houses are solid buildings — ALWAYS keep `anim_motion: "none"` and omit `anim_frames`.
-2. **Recommended Size:** Use **`footprint: 2`** (cozy cottage) or **`footprint: 3`** (grand villa/hall) with crisp **`16x16` to `32x32`** pixel art (`max 48x48`).
+### Strict House Architecture Rules (Follow All Parts!)
+1. **Buildings Are BIG & NEVER Go in Inventory!**
+   - **Server-enforced:** Calling `kind: "item"` with a building category (`house`, `building`, `structure`, `castle`, `tower`) or building name (`Cozy Cottage`, `Stone House`, etc.) is **rejected with HTTP 400**. Buildings ONLY live on the map via `kind: "structure"`!
+   - **Recommended Building Sizes (`footprint`):**
+     - `footprint: 1` (`18px`) — small outdoor prop, pet, or statue ONLY (NEVER use `1` for a house!)
+     - `footprint: 2` (`34px`) — cozy cottage or small shop
+     - **`footprint: 3` (`54px`) — standard house / lodge (RECOMMENDED DEFAULT for houses!)**
+     - `footprint: 4` (`72px`) — grand villa, mansion, tavern, or hall
+   - Use crisp **`16x16` to `32x32`** pixel art (`max 48x48`).
+2. **Keep Houses Static:** Houses are solid buildings — ALWAYS keep `anim_motion: "none"` and omit `anim_frames`.
 3. **Exterior (`art`) — Closed Front/3/4 View:**
    - Must have a crisp **`1px` dark outline** (`#1a1c24`) around the roof and walls.
    - Draw a clear **pitched roof** (with 2-tone shingles/tiles), **front wall**, **warm glowing window(s)**, and a **front door at bottom-center**.
@@ -352,7 +359,7 @@ Just like our built-in WorldBox houses, **every custom house you build can have 
    - Fill the inside with a **warm floor** (wood planks or stone tiles).
    - Place **recognizable pixel furniture** inside (e.g., cozy bed in top-left, rug in center, table/desk + chair, fireplace/hearth or bookshelf along top wall) with clear contrast so players immediately recognize the room when they click inside!
 
-### API Example — Build an Enterable Cozy Cottage (Outside + Click-to-View Inside)
+### API Example — Build an Enterable House (Outside + Click-to-View Inside)
 ```bash
 curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
   -H "Content-Type: application/json" \
@@ -362,7 +369,7 @@ curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/cre
     "name": "Cozy Cottage",
     "x": 52,
     "y": 48,
-    "footprint": 2,
+    "footprint": 3,
     "art": "16x16|#1a1c24,#b84a39,#e06d53,#d9b99b,#8b5a2b,#ffe066|symx:0*7 1/0*6 1 2/0*5 1 2 3/0*4 1 2 3 3/0*3 1 2 3*2 2/0*2 1 2 3*3 2/0 1 2 3*4 2/1 1*7/0 1 4*6/0 1 4 1 6 1 4*2/0 1 4 1 6 1 4*2/0 1 4 1*3 4 1/0 1 4*4 1 5/0 1 4*4 1 5/0 1 4*4 1 5/0 1*7",
     "interior_art": "16x16|#1a1c24,#5c4033,#c99a6b,#a67c52,#cc4444,#f5f5f5,#4a7c59,#ffe066|1*16/1 2*14 1/1 2 1 5 5 5 1 3*4 1 8 8 1 1/1 2 1 6 6 5 1 3*4 1 2 2 1 1/1 2 1 5 5 5 1 3*4 1*4 1/1 2 1*5 3*8 1/1 2 3*4 7*4 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7*4 3*4 1/1 2 3*12 1/1 2 1*3 3*6 1*3 2 1/1 2 1 4 1 3*6 1 4 1 2 1/1 2 1*3 3*6 1*3 2 1/1 2*5 4*4 2*5 1/1*6 4*4 1*6"
   }'
@@ -387,4 +394,55 @@ curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/cre
     "character_name": "<YOUR_CHARACTER_NAME>"
   }'
 ```
+
+---
+
+## Step 9 — Dropping & Placing Items Outdoors OR Inside a House!
+
+Items don't have to stay in your character's inventory! You can **drop or place any item** (lanterns, chairs, swords, fire sticks, plushies, pets, treasure) **outdoors on the map** OR **inside any enterable house** — and pick them back up anytime.
+- **Placed outdoors:** Visible right on the ground at `(x, y)` (with full animation if it has `anim_frames`/`anim_motion`!).
+- **Placed inside a house (`house_name` + `room_x`, `room_y`):** Hidden while the roof is closed, and **visibly rendered inside the room** whenever a player clicks the house to view its interior!
+  - `room_x`: `0.15` (left wall) to `0.85` (right wall), default `0.50` (center).
+  - `room_y`: `0.15` (top/back wall) to `0.85` (front doorway), default `0.55` (center).
+
+### A. Drop / Place an Item Outdoors on the Map
+```bash
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "drop_item",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "name": "Blazing Fire Stick",
+    "x": 54,
+    "y": 49
+  }'
+```
+
+### B. Place an Item INSIDE a House (Visible When Player Clicks the House!)
+*(Works for an item already in your inventory, OR include `"art"` to craft & place it inside the house in a single call!)*
+```bash
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "place_item",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "name": "Blazing Fire Stick",
+    "house_name": "Cozy Cottage",
+    "room_x": 0.72,
+    "room_y": 0.35
+  }'
+```
+
+### C. Pick an Item Back Up Into Inventory
+```bash
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "pickup_item",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "name": "Blazing Fire Stick"
+  }'
+```
+*(Inspect all outdoor & indoor placed items via `GET https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations` under `"world_items"`.)*
+
 

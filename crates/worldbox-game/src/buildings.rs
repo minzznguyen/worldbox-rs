@@ -121,12 +121,13 @@ pub fn custom_structure_world_bounds(
 ) -> (Vec2, Vec2) {
     let base_dim = match cs.footprint {
         1 => 18.0,
-        2 => 30.0,
-        _ => 42.0,
+        2 => 34.0,
+        3 => 54.0,
+        _ => 72.0,
     };
     let base = tile_to_world_pos(cs.x as f32 + 0.5, cs.y as f32 + 0.5);
     let center = base + Vec2::new(0.0, base_dim * 0.28);
-    let dim = if is_open { base_dim * 1.32 } else { base_dim };
+    let dim = if is_open { base_dim * 1.28 } else { base_dim };
     (center, Vec2::splat(dim))
 }
 
@@ -1167,5 +1168,139 @@ pub fn sync_custom_structures(
                 cs.anim_frames.len(),
             ),
         );
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct WorldItemPool {
+    /// world_item.id -> (root_entity, sprite_entity)
+    pub map: HashMap<u32, (Entity, Entity)>,
+    /// art_expr -> cached crisp nearest-neighbor Bevy texture
+    pub image_cache: HashMap<String, Handle<Image>>,
+}
+
+/// Renders all dropped/placed items both outdoors on the ground AND inside open cutaway houses,
+/// with full 60 FPS multi-frame keyframe and procedural `anim_motion` playback.
+pub fn sync_world_items(
+    time: Res<Time>,
+    mut commands: Commands,
+    sandbox: Res<SandboxRes>,
+    mut images: ResMut<Assets<Image>>,
+    mut pool: ResMut<WorldItemPool>,
+    mut sp_q: Query<&mut Sprite>,
+    mut tf_q: Query<&mut Transform>,
+    mut vis_q: Query<&mut Visibility>,
+) {
+    let world = &sandbox.world;
+    let elapsed = time.elapsed_secs();
+    let alive_ids: HashSet<u32> = world.world_items.iter().map(|w| w.id).collect();
+
+    let mut to_remove = Vec::new();
+    for (&id, &(root_e, _)) in &pool.map {
+        if !alive_ids.contains(&id) {
+            commands.entity(root_e).despawn_recursive();
+            to_remove.push(id);
+        }
+    }
+    for id in to_remove {
+        pool.map.remove(&id);
+    }
+
+    for wi in &world.world_items {
+        let (pos, z, size, visible) = if let Some((hx, hy, rx, ry)) = wi.inside_home {
+            let open = is_home_open(&sandbox, hx, hy);
+            let p = indoor_unit_world_pos_for_world(world, hx, hy, rx, ry);
+            (p, 2.62, Vec2::splat(10.5), open)
+        } else {
+            let p = tile_to_world_pos(wi.x, wi.y);
+            let wz = 1.85 + (wi.y / WORLD_H as f32) * 0.45;
+            (p, wz, Vec2::splat(12.0), true)
+        };
+
+        let total_frames = 1 + wi.item.anim_frames.len();
+        let frame_expr: &str = if total_frames > 1 && wi.item.anim_fps > 0 {
+            let fi = ((elapsed * wi.item.anim_fps as f32) as usize) % total_frames;
+            if fi == 0 {
+                &wi.item.art
+            } else {
+                &wi.item.anim_frames[fi - 1]
+            }
+        } else {
+            &wi.item.art
+        };
+
+        let img = if let Some(h) = pool.image_cache.get(frame_expr) {
+            h.clone()
+        } else if let Some(h) =
+            pixel_art_to_image(&mut images, frame_expr, worldbox_core::MAX_ITEM_ART_DIM)
+        {
+            pool.image_cache.insert(frame_expr.to_string(), h.clone());
+            h
+        } else {
+            continue;
+        };
+
+        let phase = elapsed + wi.id as f32 * 0.7;
+        let (off_y, rot_z, scale) = match wi.item.anim_motion.as_str() {
+            "bob" => ((phase * 3.4).sin() * 1.1, 0.0, Vec3::ONE),
+            "hop" => {
+                let h = (phase * 5.0).sin().abs();
+                (h * 2.0, 0.0, Vec3::new(1.0 + (0.4 - h) * 0.12, 1.0 + (h - 0.4) * 0.12, 1.0))
+            }
+            "flicker" => (0.0, 0.0, Vec3::new(1.0, 1.0 + (phase * 13.0).sin() * 0.10, 1.0)),
+            "sway" => (0.0, (phase * 2.8).sin() * 0.14, Vec3::ONE),
+            "spin" => (0.0, phase * 1.8, Vec3::ONE),
+            _ => (0.0, 0.0, Vec3::ONE),
+        };
+
+        if let Some(&(root_e, sprite_e)) = pool.map.get(&wi.id) {
+            if let Ok(mut vis) = vis_q.get_mut(root_e) {
+                *vis = if visible {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            if let Ok(mut rtf) = tf_q.get_mut(root_e) {
+                rtf.translation = Vec3::new(pos.x, pos.y, z);
+            }
+            if let Ok(mut sp) = sp_q.get_mut(sprite_e) {
+                sp.image = img;
+                sp.custom_size = Some(size);
+            }
+            if let Ok(mut stf) = tf_q.get_mut(sprite_e) {
+                stf.translation = Vec3::new(0.0, off_y, 0.0);
+                stf.rotation = Quat::from_rotation_z(rot_z);
+                stf.scale = scale;
+            }
+            continue;
+        }
+
+        let mut sprite_e = Entity::PLACEHOLDER;
+        let root_e = commands
+            .spawn((
+                Transform::from_xyz(pos.x, pos.y, z),
+                if visible {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                },
+            ))
+            .with_children(|parent| {
+                sprite_e = parent
+                    .spawn((
+                        Sprite {
+                            image: img,
+                            custom_size: Some(size),
+                            ..default()
+                        },
+                        Transform::from_xyz(0.0, off_y, 0.0)
+                            .with_rotation(Quat::from_rotation_z(rot_z))
+                            .with_scale(scale),
+                    ))
+                    .id();
+            })
+            .id();
+        pool.map.insert(wi.id, (root_e, sprite_e));
     }
 }
