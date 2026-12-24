@@ -85,6 +85,13 @@ pub enum TileKind {
     Flagpole = 36,
     /// Straw scarecrow.
     Scarecrow = 37,
+    // The great crater in Dry Gulch (village/crater.rs); the game paints the crater over these.
+    /// The raised, rocky lip round the crater.
+    CraterRim = 38,
+    /// The crater's walls and its cracked floor.
+    CraterFloor = 39,
+    /// The black pit at the crater's heart. Nobody walks here.
+    Abyss = 40,
 }
 
 impl TileKind {
@@ -127,6 +134,9 @@ impl TileKind {
             Self::Woodpile => "Woodpile",
             Self::Flagpole => "Flagpole",
             Self::Scarecrow => "Scarecrow",
+            Self::CraterRim => "Crater Rim",
+            Self::CraterFloor => "Crater Floor",
+            Self::Abyss => "The Abyss",
         }
     }
 
@@ -160,7 +170,7 @@ impl TileKind {
     ];
 
     pub fn is_walkable(self) -> bool {
-        !matches!(self, Self::DeepOcean | Self::Mountain | Self::Lava)
+        !matches!(self, Self::DeepOcean | Self::Mountain | Self::Lava | Self::Abyss)
     }
 
     /// Dry land tile that characters can walk on without needing a boat.
@@ -2139,6 +2149,32 @@ impl World {
         crate::norcal::make_town_terrain(&mut world);
         crate::village::seed_classic_village(&mut world);
         world
+    }
+
+    /// An empty world off one edge of the town map (see [`crate::village::ways`]): the same
+    /// kind of land as the town, with nothing built on it and no one in it, and the road or
+    /// trail from town coming in from the edge of the map it leads back through.
+    pub fn generate_area(seed: u64, area: crate::village::Spot) -> Self {
+        let mut world = Self::generate_with_config(seed, &WorldGenConfig::classic());
+        world.units.clear();
+        world.kingdoms.clear();
+        world.dragons.clear();
+        world.buildings.fill(BuildingKind::None);
+        world.building_hp.fill(0);
+        world.building_lock.fill(0);
+        world.owner.fill(0);
+        crate::norcal::make_town_terrain(&mut world);
+        crate::village::ways::seed_area(&mut world, area);
+        world
+    }
+
+    /// The world for a server world id: an empty area for ids naming one
+    /// (`<town>__west-highway` and so on), otherwise the Classic Village.
+    pub fn generate_for_world_id(world_id: &str, seed: u64) -> Self {
+        match crate::village::Spot::area_from_world_id(world_id) {
+            Some(area) => Self::generate_area(seed, area),
+            None => Self::generate_empty_with_config(seed, &WorldGenConfig::classic()),
+        }
     }
 
     /// Returns a walkable Ground tile on the Town Square (in front of Town Park gate, or beside
@@ -11018,16 +11054,17 @@ mod tests {
     }
 
     #[test]
-    fn classic_village_seeds_eighteen_enterable_buildings_without_overlap_or_npcs() {
+    fn classic_village_seeds_nineteen_enterable_buildings_without_overlap_or_npcs() {
         let world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
         // Zero NPCs — 100% AI-agent controlled
         assert!(world.units.is_empty());
         assert!(world.kingdoms.is_empty());
 
-        // Every building in the 18-building Northern California town plan is present, enterable, with a walkable floor
+        // Every building in the 19-building Northern California town plan is present, enterable, with a walkable floor
         let expected = [
             "Loggers Bar",
             "Gun Shop",
+            "Pioneer Bank",
             "Car Dealership",
             "Antique Shop",
             "Library & Studio",
@@ -11107,18 +11144,19 @@ mod tests {
             distinct_y.len()
         );
 
-        // Both asphalt highway and dirt paths exist; highway spans the map margins (x=3..WORLD_W-4)
+        // Both asphalt highway and dirt paths exist; the highway runs right off both edges of
+        // the map (the ways to the West and East Highway worlds)
         let has_road = world.tiles.iter().any(|&t| t == TileKind::Road);
         let has_path = world.tiles.iter().any(|&t| t == TileKind::Path);
         assert!(has_road, "town must have asphalt highway");
         assert!(has_path, "town must have dirt paths");
         assert!(
-            (0..WORLD_H).any(|y| world.tile(3, y) == TileKind::Road),
-            "highway must reach west margin x=3"
+            (0..WORLD_H).any(|y| world.tile(0, y) == TileKind::Road),
+            "highway must run off the west edge"
         );
         assert!(
-            (0..WORLD_H).any(|y| world.tile(WORLD_W - 4, y) == TileKind::Road),
-            "highway must reach east margin x=WORLD_W-4"
+            (0..WORLD_H).any(|y| world.tile(WORLD_W - 1, y) == TileKind::Road),
+            "highway must run off the east edge"
         );
         // Decor tiles are placed across the town
         let decor_count = world.tiles.iter().filter(|t| t.is_decor()).count();
@@ -11181,6 +11219,7 @@ mod tests {
             ("water tower", "Water Tower"),
             ("town_hall", "Town Hall"),
             ("gun_shop", "Gun Shop"),
+            ("bank", "Pioneer Bank"),
             ("mansion", "Lurve Mansion"),
         ] {
             let p = crate::agent::resolve_poi(&world, poi, sq);

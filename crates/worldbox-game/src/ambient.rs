@@ -921,6 +921,22 @@ fn effects_for_building(name: &str, has_interior: bool) -> Vec<BuildingFxKind> {
             BuildingFxKind::WarmGlow { off_x: w1x, off_y: w1y, base_w: 8.5, base_h: 10.0, phase: 0.6 },
             BuildingFxKind::WarmGlow { off_x: w2x, off_y: w2y, base_w: 8.5, base_h: 10.0, phase: 2.2 },
         ]
+    } else if low.contains("bank") {
+        // Gilt BANK frieze at px (4..44, 14..25) + the two tall lit windows
+        let (gx, gy) = px_to_off(24.0, 19.5);
+        let (w1x, w1y) = px_to_off(11.5, 35.5);
+        let (w2x, w2y) = px_to_off(36.5, 35.5);
+        vec![
+            BuildingFxKind::BillboardGlimmer {
+                off_x: gx,
+                off_y: gy,
+                span_frac: 34.0 / 48.0,
+                height_frac: 9.0 / 48.0,
+                phase: 0.8,
+            },
+            BuildingFxKind::WarmGlow { off_x: w1x, off_y: w1y, base_w: 6.0, base_h: 9.0, phase: 0.3 },
+            BuildingFxKind::WarmGlow { off_x: w2x, off_y: w2y, base_w: 6.0, base_h: 9.0, phase: 1.9 },
+        ]
     } else if low.contains("gun shop") {
         // GUNS sign at px (7..41, 10..22)
         let (gx, gy) = px_to_off(24.0, 16.0);
@@ -1278,6 +1294,12 @@ fn indoor_effects_for_room(name: &str) -> Vec<IndoorFxKind> {
             mote(9.0, 5.0, 1.4, 0.8, 0.95, 0.40, 0.5),
             mote(33.5, 5.0, -1.2, 0.8, 0.95, 0.38, 1.8),
             mote(65.0, 5.0, 1.3, 0.8, 0.95, 0.42, 3.1),
+        ]
+    } else if low.contains("bank") {
+        vec![
+            IndoorFxKind::HearthGlow { tx: 17.0, ty: 27.0, tw: 12.0, th: 7.0, phase: 0.5 },
+            mote(33.0, 5.0, 1.2, 0.7, 0.85, 0.40, 1.1),
+            mote(47.0, 5.0, -1.1, 0.7, 0.85, 0.36, 2.7),
         ]
     } else if low.contains("gun shop") {
         vec![

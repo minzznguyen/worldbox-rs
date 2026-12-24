@@ -27,6 +27,7 @@ fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
         "antique shop" | "antiques" => rooms_downtown::build_antique_shop(render_pixels),
         "car dealership" | "dealership" => rooms_downtown::build_car_dealership(render_pixels),
         "gun shop" | "gun store" | "gunsmith" => rooms_downtown::build_gun_shop(render_pixels),
+        "pioneer bank" | "bank" => rooms_civic::build_pioneer_bank(render_pixels),
         "library & studio" | "library" => rooms_civic::build_library_studio(render_pixels),
         "victorian inn" | "village inn" | "inn" => rooms_civic::build_victorian_inn(render_pixels),
         "town hall" | "city hall" => rooms_civic::build_town_hall(render_pixels),
@@ -55,6 +56,7 @@ fn canonical_key(name: &str) -> &'static str {
         "antique shop" | "antiques" => "antique shop",
         "car dealership" | "dealership" => "car dealership",
         "gun shop" | "gun store" | "gunsmith" => "gun shop",
+        "pioneer bank" | "bank" => "pioneer bank",
         "library & studio" | "library" => "library & studio",
         "victorian inn" | "village inn" | "inn" => "victorian inn",
         "town hall" | "city hall" => "town hall",
@@ -88,13 +90,14 @@ pub fn render_village_interior(name: &str) -> Option<(usize, usize, Vec<[u8; 4]>
 pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
     static PLANES: OnceLock<HashMap<&'static str, PlaneGrid>> = OnceLock::new();
     let map = PLANES.get_or_init(|| {
-        const KEYS: [&str; 20] = [
+        const KEYS: [&str; 21] = [
             "redwood coffee",
             "general store",
             "loggers bar",
             "antique shop",
             "car dealership",
             "gun shop",
+            "pioneer bank",
             "library & studio",
             "victorian inn",
             "town hall",
@@ -135,6 +138,7 @@ pub fn village_interior_spots(name: &str) -> &'static [(f32, f32, &'static str)]
         "antique shop" => &rooms_downtown::ANTIQUE_SHOP_SPOTS,
         "car dealership" => &rooms_downtown::CAR_DEALERSHIP_SPOTS,
         "gun shop" => &rooms_downtown::GUN_SHOP_SPOTS,
+        "pioneer bank" => &rooms_civic::PIONEER_BANK_SPOTS,
         "library & studio" => &rooms_civic::LIBRARY_SPOTS,
         "victorian inn" => &rooms_civic::INN_SPOTS,
         "town hall" => &rooms_civic::TOWN_HALL_SPOTS,
@@ -160,10 +164,11 @@ mod tests {
     use std::collections::VecDeque;
 
     #[test]
-    fn all_eighteen_village_interiors_are_hires_multi_room_and_fully_reachable() {
+    fn all_nineteen_village_interiors_are_hires_multi_room_and_fully_reachable() {
         let buildings = [
             "Loggers Bar",
             "Gun Shop",
+            "Pioneer Bank",
             "Car Dealership",
             "Antique Shop",
             "Library & Studio",

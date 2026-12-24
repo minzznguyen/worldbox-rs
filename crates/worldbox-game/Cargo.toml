@@ -6,6 +6,8 @@ description = "WorldBox God Simulator MVP built with Rust and Bevy 0.15 compiled
 
 [dependencies]
 worldbox-core = { path = "../worldbox-core" }
+serde_json = "1"
+png = "0.17"
 bevy = { version = "0.15.3", default-features = false, features = [
     "bevy_asset",
     "bevy_color",

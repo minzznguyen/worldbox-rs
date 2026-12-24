@@ -907,7 +907,12 @@
     function applyServerIdToUrl(serverId, displayName) {
       const clean = slugifyServerId(serverId) || makeFreshServerId("village");
       try {
-        history.replaceState({ worldId: clean }, "", `${basePathPrefix}${clean}`);
+        // Keep ?api= (a local or other game server) in the address, with the world, so a
+        // reload comes back to the same world on the same server.
+        const api = new URLSearchParams(location.search).get("api");
+        const standalone = new URLSearchParams(location.search).has("standalone");
+        const query = api ? `?world=${clean}&api=${api}` : standalone ? `?world=${clean}&standalone` : "";
+        history.replaceState({ worldId: clean }, "", `${basePathPrefix}${clean}${query}`);
       } catch {}
       localStorage.setItem("wb_agent_world_id", clean);
       window.__wbCurrentServerId = clean;
@@ -916,6 +921,41 @@
       }
       return clean;
     }
+
+    // Ways off the map, Stardew-style: the highway and three trails run off the edges of town,
+    // and clicking where one leaves goes through to an empty world of its own,
+    // "<town>__<area>"; clicking where its road or trail leaves that world comes back to town.
+    // The game asks to go through a way off the map to the world `to` (an area's slug, or ""
+    // for the town) from the world we're in; areas are `<town>__<slug>` worlds. Answers true
+    // once it has switched.
+    window.__wbTakeWayOut = (to, fromArea) => {
+      const cur = window.__wbCurrentServerId || "";
+      if (!cur) return false;
+      const join = cur.lastIndexOf("__");
+      const town = fromArea
+        ? localStorage.getItem(`wb_way_home:${cur}`) || (join > 0 ? cur.slice(0, join) : cur)
+        : cur;
+      const slug = String(to || "").replace(/[^a-z0-9-]/g, "");
+      if (!slug) {
+        if (town === cur) return false;
+        applyServerIdToUrl(town);
+        return true;
+      }
+      const id = `${town.slice(0, 48 - 2 - slug.length)}__${slug}`;
+      if (id === cur) return false;
+      localStorage.setItem(`wb_way_home:${id}`, town);
+      const name = slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+      applyServerIdToUrl(id, `${name} (${town})`);
+      return true;
+    };
+
+    // The notebook's map: go straight to a world, as the ways off the map do.
+    window.__wbGoToWorld = (id, label) => {
+      const clean = slugifyServerId(id);
+      if (!clean || clean === window.__wbCurrentServerId) return false;
+      applyServerIdToUrl(clean, label || clean);
+      return true;
+    };
 
     const initialWorldParam = slugifyServerId(new URLSearchParams(location.search).get("world"));
 
@@ -1041,8 +1081,10 @@
     function onWasmReady() {
       loader.classList.add("fade-out");
       setTimeout(() => loader.remove(), 320);
-      if (initialWorldParam) {
-        applyServerIdToUrl(initialWorldParam, initialWorldParam);
+      // The web version (no server) opens straight into the town.
+      const firstWorld = initialWorldParam || (window.__wbStandalone ? "norcal-town" : "");
+      if (firstWorld) {
+        applyServerIdToUrl(firstWorld, firstWorld);
         canvas.focus();
       } else {
         window.__wbOpenWorldCreator();
@@ -1122,6 +1164,7 @@
 
     boot();
   </script>
+  <script src="./local-play.js?v=__BUILD_SHA__" defer></script>
   <script src="./agent-town.js?v=__BUILD_SHA__" defer></script>
 </body>
 </html>

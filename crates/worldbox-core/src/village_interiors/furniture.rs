@@ -1223,3 +1223,144 @@ pub(super) fn art_easel(r: &mut HiResRoom, tx: isize, ty: isize, accent: [u8; 4]
     r.rect_px(x0 + 5, y0 + 3, 14, 9, [132, 194, 228, 255]);
     r.ellipse_px((x0 + 12) as f32, (y0 + 12) as f32, 6.0, 4.0, accent);
 }
+
+// ============================================================================
+// Bank fittings
+// ============================================================================
+
+/// A bank's teller line: a long marble-topped counter with brass grilles over it, one window
+/// open in each grille.
+pub(super) fn teller_counter(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
+    service_counter_h(r, tx, ty, tw, [226, 222, 212, 255], [96, 66, 40, 255], [214, 172, 72, 255]);
+    if !r.render_pixels {
+        return;
+    }
+    let brass = [214, 172, 72, 255];
+    let brass_dk = [150, 112, 40, 255];
+    let x0 = tx * 16;
+    let y_top = ty * 16 - 14;
+    let w = tw * 16;
+    // The grille's frame, standing on the counter's back edge
+    r.rect_px(x0, y_top, w, 3, OUT);
+    r.hline_px(x0 + 1, x0 + w - 2, y_top + 1, brass);
+    // Open windows, one every three tiles, each with a little brass sign over it
+    let windows: Vec<isize> = (x0 + 12..x0 + w - 20).step_by(48).collect();
+    for bx in (x0 + 3..x0 + w - 2).step_by(4) {
+        if windows.iter().any(|&wx| bx >= wx && bx < wx + 20) {
+            continue;
+        }
+        r.vline_px(bx, y_top + 3, y_top + 15, brass_dk);
+    }
+    for &wx in &windows {
+        r.vline_px(wx - 1, y_top + 3, y_top + 15, OUT);
+        r.vline_px(wx + 20, y_top + 3, y_top + 15, OUT);
+        r.rect_px(wx + 4, y_top - 5, 12, 5, OUT);
+        r.rect_px(wx + 5, y_top - 4, 10, 3, brass);
+    }
+}
+
+/// The round steel vault door, set in the north wall of a room (`ty_wall` is the wall's top
+/// tile row), with its bolts, wheel and hinge.
+pub(super) fn vault_door(r: &mut HiResRoom, tx: isize, ty_wall: isize) {
+    r.mark_tiles(tx, ty_wall + 2, 5, 1, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let cx = (tx * 16 + 40) as f32;
+    let cy = (ty_wall * 16 + 22) as f32;
+    let steel = [150, 156, 164, 255];
+    // Frame set into the wall
+    r.rect_px(tx * 16 - 2, ty_wall * 16 - 4, 84, 52, OUT);
+    r.rect_px(tx * 16, ty_wall * 16 - 2, 80, 48, [96, 100, 108, 255]);
+    r.ellipse_px(cx, cy, 24.0, 22.0, OUT);
+    r.ellipse_px(cx, cy, 22.0, 20.0, steel);
+    r.ellipse_px(cx - 3.0, cy - 3.0, 15.0, 13.0, shade(steel, 16));
+    r.ellipse_px(cx, cy, 15.0, 13.0, steel);
+    // Bolts round the rim
+    for k in 0..12 {
+        let a = k as f32 / 12.0 * std::f32::consts::TAU;
+        let (bx, by) = (cx + a.cos() * 18.5, cy + a.sin() * 16.5);
+        r.rect_px(bx as isize - 1, by as isize - 1, 3, 3, [72, 76, 84, 255]);
+    }
+    // The wheel
+    r.ellipse_px(cx, cy, 7.0, 7.0, OUT);
+    r.ellipse_px(cx, cy, 5.0, 5.0, [214, 172, 72, 255]);
+    r.ellipse_px(cx, cy, 2.0, 2.0, OUT);
+    for (dx, dy) in [(1.0f32, 0.0f32), (0.0, 1.0), (0.7, 0.7), (0.7, -0.7)] {
+        for s in [-1.0f32, 1.0] {
+            let (ex, ey) = (cx + dx * s * 11.0, cy + dy * s * 11.0);
+            r.rect_px(ex as isize - 1, ey as isize - 1, 3, 3, [214, 172, 72, 255]);
+        }
+    }
+    // Hinge on the right
+    r.rect_px(cx as isize + 22, cy as isize - 10, 6, 20, OUT);
+    r.rect_px(cx as isize + 23, cy as isize - 9, 4, 18, [118, 122, 130, 255]);
+}
+
+/// A low stack of gold bars on a pallet (2x1 tiles).
+pub(super) fn gold_bar_stack(r: &mut HiResRoom, tx: isize, ty: isize) {
+    r.mark_tiles(tx, ty, 2, 1, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let x0 = tx * 16 + 2;
+    let y0 = ty * 16 + 2;
+    let gold = [236, 186, 58, 255];
+    r.tint_rect_px(x0 + 2, y0 + 14, 28, 4, [16, 10, 8, 60]);
+    r.rect_px(x0, y0 + 10, 28, 5, OUT);
+    r.rect_px(x0 + 1, y0 + 11, 26, 3, [120, 86, 52, 255]);
+    for (row, n) in [(0isize, 3isize), (1, 2), (2, 1)] {
+        let by = y0 + 7 - row * 4;
+        let start = x0 + 1 + row * 4;
+        for i in 0..n {
+            let bx = start + i * 9;
+            r.rect_px(bx, by, 8, 4, OUT);
+            r.rect_px(bx + 1, by + 1, 6, 2, gold);
+            r.hline_px(bx + 1, bx + 6, by + 1, [255, 232, 150, 255]);
+        }
+    }
+}
+
+/// A wall of little brass-handled safe-deposit boxes (`tw` x 2 tiles).
+pub(super) fn safe_deposit_wall(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
+    r.mark_tiles(tx, ty, tw, 2, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let x0 = tx * 16 + 1;
+    let y0 = ty * 16;
+    let w = tw * 16 - 2;
+    let steel = [168, 172, 178, 255];
+    r.rect_px(x0, y0, w, 30, OUT);
+    r.rect_px(x0 + 2, y0 + 2, w - 4, 26, steel);
+    for by in (y0 + 3..y0 + 26).step_by(6) {
+        for bx in (x0 + 3..x0 + w - 8).step_by(8) {
+            r.stroke_rect_px(bx, by, 7, 5, shade(steel, -40));
+            r.set_px(bx + 3, by + 2, [214, 172, 72, 255]);
+        }
+    }
+}
+
+/// Brass posts with a red velvet rope between them, for the queue to the tellers.
+pub(super) fn velvet_rope(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
+    r.mark_tiles(tx, ty, tw, 1, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let y0 = ty * 16;
+    let posts: Vec<isize> = (0..=tw).step_by(2).map(|i| tx * 16 + i * 16).collect();
+    for pair in posts.windows(2) {
+        let (a, b) = (pair[0] + 2, pair[1] + 2);
+        let mid = (a + b) / 2;
+        for x in a..=b {
+            let sag = 4 - ((x - mid).abs() * 4 / ((b - a) / 2).max(1));
+            r.rect_px(x, y0 + 4 + sag, 1, 2, [168, 32, 44, 255]);
+        }
+    }
+    for &px in &posts {
+        r.tint_rect_px(px, y0 + 14, 6, 2, [16, 10, 8, 60]);
+        r.rect_px(px, y0, 5, 15, OUT);
+        r.rect_px(px + 1, y0 + 1, 3, 13, [214, 172, 72, 255]);
+        r.rect_px(px - 1, y0 + 12, 7, 3, OUT);
+    }
+}

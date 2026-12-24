@@ -14,9 +14,14 @@
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
+  // Where the game server is: ?api= if given, else the live Render backend. Pass ?standalone
+  // to run the town in the browser via window.__wbLocalApi (local-play.js) with localStorage.
+  const STANDALONE = !params.get("api") && params.has("standalone");
+  window.__wbStandalone = STANDALONE;
+  const LOCAL_API_BASE = "https://local.worldbox";
   const AUTH_SERVER_HTTP = (
     params.get("api") ||
-    "https://worldbox-server-h2hh.onrender.com"
+    (STANDALONE ? LOCAL_API_BASE : "https://worldbox-server-h2hh.onrender.com")
   ).replace(/\/$/, "");
   const AUTH_SERVER_WS = AUTH_SERVER_HTTP.replace(/^http/, "ws");
   let apiBase = AUTH_SERVER_HTTP;
@@ -25,7 +30,7 @@
   window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
   window.__wbAgentPersonalities = window.__wbAgentPersonalities || {};
   window.__wbFlushSnapshotRequested = false;
-  window.__wbAuthoritativeMode = true;
+  window.__wbAuthoritativeMode = !STANDALONE;
   window.__wbLatestAuthFrame = "";
   window.__wbLatestUnitDeltas = "";
   window.__wbUnitDeltaQueue = [];
@@ -479,6 +484,7 @@
   }
 
   async function restartRoomServer(rawWid) {
+    if (STANDALONE) return;
     const wid = rawWid || getCurrentServerId();
     if (!wid || serverActionBusy) return;
     serverActionBusy = true;
@@ -508,6 +514,7 @@
   }
 
   async function stopRoomServer(rawWid) {
+    if (STANDALONE) return;
     const wid = rawWid || getCurrentServerId();
     if (!wid || serverActionBusy) return;
     serverActionBusy = true;
@@ -563,6 +570,7 @@
   // ── World Server Registration & Persistent Snapshot / Live Agent Sync ──
 
   async function ensureWorldExists(slug, displayName) {
+    if (STANDALONE) return;
     try {
       const res = await fetch(`${apiBase}/api/worlds`, {
         method: "POST",
@@ -615,6 +623,7 @@
   }
 
   function connectAuthoritativeServer(wid) {
+    if (STANDALONE) return;
     if (!wid || worldStoppedByServer) return;
     if (authReconnectTimer) {
       clearTimeout(authReconnectTimer);
@@ -804,6 +813,7 @@
   }
 
   window.__wbLoadPersistentWorld = async (serverId) => {
+    if (STANDALONE) { window.__wbRestorePending = false; return; }
     const wid = String(serverId || currentWorldId || DEFAULT_WORLD_ID)
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
@@ -864,6 +874,7 @@
   let syncInFlight = false;
   let lastRoutineSig = "";
   async function syncLiveAgentsNow() {
+    if (STANDALONE) return;
     const wid = window.__wbCurrentServerId || currentWorldId;
     if (!wid || syncInFlight || document.visibilityState === "hidden") return;
     syncInFlight = true;
@@ -923,6 +934,7 @@
   let supaWs = null;
   let supaHeartbeat = null;
   function connectSupabaseRealtime() {
+    if (STANDALONE) return;
     if (supaHeartbeat) {
       clearInterval(supaHeartbeat);
       supaHeartbeat = null;
@@ -997,6 +1009,13 @@
       .replace(/^-+|-+$/g, "")
       .slice(0, 48);
     if (!clean) return;
+    if (STANDALONE) {
+      currentWorldId = clean;
+      window.__wbCurrentServerId = clean;
+      localStorage.setItem("wb_agent_world_id", clean);
+      (window.__wbLocalWorldQueue = window.__wbLocalWorldQueue || []).push(clean);
+      return;
+    }
     currentWorldId = clean;
     window.__wbCurrentServerId = clean;
     localStorage.setItem("wb_agent_world_id", clean);
@@ -1146,16 +1165,9 @@
   `;
   document.head.appendChild(pcStyle);
 
-  const pcListBtn = document.createElement("button");
-  pcListBtn.id = "pc-list-btn";
-  pcListBtn.className = "pc-top-btn";
-  pcListBtn.textContent = "My characters";
-  topRight.insertBefore(pcListBtn, spawnCta);
-  const pcNewBtn = document.createElement("button");
-  pcNewBtn.id = "pc-new-btn";
-  pcNewBtn.className = "pc-top-btn";
-  pcNewBtn.textContent = "+ New character";
-  topRight.insertBefore(pcNewBtn, spawnCta);
+  // The old top-right buttons (map, character list, new character, spawn an agent) are gone:
+  // the start screen, the bar along the top and the notebook do all of that now.
+  spawnCta.style.display = "none";
 
   const pcModal = document.createElement("div");
   pcModal.className = "pc-backdrop";
@@ -1198,6 +1210,10 @@
     return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. Keep calling respond until I tell you to stop. Keep replies short.`;
   }
   function connectHtml(token, c) {
+    if (STANDALONE) {
+      return `
+      <div class="pc-note">This is the web version of the game: it runs right here in your browser, so there's no server for an AI to connect to. To have an AI play ${escapeHtml(c.name)}, run the game on your own computer or server (see <a href="https://github.com/edwardloesch10-coder/worldbox-rs#readme" target="_blank" rel="noopener" style="color:inherit">the README</a>) and connect it there.</div>`;
+    }
     const mcp = `${apiBase}/mcp`;
     const conn = `MCP server: ${mcp}\nAuthorization: Bearer ${token}`;
     const prompt = starterPrompt(c);
@@ -1262,6 +1278,7 @@
         if (!res.ok) throw new Error((await res.text()) || `Error ${res.status}`);
         const data = await res.json();
         try { localStorage.setItem(tokenKey(data.character.id), data.token); } catch {}
+        setActive(data.character);
         renderSheet(data.character.id, data.character);
       } catch (e) {
         err.textContent = String(e.message || e);
@@ -1323,7 +1340,7 @@
       </div>
       ${c.bio ? `<div class="pc-note">${escapeHtml(c.bio)}</div>` : ""}
       <div class="pc-money">
-        <div class="pc-tile"><div class="k">Gold</div><div class="v gold">${fmt(c.gold)}</div></div>
+        <div class="pc-tile"><div class="k">Coins</div><div class="v gold">${fmt(c.gold)}</div></div>
         <div class="pc-tile"><div class="k">Gems</div><div class="v gems">${fmt(c.gems)}</div></div>
         <div class="pc-tile"><div class="k">Experience</div><div class="v xp">${fmt(c.experience)}</div>
           <div class="pc-bar"><i style="width:${pct}%"></i></div>
@@ -1403,7 +1420,7 @@
       <div class="pc-list-row">
         <button class="pc-list-item" data-pc-id="${escapeHtml(c.id)}">
           <span><div class="nm">${escapeHtml(c.name)}</div>
-            <div class="sub">${escapeHtml(c.race)} &middot; Level ${fmt(c.level)} &middot; ${fmt(c.gold)} gold &middot; ${fmt(c.gems)} gems</div></span>
+            <div class="sub">${escapeHtml(c.race)} &middot; Level ${fmt(c.level)} &middot; ${fmt(c.gold)} coins &middot; ${fmt(c.gems)} gems</div></span>
           ${c.ai_connected ? `<span class="pc-pill live">Following its AI</span>` : `<span class="pc-pill wait">Waiting for an AI</span>`}
         </button>
         ${hasToken(c.id) ? `<button class="at-btn-sec pc-talk-mini" data-pc-talk-id="${escapeHtml(c.id)}">Talk</button>` : ""}
@@ -1587,8 +1604,1084 @@
     }
   }
 
-  pcNewBtn.addEventListener("click", renderNewCharacter);
-  pcListBtn.addEventListener("click", renderList);
+  // ── Playing as a character: the start screen, the bar along the top, and the notebook ──────
+  // The character you play as is remembered in this browser (its id and the world it lives in).
+  const ACTIVE_KEY = "wb-active-char";
+  let active = null;
+  try { active = JSON.parse(localStorage.getItem(ACTIVE_KEY) || "null"); } catch {}
+  let activeSheet = null;
+  let notebookTab = "inventory";
+  let questsSeen = null;
+  // Watching the town without playing: the bar is hidden, but your character is still remembered.
+  let watching = false;
+  // Whether the World Chat window is open while you play (remembered in this browser).
+  // The bar can be tucked away to a small pull-tab at the top, and is remembered that way.
+  let hudMin = (() => { try { return localStorage.getItem("wb-hud-min") === "1"; } catch { return false; } })();
+  let chatOpen = (() => { try { return localStorage.getItem("wb-chat-open") === "1"; } catch { return false; } })();
+  const sendChat = (open) => {
+    window.__wbChatQueue = window.__wbChatQueue || [];
+    window.__wbChatQueue.push(open ? "open" : "close");
+  };
+
+  // Small pixel-art icons, drawn as SVG squares so they stay crisp like the game's own art.
+  const pix = (rows, colors, size) => {
+    const h = rows.length, w = rows[0].length;
+    let rects = "";
+    rows.forEach((row, y) => [...row].forEach((ch, x) => {
+      if (colors[ch]) rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="${colors[ch]}"/>`;
+    }));
+    return `<svg viewBox="0 0 ${w} ${h}" width="${size}" height="${size * h / w}" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
+  };
+  // Gold and gems drawn properly: a stamped gold coin with a milled edge and a redwood struck in
+  // its face, and a brilliant-cut gem whose facets catch the light. Each drawing gets its own
+  // gradient ids so many can sit on one page.
+  let iconSeq = 0;
+  const ICON_COIN = (s) => {
+    const k = `c${++iconSeq}`;
+    return `<svg viewBox="0 0 32 32" width="${s}" height="${s}" aria-hidden="true" style="vertical-align:middle;filter:drop-shadow(0 1px 0 rgba(30,10,4,0.55))">
+      <defs>
+        <radialGradient id="${k}r" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#ffe98a"/><stop offset="0.55" stop-color="#d9a21b"/><stop offset="1" stop-color="#7a4d05"/></radialGradient>
+        <radialGradient id="${k}f" cx="36%" cy="30%" r="75%"><stop offset="0" stop-color="#fff7cf"/><stop offset="0.3" stop-color="#ffd94d"/><stop offset="0.7" stop-color="#e3a81e"/><stop offset="1" stop-color="#a86f0b"/></radialGradient>
+      </defs>
+      <circle cx="16" cy="16" r="15" fill="url(#${k}r)"/>
+      <circle cx="16" cy="16" r="14.2" fill="none" stroke="#8a5a06" stroke-width="1.4" stroke-dasharray="1.1 1.1"/>
+      <circle cx="16" cy="16" r="12" fill="url(#${k}f)" stroke="#9a6608" stroke-width="0.8"/>
+      <circle cx="16" cy="16" r="9.8" fill="none" stroke="#b9820f" stroke-width="0.7" opacity="0.8"/>
+      <path d="M16 8.6 L19.6 14 H17.9 L21 18.6 H18.4 L20.6 22 H11.4 L13.6 18.6 H11 L14.1 14 H12.4 Z" fill="#c38a13" stroke="#fff0a3" stroke-width="0.5" stroke-linejoin="round"/>
+      <rect x="15.2" y="22" width="1.6" height="2.4" fill="#a7720c"/>
+      <ellipse cx="11.5" cy="9.5" rx="4.2" ry="2.2" fill="#fffbe6" opacity="0.55" transform="rotate(-35 11.5 9.5)"/>
+      <path d="M24.5 6.5 l0.7 1.8 1.8 0.7 -1.8 0.7 -0.7 1.8 -0.7 -1.8 -1.8 -0.7 1.8 -0.7z" fill="#fff"/>
+    </svg>`;
+  };
+  const ICON_PIN = (s) => `<svg viewBox="0 0 11 13" width="${Math.round(s * 11 / 13)}" height="${s}" aria-hidden="true" shape-rendering="crispEdges" style="vertical-align:middle">
+      <path d="M3 0h5v1h1v1h1v1h1v5h-1v1h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-5h1v-1h1v-1h1z" fill="#2b1a0c"/>
+      <path d="M3 1h5v1h1v1h1v5h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-5h1v-1h1z" fill="#f2c94c"/>
+      <path d="M3 1h2v1h-1v1h-1v2h-1v-3h1z" fill="#fff3b0"/>
+      <path d="M5 2h1v4h-1zM5 7h1v1h-1z" fill="#5a2a0a"/></svg>`;
+  const ICON_GEM = (s) => {
+    return `<svg viewBox="0 0 32 32" width="${s}" height="${s}" aria-hidden="true" style="vertical-align:middle;filter:drop-shadow(0 1px 0 rgba(10,30,60,0.6))">
+      <g stroke="#0b3f6b" stroke-width="0.5" stroke-linejoin="round">
+        <polygon points="3,13 9,6 11,13" fill="#5fd0ff"/>
+        <polygon points="9,6 16,13 11,13" fill="#9ae6ff"/>
+        <polygon points="9,6 23,6 16,13" fill="#d4f7ff"/>
+        <polygon points="23,6 21,13 16,13" fill="#7fdcff"/>
+        <polygon points="23,6 29,13 21,13" fill="#2fa8e0"/>
+        <polygon points="3,13 11,13 16,29" fill="#1f8fd1"/>
+        <polygon points="11,13 16,13 16,29" fill="#46b4ee"/>
+        <polygon points="16,13 21,13 16,29" fill="#167cc0"/>
+        <polygon points="21,13 29,13 16,29" fill="#0c5a99"/>
+      </g>
+      <polygon points="3,13 9,6 23,6 29,13 16,29" fill="none" stroke="#08355c" stroke-width="1.1" stroke-linejoin="round"/>
+      <line x1="3.6" y1="13" x2="28.4" y2="13" stroke="#e8fbff" stroke-width="0.6" opacity="0.8"/>
+      <polygon points="10.5,7 14,7 11.5,10" fill="#ffffff" opacity="0.85"/>
+      <path d="M26 2.5 l0.6 1.6 1.6 0.6 -1.6 0.6 -0.6 1.6 -0.6 -1.6 -1.6 -0.6 1.6 -0.6z" fill="#fff"/>
+    </svg>`;
+  };
+  const ICON_NOTEBOOK = (s) => pix([
+    "..bbbbbbbbbbb...",
+    ".sbccccccccccb..",
+    "..bcppppppppcb..",
+    ".sbcpllllllpcb..",
+    "..bcppppppppcb..",
+    ".sbcpllllllpcbr.",
+    "..bcppppppppcbr.",
+    ".sbcpllllllpcbr.",
+    "..bcppppppppcb..",
+    ".sbcpllllllpcb..",
+    "..bcppppppppcb..",
+    ".sbcpllllllpcb..",
+    "..bcppppppppcb..",
+    ".sbccccccccccb..",
+    "..bbbbbbbbbbbb..",
+    "................",
+  ], { b: "#3b2414", c: "#8a5a2b", p: "#f4ead2", l: "#b9c6dc", s: "#cfd3da", r: "#d0453a" }, s);
+
+  const ICON_TALK = `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="2" y="3" width="12" height="1"/><rect x="1" y="4" width="1" height="6"/><rect x="14" y="4" width="1" height="6"/><rect x="2" y="10" width="5" height="1"/><rect x="9" y="10" width="5" height="1"/><rect x="5" y="11" width="2" height="1"/><rect x="4" y="12" width="2" height="1"/><rect x="4" y="6" width="2" height="2"/><rect x="7" y="6" width="2" height="2"/><rect x="10" y="6" width="2" height="2"/></svg>`;
+  const ICON_WORLD_CHAT = `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="1" y="1" width="9" height="1"/><rect x="0" y="2" width="1" height="5"/><rect x="10" y="2" width="1" height="2"/><rect x="1" y="7" width="3" height="1"/><rect x="2" y="8" width="1" height="1"/><rect x="5" y="5" width="9" height="1"/><rect x="4" y="6" width="1" height="5"/><rect x="14" y="6" width="1" height="5"/><rect x="5" y="11" width="6" height="1"/><rect x="11" y="11" width="3" height="1"/><rect x="12" y="12" width="1" height="1"/><rect x="13" y="13" width="1" height="1"/><rect x="6" y="8" width="2" height="1"/><rect x="9" y="8" width="2" height="1"/><rect x="12" y="8" width="1" height="1"/></svg>`;
+  const ICON_CAMERA = `<svg viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="5" y="2" width="6" height="2"/><rect x="1" y="4" width="14" height="10"/><rect x="5" y="6" width="6" height="6" fill="#2e140a"/><rect x="6" y="7" width="4" height="4" fill="#f6e7c8"/><rect x="7" y="8" width="2" height="2" fill="#2e140a"/><rect x="12" y="5" width="2" height="1" fill="#ffd27a"/></svg>`;
+  const ICON_EXIT = `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="2" y="1" width="8" height="1"/><rect x="2" y="2" width="1" height="12"/><rect x="2" y="14" width="8" height="1"/><rect x="9" y="2" width="1" height="3"/><rect x="9" y="11" width="1" height="3"/><rect x="6" y="7" width="7" height="2"/><rect x="11" y="5" width="1" height="6"/><rect x="12" y="6" width="1" height="4"/><rect x="13" y="7" width="1" height="2"/></svg>`;
+
+  const ICON_CHEVRON_UP = `<svg viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="7" y="4" width="2" height="2"/><rect x="5" y="6" width="2" height="2"/><rect x="9" y="6" width="2" height="2"/><rect x="3" y="8" width="2" height="2"/><rect x="11" y="8" width="2" height="2"/><rect x="1" y="10" width="2" height="2"/><rect x="13" y="10" width="2" height="2"/></svg>`;
+  const ICON_CHEVRON_DOWN = `<svg viewBox="0 0 16 16" width="14" height="14" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="1" y="4" width="2" height="2"/><rect x="13" y="4" width="2" height="2"/><rect x="3" y="6" width="2" height="2"/><rect x="11" y="6" width="2" height="2"/><rect x="5" y="8" width="2" height="2"/><rect x="9" y="8" width="2" height="2"/><rect x="7" y="10" width="2" height="2"/></svg>`;
+
+  const nbStyle = document.createElement("style");
+  nbStyle.textContent = `
+    #pc-hud {
+      position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 45;
+      display: none; align-items: center; gap: 12px; padding: 6px 8px 6px 10px;
+      background: rgba(32, 33, 37, 0.92); border: 1px solid #525660; border-radius: 12px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.45); color: #fafafa;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #pc-hud.on { display: flex; }
+    #pc-hud .who { display: flex; align-items: center; gap: 8px; background: none; border: 0; color: inherit; cursor: pointer; padding: 0; font: inherit; }
+    #pc-hud .face.pic { width: 46px; height: 46px; position: relative; overflow: hidden; background: #17181b !important; border: 2px solid #61666f; box-sizing: border-box; }
+    #pc-hud .face.pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+    #pc-hud .ibtn.on { background: #3a3f4a; border-color: #b8bfcc; }
+    #pc-hud button.face { position: relative; padding: 0; cursor: pointer; font: 800 0.95rem Inter, sans-serif; color: #1b1c1f; }
+    #pc-hud .face .cam { position: absolute; inset: 0; display: grid; place-items: center; color: #f6e7c8;
+      background: rgba(30, 12, 5, 0.55); opacity: 0; transition: opacity 120ms ease; border-radius: inherit; }
+    #pc-hud .face:hover .cam, #pc-hud .face.snapping .cam { opacity: 1; }
+    #pc-hud .face.snapping .cam svg { animation: pcSnap 0.7s ease infinite; }
+    @keyframes pcSnap { 50% { transform: scale(0.85); } }
+    #pc-hud .face.flash::after { content: ""; position: absolute; inset: 0; background: #fff; animation: pcFlash 0.45s ease-out forwards; border-radius: inherit; }
+    @keyframes pcFlash { from { opacity: 0.95; } to { opacity: 0; } }
+    #pc-hud .face { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; font-size: 0.95rem; color: #1b1c1f; }
+    #pc-hud .nm { font-weight: 700; font-size: 0.85rem; line-height: 1.1; text-align: left; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #pc-hud .lv { font-size: 0.7rem; color: #c2c6ce; text-align: left; }
+    #pc-hud .xp { display: flex; flex-direction: column; gap: 3px; min-width: 150px; }
+    #pc-hud .xp .bar { height: 7px; border-radius: 4px; background: #17181b; border: 1px solid #454852; overflow: hidden; }
+    #pc-hud .xp .bar i { display: block; height: 100%; background: linear-gradient(90deg, #6fd06a, #b6f06a); transition: width 400ms ease; }
+    #pc-hud .xp .t { font-size: 0.68rem; color: #c2c6ce; white-space: nowrap; }
+    #pc-hud .cur { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+    #pc-hud .sep { width: 1px; align-self: stretch; background: #454852; }
+    #pc-hud .nb-btn { background: #2a2c30; border: 1px solid #61666f; border-radius: 9px; padding: 3px 5px; cursor: pointer; display: grid; place-items: center; }
+    #pc-hud .nb-btn:hover { background: #383b41; border-color: #8a8f9a; transform: translateY(-1px); }
+    .pc-choose { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .pc-choice { text-align: left; padding: 14px; border-radius: 10px; border: 1px solid #525660; background: #1f2125; color: #fafafa; cursor: pointer; font: inherit; }
+    .pc-choice:hover { border-color: #9aa0ab; background: #26282d; }
+    .pc-choice b { display: block; font-size: 0.95rem; margin-bottom: 4px; }
+    .pc-choice span { font-size: 0.76rem; color: #aab0ba; line-height: 1.4; }
+    .pc-skip { background: none; border: 0; color: #9aa0ab; font: inherit; font-size: 0.76rem; cursor: pointer; text-decoration: underline; margin: 4px auto 0; display: block; }
+    .pc-play-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #454852; border-radius: 10px; background: #1f2125; }
+    .pc-play-row .nm { font-weight: 700; font-size: 0.88rem; }
+    .pc-play-row .sub { font-size: 0.72rem; color: #aab0ba; }
+    .pc-play-row .grow { flex: 1; min-width: 0; }
+    .pc-play-row.yours { border-color: #7d8696; }
+    .pc-tag { font-size: 0.62rem; font-weight: 700; color: #1b1c1f; background: #e8d27a; border-radius: 4px; padding: 1px 5px; margin-left: 6px; }
+
+    /* The notebook: lined paper, a red margin, a spiral down the side and divider tabs. */
+    #pc-notebook { position: fixed; inset: 0; z-index: 61; display: none; align-items: center; justify-content: center;
+      background: rgba(24, 25, 28, 0.6); backdrop-filter: blur(4px); padding: 16px; }
+    #pc-notebook.open { display: flex; }
+    #pc-notebook .book { position: relative; width: min(640px, 100%); height: min(620px, calc(100vh - 40px)); display: flex;
+      background: #6b4422; border-radius: 10px 14px 14px 10px; padding: 10px 10px 10px 26px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.6), inset 0 0 0 2px #4a2d15; }
+    #pc-notebook .book.wide { width: min(1040px, calc(100% - 50px)); height: min(760px, calc(100vh - 40px)); }
+    #pc-notebook .rings { position: absolute; left: 8px; top: 26px; bottom: 26px; display: flex; flex-direction: column; justify-content: space-between; z-index: 2; }
+    #pc-notebook .rings i { display: block; width: 26px; height: 9px; border-radius: 5px; background: linear-gradient(#e6e8ec, #8d929b); box-shadow: 0 1px 0 #2b2d31; }
+    #pc-notebook .paper { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 4px 8px 8px 4px;
+      background-color: #f6efd9; color: #2b2a26;
+      background-image: linear-gradient(90deg, transparent 46px, #e0867c 46px, #e0867c 48px, transparent 48px),
+        repeating-linear-gradient(#f6efd9 0, #f6efd9 27px, #c8d4e6 27px, #c8d4e6 28px);
+      font-family: "Segoe Print", "Bradley Hand", "Marker Felt", Inter, sans-serif; }
+    #pc-notebook .tabs { position: absolute; right: -40px; top: 34px; display: flex; flex-direction: column; gap: 6px; z-index: 1; }
+    #pc-notebook .tab { width: 44px; height: 84px; border: 0; border-radius: 0 8px 8px 0; cursor: pointer; writing-mode: vertical-rl;
+      font: 700 0.74rem Inter, sans-serif; color: #2b2a26; padding: 0; box-shadow: 2px 2px 0 rgba(0,0,0,0.25); opacity: 0.82; }
+    #pc-notebook .tab.on { opacity: 1; transform: translateX(4px); }
+    #pc-notebook .tab[data-tab=inventory] { background: #f2c94c; }
+    #pc-notebook .tab[data-tab=stats] { background: #8fd18a; }
+    #pc-notebook .tab[data-tab=quests] { background: #8cc2f0; }
+    #pc-notebook .tab[data-tab=map] { background: #e8a0c8; }
+    #pc-notebook .head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px 60px; }
+    #pc-notebook .head h2 { margin: 0; font-size: 1.3rem; flex: 1; }
+    #pc-notebook .head .close { border: 0; background: none; font-size: 1.5rem; cursor: pointer; color: #6b6458; line-height: 1; }
+    #pc-notebook .body { flex: 1; overflow-y: auto; padding: 4px 22px 22px 60px; line-height: 28px; font-size: 0.95rem; }
+    #pc-notebook .sec { font-weight: 700; font-size: 1.02rem; margin-top: 14px; color: #3a3326; }
+    #pc-notebook .line { display: flex; justify-content: space-between; gap: 12px; border-bottom: 0; }
+    #pc-notebook .line .k { color: #5c564b; text-transform: capitalize; }
+    #pc-notebook .line .v { font-weight: 700; text-align: right; }
+    #pc-notebook .muted { color: #8a8273; }
+    #pc-notebook .pips { display: inline-flex; gap: 2px; vertical-align: middle; }
+    #pc-notebook .pips i { width: 7px; height: 12px; background: #d9cfb6; border-radius: 1px; }
+    #pc-notebook .pips i.f { background: #4f8f4a; }
+    #pc-notebook .quest { display: flex; gap: 10px; align-items: flex-start; padding: 2px 0; }
+    #pc-notebook .box { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 5px; border: 2px solid #3a3326; border-radius: 3px; display: grid; place-items: center; font: 800 14px Inter, sans-serif; color: #2f7d32; }
+    #pc-notebook .quest.done .t { text-decoration: line-through; color: #8a8273; }
+    #pc-notebook .quest .t { font-weight: 700; }
+    #pc-notebook .quest .d { font-size: 0.86rem; color: #5c564b; line-height: 22px; }
+    #pc-notebook .quest .r { font-size: 0.76rem; color: #6b6458; line-height: 20px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    #pc-notebook .qbar { display: inline-block; width: 90px; height: 7px; border: 1px solid #3a3326; border-radius: 3px; vertical-align: middle; overflow: hidden; }
+    #pc-notebook .qbar i { display: block; height: 100%; background: #4f8f4a; }
+    #pc-notebook .item { display: flex; justify-content: space-between; gap: 10px; }
+    #pc-notebook .rar { font: 700 0.62rem Inter, sans-serif; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; margin-right: 6px; color: #fff; }
+    #pc-notebook .rar.common { background: #8a8f9a; } #pc-notebook .rar.uncommon { background: #3f9a4a; }
+    #pc-notebook .rar.epic { background: #8a4ad0; } #pc-notebook .rar.legendary { background: #d08a1e; }
+    #pc-notebook .purse { display: flex; gap: 22px; margin-top: 8px; }
+    #pc-notebook .purse span { display: inline-flex; align-items: center; gap: 6px; }
+    #pc-notebook .slots { display: grid; gap: 6px; margin: 6px 0 4px; }
+    #pc-notebook .slots.gear { grid-template-columns: repeat(7, 56px); }
+    #pc-notebook .slots.pack { grid-template-columns: repeat(5, 56px); }
+    #pc-notebook .slot { position: relative; width: 56px; height: 56px; box-sizing: border-box; border-radius: 6px;
+      background: linear-gradient(#8a6a48, #6e5236); border: 2px solid #4a3522;
+      box-shadow: inset 0 3px 6px rgba(0,0,0,0.45), inset 0 -1px 0 rgba(255,235,200,0.18), 0 1px 0 rgba(255,255,255,0.5);
+      display: flex; align-items: center; justify-content: center; line-height: 1; }
+    #pc-notebook .slot.empty { opacity: 0.78; }
+    #pc-notebook .slot.full { cursor: default; outline: none; }
+    #pc-notebook .slot.full:hover, #pc-notebook .slot.full:focus { border-color: #f2d27a; }
+    #pc-notebook .slot.uncommon { box-shadow: inset 0 0 10px #4fd060, 0 0 0 1px #3f9a4a; }
+    #pc-notebook .slot.epic { box-shadow: inset 0 0 10px #b070ff, 0 0 0 1px #8a4ad0; }
+    #pc-notebook .slot.legendary { box-shadow: inset 0 0 12px #ffb52e, 0 0 0 1px #d08a1e; }
+    #pc-notebook .slot img { width: 40px; height: 40px; image-rendering: pixelated; filter: drop-shadow(1px 2px 0 rgba(0,0,0,0.4)); }
+    #pc-notebook .slot .ph { font: 700 1.2rem Inter, sans-serif; color: #f6efd9; }
+    #pc-notebook .slot .qty { position: absolute; right: 3px; bottom: 2px; font: 800 0.72rem Inter, sans-serif; color: #fff;
+      text-shadow: 1px 1px 0 #000, -1px 1px 0 #000, 1px -1px 0 #000, -1px -1px 0 #000; }
+    #pc-notebook .slot .lbl { position: absolute; left: 0; right: 0; bottom: -15px; text-align: center; font: 600 0.6rem Inter, sans-serif; color: #5c564b; white-space: nowrap; }
+    #pc-notebook .slot.empty .lbl { bottom: -15px; }
+    #pc-notebook .slots.gear { margin-bottom: 20px; }
+    #pc-notebook .slot .tip { display: none; position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 5;
+      min-width: 150px; max-width: 220px; background: #2b241b; color: #f6efd9; border: 1px solid #f2d27a; border-radius: 6px; padding: 7px 9px;
+      font: 0.78rem/1.35 Inter, sans-serif; text-align: left; box-shadow: 0 4px 10px rgba(0,0,0,0.4); pointer-events: none; }
+    #pc-notebook .slot .tip b { display: block; font-size: 0.85rem; margin-bottom: 2px; }
+    #pc-notebook .slot .tip .tq { color: #d9c9a6; margin-left: 4px; }
+    #pc-notebook .slot .tip .td { display: block; color: #d9c9a6; margin-top: 3px; }
+    #pc-notebook .slot.full:hover .tip, #pc-notebook .slot.full:focus .tip { display: block; }
+    #pc-notebook .slots.gear .tip { bottom: auto; top: calc(100% + 18px); }
+    #pc-hud .chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+      font: 700 0.74rem Inter, sans-serif; border: 1px solid; white-space: nowrap; }
+    #pc-hud .chip .dot { width: 8px; height: 8px; border-radius: 50%; }
+    #pc-hud .chip.off { background: #3a2224; border-color: #a5484a; color: #ffd6d2; }
+    #pc-hud .chip.off .dot { background: #ff5a4f; box-shadow: 0 0 0 3px rgba(255, 90, 79, 0.25); animation: pcPulse 1.6s ease infinite; }
+    #pc-hud .chip.on { background: #1f3324; border-color: #4f8f4a; color: #cdf3c8; }
+    #pc-hud .chip.on .dot { background: #6fd06a; }
+    @keyframes pcPulse { 50% { box-shadow: 0 0 0 6px rgba(255, 90, 79, 0); } }
+    #pc-hud .ibtn { width: 38px; height: 38px; background: #2a2c30; border: 1px solid #61666f; border-radius: 9px; cursor: pointer;
+      display: grid; place-items: center; color: #e6e8ec; padding: 0; }
+    #pc-hud .ibtn:hover { background: #383b41; border-color: #8a8f9a; transform: translateY(-1px); }
+    #pc-hud .ibtn svg { display: block; }
+    #pc-hud-pop { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 46; width: min(480px, calc(100vw - 24px));
+      display: none; background: #2a2c30; border: 1px solid #a5484a; border-radius: 12px; padding: 14px 16px 12px; color: #fafafa;
+      box-shadow: 0 18px 50px rgba(0,0,0,0.6); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    #pc-hud-pop.open { display: block; }
+    #pc-hud-pop::before { content: ""; position: absolute; top: -7px; left: var(--arrow, 50%); width: 12px; height: 12px; background: #2a2c30;
+      border-left: 1px solid #a5484a; border-top: 1px solid #a5484a; transform: translateX(-50%) rotate(45deg); }
+    #pc-hud-pop h3 { margin: 0 0 6px; font-size: 0.95rem; display: flex; align-items: center; gap: 8px; }
+    #pc-hud-pop h3 .dot { width: 9px; height: 9px; border-radius: 50%; background: #ff5a4f; }
+    #pc-hud-pop .pc-note { font-size: 0.8rem; line-height: 1.45; color: #d4d7dd; margin: 6px 0; }
+    #pc-hud-pop .at-copy-box { max-height: 110px; overflow: auto; font-size: 0.72rem; }
+    #pc-notebook .body.map { padding: 0 14px 14px 60px; overflow: hidden; display: flex; }
+    #pc-notebook .body.map iframe { flex: 1; width: 100%; border: 2px solid #3a3326; border-radius: 6px; background: #1c1d20; }
+
+    /* The start screen: a page of its own, in front of everything. */
+    #pc-start { position: fixed; inset: 0; z-index: 80; display: none; align-items: center; justify-content: center; overflow-y: auto;
+      background: #101113; color: #fafafa; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 24px; }
+    #pc-start.open { display: flex; }
+    #pc-start .bg { position: fixed; inset: -20px; background-size: cover; background-position: center; image-rendering: pixelated;
+      filter: blur(3px) saturate(0.9) brightness(0.42); transform: scale(1.04); }
+    #pc-start .shade { position: fixed; inset: 0; background: radial-gradient(ellipse at center, rgba(16,17,19,0.35) 0%, rgba(16,17,19,0.88) 75%); }
+    #pc-start .wrap { position: relative; width: min(560px, 100%); display: flex; flex-direction: column; align-items: center; gap: 18px; margin: auto; }
+    #pc-start .logo { text-align: center; }
+    #pc-start .logo h1 { margin: 0; font-size: 3rem; letter-spacing: 0.02em; font-weight: 900; color: #f6efd9;
+      text-shadow: 0 3px 0 #6b4422, 0 6px 0 #3b2414, 0 14px 30px rgba(0,0,0,0.6); }
+    #pc-start .logo div { margin-top: 10px; color: #c9c2ad; font-size: 0.92rem; }
+    #pc-start .panel { width: 100%; background: rgba(32, 33, 37, 0.94); border: 1px solid #525660; border-radius: 14px; padding: 20px;
+      box-shadow: 0 24px 64px rgba(0,0,0,0.6); display: flex; flex-direction: column; gap: 12px; }
+    #pc-start .panel h2 { margin: 0; font-size: 1.1rem; }
+    #pc-start .big { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 14px 16px; border-radius: 11px;
+      border: 1px solid #525660; background: #1f2125; color: #fafafa; cursor: pointer; font: inherit; }
+    #pc-start .big:hover { border-color: #9aa0ab; background: #26282d; transform: translateY(-1px); }
+    #pc-start .big.primary { background: #f6efd9; color: #2b2a26; border-color: #f6efd9; }
+    #pc-start .big.primary:hover { background: #fff8e4; }
+    #pc-start .big b { display: block; font-size: 1rem; }
+    #pc-start .big span.s { display: block; font-size: 0.78rem; opacity: 0.75; margin-top: 2px; }
+    #pc-start .big .ic { width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; font-weight: 900; font-size: 1.2rem; flex: 0 0 auto; background: #33363d; color: #fafafa; }
+    #pc-start .big.primary .ic { color: #1b1c1f; }
+    #pc-start .races { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    #pc-start .race { padding: 10px 6px; border-radius: 9px; border: 1px solid #454852; background: #1f2125; color: #fafafa; cursor: pointer; font: 700 0.84rem Inter, sans-serif; }
+    #pc-start .race i { display: block; width: 26px; height: 26px; border-radius: 7px; margin: 0 auto 6px; }
+    #pc-start .race.on { border-color: #f6efd9; background: #2c2e33; box-shadow: 0 0 0 2px rgba(246,239,217,0.25); }
+    #pc-start .row { display: flex; gap: 10px; justify-content: space-between; align-items: center; }
+    #pc-start .foot { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
+    #pc-start .watch { background: none; border: 0; color: #a9a394; font: inherit; font-size: 0.8rem; cursor: pointer; text-decoration: underline; }
+    #pc-start .world { font-size: 0.74rem; color: #8f8a7c; text-align: center; }
+    #pc-start .list { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; }
+    /* ── The bar, redwood country: rough-sawn redwood planks, iron nails, carved lettering. ── */
+    #pc-hud {
+      color: #f6e7c8;
+      background-color: #6e321d;
+      background-image:
+        repeating-linear-gradient(90deg, rgba(0,0,0,0) 0 37px, rgba(40,14,6,0.35) 37px 38px, rgba(0,0,0,0) 38px 91px, rgba(40,14,6,0.25) 91px 92px),
+        repeating-linear-gradient(0deg, rgba(255,214,170,0.05) 0 2px, rgba(0,0,0,0) 2px 5px, rgba(30,10,4,0.10) 5px 6px, rgba(0,0,0,0) 6px 9px),
+        linear-gradient(180deg, #8a4527 0%, #74361f 45%, #5c2915 100%);
+      border: 2px solid #2e140a;
+      border-radius: 9px;
+      box-shadow: inset 0 1px 0 rgba(255, 205, 160, 0.28), inset 0 -2px 0 rgba(30, 10, 4, 0.45),
+        0 0 0 1px rgba(255, 220, 180, 0.08), 0 8px 22px rgba(0, 0, 0, 0.55);
+      padding: 6px 14px 6px 16px;
+    }
+    #pc-hud::before, #pc-hud::after {
+      content: ""; position: absolute; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #d9d2c4, #6d665c 60%, #2b2622);
+      box-shadow: 0 1px 0 rgba(255, 220, 180, 0.2);
+    }
+    #pc-hud::before { left: 5px; }
+    #pc-hud::after { right: 5px; }
+    #pc-hud .nm { font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif; font-size: 0.95rem; color: #fbecc8;
+      text-shadow: 0 1px 0 #2e140a, 0 -1px 0 rgba(255, 210, 160, 0.15); letter-spacing: 0.01em; }
+    #pc-hud .lv { color: #e3c79a; font-family: Georgia, "Iowan Old Style", serif; font-style: italic; }
+    #pc-hud .xp .bar { height: 8px; background: #2a1209; border: 1px solid #1c0b04; border-radius: 4px;
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.6), 0 1px 0 rgba(255, 210, 160, 0.15); }
+    #pc-hud .xp .bar i { background: linear-gradient(180deg, #a9c66a 0%, #6f9441 55%, #4f7030 100%); }
+    #pc-hud .xp .t { color: #e3c79a; }
+    #pc-hud .cur { color: #fbecc8; text-shadow: 0 1px 0 #2e140a; }
+    #pc-hud .sep { width: 2px; background: linear-gradient(180deg, rgba(30,10,4,0), rgba(30,10,4,0.75), rgba(30,10,4,0)); box-shadow: 1px 0 0 rgba(255, 210, 160, 0.12); }
+    #pc-hud .face.pic { border: 2px solid #2e140a !important; box-shadow: 0 0 0 1px #b07a4a, inset 0 0 0 1px rgba(0,0,0,0.4); border-radius: 6px; }
+    #pc-hud .face:not(.pic) { border: 2px solid #2e140a; box-shadow: 0 0 0 1px #b07a4a; }
+    #pc-hud .ibtn, #pc-hud .nb-btn {
+      color: #fbecc8; border: 1px solid #2e140a; border-radius: 7px;
+      background: linear-gradient(180deg, #a3603a 0%, #8a4b2b 55%, #723c21 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 215, 170, 0.35), inset 0 -2px 0 rgba(30, 10, 4, 0.35), 0 2px 0 #2e140a;
+    }
+    #pc-hud .ibtn:hover, #pc-hud .nb-btn:hover { background: linear-gradient(180deg, #b56d43 0%, #9a5532 55%, #7f4426 100%); border-color: #2e140a; }
+    #pc-hud .ibtn:active, #pc-hud .nb-btn:active { transform: translateY(1px); box-shadow: inset 0 1px 3px rgba(30,10,4,0.6); }
+    #pc-hud .ibtn.on { background: linear-gradient(180deg, #5c7a36 0%, #4a6629 100%); border-color: #1f2c10; }
+    #pc-hud .chip { font-family: Georgia, "Iowan Old Style", serif; font-weight: 700; letter-spacing: 0.01em; border-radius: 7px;
+      box-shadow: inset 0 1px 0 rgba(255, 215, 170, 0.2), 0 2px 0 #2e140a; }
+    #pc-hud .chip.off { background: linear-gradient(180deg, #8f2e1c, #6e2012); border-color: #2e0e06; color: #ffe3c8; }
+    #pc-hud .chip.off .dot { background: #ffb347; box-shadow: 0 0 0 3px rgba(255, 179, 71, 0.25); }
+    #pc-hud .chip.on { background: linear-gradient(180deg, #56742f, #415a22); border-color: #1f2c10; color: #eaf5d2; }
+    #pc-hud .chip.on .dot { background: #c8f07a; }
+    #pc-hud-pop { background: #3b1f12; border: 2px solid #2e140a; color: #f6e7c8;
+      box-shadow: inset 0 1px 0 rgba(255, 210, 160, 0.15), 0 18px 50px rgba(0,0,0,0.6); }
+    #pc-hud-pop::before { background: #3b1f12; border-left: 2px solid #2e140a; border-top: 2px solid #2e140a; }
+    #pc-hud-pop h3 { font-family: Georgia, "Iowan Old Style", serif; color: #fbecc8; }
+    #pc-hud-pop h3 .dot { background: #ffb347; }
+    #pc-hud-pop .pc-note { color: #e8d6b4; }
+    #pc-hud-pop .at-copy-box { background: #24110a; border-color: #5a2e19; color: #f6e7c8; }
+    #pc-hud-pop .at-btn-sec { background: linear-gradient(180deg, #a3603a, #7a4123); color: #fbecc8; border: 1px solid #2e140a;
+      box-shadow: inset 0 1px 0 rgba(255, 215, 170, 0.3), 0 2px 0 #2e140a; font-family: Georgia, "Iowan Old Style", serif; font-weight: 700; }
+    #pc-hud-pop .at-btn-sec:hover { background: linear-gradient(180deg, #b56d43, #8a4b2b); }
+    /* Centred, and narrow enough to clear the World Chat window in the top-left corner. */
+    #pc-hud { left: 50%; gap: 6px; }
+    #pc-hud .xp { min-width: 100px; }
+    #pc-hud .ibtn { width: 36px; height: 36px; }
+    #pc-hud .nm { max-width: 120px; }
+    #pc-hud .cur { gap: 4px; }
+    #pc-hud-pop { top: 74px; }
+    #pc-hud .ibtn.min { width: 22px; margin-left: -2px; }
+    /* The bar tucked away: a redwood pull-tab hanging from the top edge. */
+    #pc-hud-tab { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 45; display: none;
+      align-items: center; gap: 7px; padding: 5px 12px 6px; cursor: pointer; border: 2px solid #2e140a; border-top: 0;
+      border-radius: 0 0 9px 9px; color: #fbecc8;
+      background: linear-gradient(180deg, #8a4527 0%, #74361f 45%, #5c2915 100%);
+      box-shadow: inset 0 1px 0 rgba(255,205,160,0.28), inset 0 -2px 0 rgba(30,10,4,0.45), 0 6px 16px rgba(0,0,0,0.5);
+      font: 700 0.8rem Georgia, "Iowan Old Style", serif; }
+    #pc-hud-tab.on { display: inline-flex; }
+    #pc-hud-tab:hover { background: linear-gradient(180deg, #9a5532 0%, #7f4426 55%, #66301a 100%); padding-top: 8px; }
+    #pc-hud-tab .lv { font-weight: 400; font-style: italic; color: #e3c79a; }
+    #pc-hud-tab .dot { width: 8px; height: 8px; border-radius: 50%; }
+    #pc-hud-tab .dot.on { background: #c8f07a; }
+    #pc-hud-tab .dot.off { background: #ffb347; }
+    /* The quest being followed: a small redwood board in the top-right corner. */
+    #pc-quest { position: fixed; top: 12px; right: 14px; z-index: 46; width: 230px; display: none; box-sizing: border-box;
+      color: #f6e7c8; padding: 8px 12px 10px; border: 2px solid #2e140a; border-radius: 9px;
+      background-color: #6e321d;
+      background-image: repeating-linear-gradient(0deg, rgba(255,214,170,0.05) 0 2px, rgba(0,0,0,0) 2px 5px, rgba(30,10,4,0.10) 5px 6px, rgba(0,0,0,0) 6px 9px),
+        linear-gradient(180deg, #8a4527 0%, #74361f 45%, #5c2915 100%);
+      box-shadow: inset 0 1px 0 rgba(255,205,160,0.28), inset 0 -2px 0 rgba(30,10,4,0.45), 0 8px 22px rgba(0,0,0,0.55);
+      font: 0.8rem/1.35 Inter, sans-serif; }
+    #pc-quest.on { display: block; animation: pcq-in 0.25s ease-out; }
+    @keyframes pcq-in { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
+    #pc-quest .qh { display: flex; align-items: center; gap: 6px; }
+    #pc-quest .qh .lbl { flex: 1; font: italic 0.74rem Georgia, "Iowan Old Style", serif; color: #e3c79a; letter-spacing: 0.04em; }
+    #pc-quest .qh svg { animation: pcq-bob 1.6s ease-in-out infinite; }
+    @keyframes pcq-bob { 50% { transform: translateY(-2px); } }
+    #pc-quest #q-stop { border: 0; background: none; color: #e3c79a; font-size: 1.15rem; line-height: 1; cursor: pointer; padding: 0 2px; }
+    #pc-quest #q-stop:hover { color: #fff; }
+    #pc-quest .qt { display: block; border: 0; background: none; padding: 0; margin: 3px 0 1px; cursor: pointer; text-align: left;
+      font: 700 1rem Georgia, "Iowan Old Style", serif; color: #fbecc8; text-shadow: 0 1px 0 #2e140a; }
+    #pc-quest .qt:hover { text-decoration: underline; }
+    #pc-quest .qd { color: #ecd9b6; font-size: 0.78rem; }
+    #pc-quest .qp { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 0.72rem; color: #e3c79a; }
+    #pc-quest .qp .bar { flex: 1; height: 7px; background: #2a1209; border: 1px solid #1c0b04; border-radius: 4px; overflow: hidden; }
+    #pc-quest .qp .bar i { display: block; height: 100%; background: linear-gradient(180deg, #a9c66a, #4f7030); }
+    #pc-quest .qf { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+    #pc-quest .qf .where { flex: 1; font-size: 0.74rem; color: #f2c94c; }
+    #pc-quest #q-find { cursor: pointer; color: #fbecc8; border: 1px solid #2e140a; border-radius: 6px; padding: 3px 9px;
+      font: 700 0.74rem Georgia, "Iowan Old Style", serif;
+      background: linear-gradient(180deg, #a3603a 0%, #8a4b2b 55%, #723c21 100%);
+      box-shadow: inset 0 1px 0 rgba(255,215,170,0.35), 0 2px 0 #2e140a; }
+    #pc-quest #q-find:hover { background: linear-gradient(180deg, #b56d43 0%, #9a5532 55%, #7f4426 100%); }
+    #pc-notebook .quest .qmain { flex: 1; }
+    #pc-notebook .quest .follow { flex: none; align-self: center; cursor: pointer; border: 1px solid #8a7a5c; border-radius: 6px; padding: 3px 10px;
+      background: #fffaf0; color: #4a3a22; font: 700 0.72rem Inter, sans-serif; box-shadow: 0 1px 0 rgba(0,0,0,0.15); white-space: nowrap; }
+    #pc-notebook .quest .follow:hover { background: #fff1c9; border-color: #b08a3a; }
+    #pc-notebook .quest .follow.on { background: #f2c94c; border-color: #8a6410; color: #3a2a08; display: inline-flex; align-items: center; gap: 4px; }
+    #pc-notebook .quest.following { background: rgba(242, 201, 76, 0.18); border-radius: 6px; margin: 0 -6px; padding: 2px 6px; }
+    .pc-toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 70; background: #f6efd9; color: #2b2a26;
+      border: 2px solid #6b4422; border-radius: 10px; padding: 10px 16px; font: 600 0.85rem Inter, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+      animation: pcToast 4.2s ease forwards; pointer-events: none; }
+    @keyframes pcToast { 0% { opacity: 0; transform: translate(-50%, -8px); } 8%, 85% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+    @media (max-width: 640px) {
+      #pc-hud {
+        max-width: calc(100vw - 16px);
+        overflow-x: auto;
+        gap: 8px;
+        padding: 5px 7px;
+      }
+      #pc-notebook .book,
+      #pc-notebook .book.wide {
+        width: calc(100vw - 16px);
+        height: min(86dvh, 620px);
+      }
+    }
+  `;
+  document.head.appendChild(nbStyle);
+
+  const hud = document.createElement("div");
+  hud.id = "pc-hud";
+  document.body.appendChild(hud);
+  const hudTab = document.createElement("button");
+  hudTab.id = "pc-hud-tab";
+  hudTab.setAttribute("aria-label", "Show the bar");
+  document.body.appendChild(hudTab);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+    hudTab.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    hudTab.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
+  hudTab.addEventListener("click", () => setHudMin(false));
+  const notebook = document.createElement("div");
+  notebook.id = "pc-notebook";
+  notebook.setAttribute("role", "dialog");
+  notebook.setAttribute("aria-modal", "true");
+  document.body.appendChild(notebook);
+  for (const el of [hud, notebook]) {
+    for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+      el.addEventListener(ev, (e) => e.stopPropagation());
+    }
+    for (const ev of ["touchstart", "touchmove", "touchend"]) {
+      el.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+    }
+  }
+
+  const RACE_COLOR = { Human: "#e8c27a", Elf: "#9fe0a0", Dwarf: "#e0a070", Orc: "#a8c860" };
+  const sheetUrl = (a) => `${apiBase}/api/worlds/${encodeURIComponent(a.world)}/my-characters/${encodeURIComponent(a.id)}`;
+
+  function setActive(c, world) {
+    active = c ? { id: c.id, name: c.name, world: world || getCurrentServerId() } : null;
+    try {
+      if (active) localStorage.setItem(ACTIVE_KEY, JSON.stringify(active));
+      else localStorage.removeItem(ACTIVE_KEY);
+    } catch {}
+    activeSheet = c && c.level != null ? c : null;
+    questsSeen = null;
+    portraitBroken = "";
+    renderHud();
+    refreshActive();
+  }
+
+  // ── The quest being followed: a card under the bar's right end, and the marker in the world ──
+  const questCard = document.createElement("div");
+  questCard.id = "pc-quest";
+  document.body.appendChild(questCard);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+    questCard.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    questCard.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
+  questCard.addEventListener("click", (e) => {
+    const t = e.target.closest && e.target.closest("button");
+    if (!t) return;
+    if (t.id === "q-find") window.__wbQuestFocus = true;
+    else if (t.id === "q-stop") trackQuest(null);
+    else if (t.id === "q-open") openNotebook("quests");
+  });
+
+  function followedQuest() {
+    const c = activeSheet;
+    if (!active || watching || !c || !c.active_quest) return null;
+    return (c.quests || []).find((q) => q.id === c.active_quest && !q.done) || null;
+  }
+
+  // Tells the game what to mark: the character's head, and the quest's spot when the
+  // character's own town is the world on screen.
+  function syncQuestWorld() {
+    const q = followedQuest();
+    if (!q) { window.__wbQuest = null; return; }
+    const here = (window.__wbCurrentServerId || getCurrentServerId() || "").toLowerCase();
+    const home = String(active.world || "").toLowerCase();
+    const t = here === home ? q.target : null;
+    window.__wbQuest = { who: activeSheet.name, tx: t ? Number(t.x) : null, ty: t ? Number(t.y) : null, top: t ? Number(t.top ?? t.y) : null };
+  }
+
+  function renderQuestCard() {
+    syncQuestWorld();
+    const q = followedQuest();
+    const show = !!q && !document.getElementById("pc-start")?.classList.contains("open");
+    questCard.classList.toggle("on", show);
+    if (!show) { questCard.__key = ""; return; }
+    const here = (window.__wbCurrentServerId || getCurrentServerId() || "").toLowerCase();
+    const away = here !== String(active.world || "").toLowerCase();
+    const key = JSON.stringify([q.id, q.have, q.need, q.target && q.target.name, away]);
+    if (questCard.__key === key) return;
+    questCard.__key = key;
+    const pct = Math.round((100 * (q.have || 0)) / Math.max(1, q.need || 1));
+    const where = away ? "Back in town" : q.target ? escapeHtml(q.target.name) : "";
+    questCard.innerHTML = `
+      <div class="qh">${ICON_PIN(16)}<span class="lbl">Following</span><button id="q-stop" title="Stop following">×</button></div>
+      <button id="q-open" class="qt" title="Open your quests">${escapeHtml(q.title)}</button>
+      <div class="qd">${escapeHtml(q.detail)}</div>
+      <div class="qp"><span class="bar"><i style="width:${pct}%"></i></span><span>${fmt(q.have)} / ${fmt(q.need)}</span></div>
+      ${q.target || away ? `<div class="qf"><span class="where">${where}</span>${away ? "" : `<button id="q-find">Find it</button>`}</div>` : ""}`;
+  }
+  setInterval(renderQuestCard, 1000);
+
+  async function trackQuest(id) {
+    if (!active) return;
+    try {
+      const res = await fetch(`${sheetUrl(active)}/quest`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ quest: id }),
+      });
+      if (!res.ok) throw new Error((await res.text()) || "Couldn't follow that quest");
+      if (activeSheet) activeSheet = { ...activeSheet, active_quest: id };
+      renderQuestCard();
+      if (notebook.classList.contains("open")) renderNotebook();
+      if (id) {
+        const q = followedQuest();
+        closeNotebook();
+        if (q && q.target) window.__wbQuestFocus = true;
+        toast(`Following: ${q ? q.title : "quest"}`);
+      }
+      refreshActive();
+    } catch (e) {
+      toast(String(e.message || e));
+    }
+  }
+
+  const hudPop = document.createElement("div");
+  hudPop.id = "pc-hud-pop";
+  document.body.appendChild(hudPop);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+    hudPop.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    hudPop.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
+  const popShownFor = new Set();
+
+  function setHudMin(v) {
+    hudMin = !!v;
+    try { localStorage.setItem("wb-hud-min", hudMin ? "1" : "0"); } catch {}
+    if (hudMin) closeConnectPop();
+    hud.__key = "";
+    renderHud();
+  }
+
+  function renderHudTab(c, online) {
+    const key = JSON.stringify([c.name, c.level, online]);
+    if (hudTab.__key !== key) {
+      hudTab.__key = key;
+      hudTab.innerHTML = `<span class="dot ${online ? "on" : "off"}"></span><span class="nm">${escapeHtml(c.name)}</span><span class="lv">Lv ${fmt(c.level)}</span>${ICON_CHEVRON_DOWN}`;
+      hudTab.title = "Show the bar";
+    }
+    hudTab.classList.add("on");
+  }
+
+  function renderHud() {
+    renderQuestCard();
+    if (!active || watching) { hud.classList.remove("on"); hudTab.classList.remove("on"); closeConnectPop(); return; }
+    if (hudMin) {
+      const c0 = activeSheet || { name: active.name, level: 1 };
+      hud.classList.remove("on");
+      renderHudTab(c0, !!(activeSheet && activeSheet.ai_online));
+      return;
+    }
+    hudTab.classList.remove("on");
+    const c = activeSheet || { name: active.name, race: "", level: 1, level_progress: 0, level_needs: 100, gold: 0, gems: 0 };
+    const pct = Math.round((100 * (c.level_progress || 0)) / Math.max(1, c.level_needs || 100));
+    const left = Math.max(0, (c.level_needs || 100) - (c.level_progress || 0));
+    const online = !!(activeSheet && activeSheet.ai_online);
+    const known = !!activeSheet;
+    // Redraw only when something the bar shows has changed, so a click on it is never lost.
+    const key = JSON.stringify([c.name, c.race, c.level, c.level_progress, c.level_needs, c.experience, c.gold, c.gems, known, online, c.portrait_at || "", portraitBroken, chatOpen]);
+    if (hud.__key === key && hud.classList.contains("on")) return;
+    hud.__key = key;
+    hud.innerHTML = `
+      <span class="who">
+        ${known && portraitBroken !== portraitUrl(c)
+          ? `<button class="face pic" id="hud-face" title="Retake ${escapeHtml(c.name)}'s snapshot"><img alt="${escapeHtml(c.name)}" src="${escapeHtml(portraitUrl(c))}"><span class="cam">${ICON_CAMERA}</span></button>`
+          : `<button class="face" id="hud-face" title="Take ${escapeHtml(c.name)}'s snapshot" style="background:${RACE_COLOR[c.race] || "#c2c6ce"}">${escapeHtml((c.name || "?").charAt(0).toUpperCase())}<span class="cam">${ICON_CAMERA}</span></button>`}
+        <span><div class="nm">${escapeHtml(c.name)}</div><div class="lv">Level ${fmt(c.level)}${c.race ? ` · ${escapeHtml(c.race)}` : ""}</div></span>
+      </span>
+      <div class="xp" title="${fmt(c.experience)} experience in all">
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div class="t">${fmt(c.level_progress)} / ${fmt(c.level_needs)} XP · ${fmt(left)} to level ${fmt((c.level || 1) + 1)}</div>
+      </div>
+      <span class="sep"></span>
+      <span class="cur" title="Coins">${ICON_COIN(22)} ${fmt(c.gold)}</span>
+      <span class="cur" title="Gems">${ICON_GEM(22)} ${fmt(c.gems)}</span>
+      <span class="sep"></span>
+      ${known ? (online
+        ? `<button class="chip on" id="hud-status" title="An AI is playing ${escapeHtml(c.name)}"><span class="dot"></span>AI connected</button>`
+        : `<button class="chip off" id="hud-status" title="How to connect an AI"><span class="dot"></span>Not connected</button>`) : ""}
+      <button class="nb-btn" id="hud-nb" title="Notebook: inventory, stats, quests and map" aria-label="Open notebook">${ICON_NOTEBOOK(30)}</button>
+      <button class="ibtn ${chatOpen ? "on" : ""}" id="hud-chat" title="${chatOpen ? "Close" : "Open"} the world chat" aria-label="World chat" aria-pressed="${chatOpen}">${ICON_WORLD_CHAT}</button>
+      <button class="ibtn" id="hud-talk" title="Talk to ${escapeHtml(c.name)}" aria-label="Talk">${ICON_TALK}</button>
+      <button class="ibtn" id="hud-exit" title="Exit to the main screen" aria-label="Exit to the main screen">${ICON_EXIT}</button>
+      <button class="ibtn min" id="hud-min" title="Hide the bar" aria-label="Hide the bar">${ICON_CHEVRON_UP}</button>`;
+    hud.classList.add("on");
+    hud.querySelector("#hud-min").addEventListener("click", () => setHudMin(true));
+    hud.querySelector("#hud-nb").addEventListener("click", () => { closeConnectPop(); openNotebook(); });
+    hud.querySelector("#hud-talk").addEventListener("click", () => {
+      closeConnectPop();
+      if (activeSheet) openTalk(activeSheet);
+    });
+    hud.querySelector("#hud-exit").addEventListener("click", () => exitToStart());
+    hud.querySelector("#hud-face").addEventListener("click", () => retakeSnapshot());
+    const pic = hud.querySelector("#hud-face img");
+    if (pic) pic.addEventListener("error", () => {
+      // Not in the world to be pictured yet: show the initial until a snapshot can be taken.
+      portraitBroken = pic.getAttribute("src");
+      hud.__key = "";
+      renderHud();
+    }, { once: true });
+    hud.querySelector("#hud-chat").addEventListener("click", () => {
+      chatOpen = !chatOpen;
+      try { localStorage.setItem("wb-chat-open", chatOpen ? "1" : "0"); } catch {}
+      sendChat(chatOpen);
+      renderHud();
+    });
+    hud.querySelector("#hud-status")?.addEventListener("click", () => {
+      if (online) { if (activeSheet) openTalk(activeSheet); return; }
+      if (hudPop.classList.contains("open")) closeConnectPop(); else openConnectPop();
+    });
+    if (hudPop.classList.contains("open")) {
+      if (online) closeConnectPop(); else placeConnectPop();
+    }
+  }
+
+  // The pop-up under the bar: this character has no AI, and here's how to connect one.
+  function placeConnectPop() {
+    const chip = hud.querySelector("#hud-status");
+    if (!chip) return;
+    const r = chip.getBoundingClientRect();
+    const w = hudPop.offsetWidth || 480;
+    const leftPx = Math.max(12, Math.min(window.innerWidth - w - 12, r.left + r.width / 2 - w / 2));
+    hudPop.style.left = `${leftPx}px`;
+    hudPop.style.transform = "none";
+    hudPop.style.setProperty("--arrow", `${r.left + r.width / 2 - leftPx}px`);
+  }
+  function openConnectPop() {
+    if (!active || !activeSheet || hudMin) return;
+    const c = activeSheet;
+    let token = null;
+    try { token = localStorage.getItem(tokenKey(c.id)); } catch {}
+    hudPop.innerHTML = `
+      <h3><span class="dot"></span>${escapeHtml(c.name)} isn't connected to an AI</h3>
+      <div class="pc-note">Until an AI is connected, ${escapeHtml(c.name)} stands still: they won't walk, talk or work on quests.</div>
+      ${token ? connectHtml(token, c) : `<div class="pc-note">The token that lets an AI play ${escapeHtml(c.name)} was saved in the browser that created them, so it isn't here. Open the game in that browser to connect one, or go back to the main screen and create a new character here.</div>`}
+      <div class="at-btn-row"><button class="at-btn-sec" id="pop-close">Got it</button></div>`;
+    hudPop.classList.add("open");
+    wireCopy(hudPop);
+    hudPop.querySelector("#pop-close").addEventListener("click", closeConnectPop);
+    placeConnectPop();
+  }
+  function closeConnectPop() { hudPop.classList.remove("open"); }
+  window.addEventListener("resize", () => { if (hudPop.classList.contains("open")) placeConnectPop(); });
+
+  function toast(text) {
+    const t = document.createElement("div");
+    t.className = "pc-toast";
+    t.textContent = text;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 4400);
+  }
+
+  // The picture in the bar is a snapshot saved with the character: taken the first time it's
+  // needed, then the same until you retake it (click it). Its address carries when it was taken,
+  // so a retake shows at once and nothing else ever changes it.
+  const portraitUrl = (c) => STANDALONE ? ((c && c.portrait_url) || "data:,") :
+    `${apiBase}/api/worlds/${encodeURIComponent(active.world)}/my-characters/${encodeURIComponent(active.id)}/portrait.png?v=${encodeURIComponent((c && c.portrait_at) || "first")}`;
+  let portraitBroken = "";
+  let snapping = false;
+
+  async function retakeSnapshot() {
+    if (!active || snapping) return;
+    snapping = true;
+    const face = hud.querySelector(".face");
+    face?.classList.add("snapping");
+    try {
+      const res = await fetch(`${apiBase}/api/worlds/${encodeURIComponent(active.world)}/my-characters/${encodeURIComponent(active.id)}/portrait.png`, { method: "POST" });
+      if (!res.ok) throw new Error((await res.text()) || "Couldn't take the snapshot");
+      const { portrait_at } = await res.json();
+      if (activeSheet) activeSheet.portrait_at = portrait_at;
+      portraitBroken = "";
+      hud.__key = "";
+      renderHud();
+      const fresh = hud.querySelector(".face");
+      fresh?.classList.add("flash");
+      setTimeout(() => fresh?.classList.remove("flash"), 500);
+    } catch (e) {
+      toast(String(e.message || e));
+    } finally {
+      snapping = false;
+      hud.querySelector(".face")?.classList.remove("snapping");
+    }
+  }
+
+  async function refreshActive() {
+    if (!active) return;
+    try {
+      const res = await fetch(sheetUrl(active));
+      if (res.status === 404) { setActive(null); return; }
+      if (!res.ok) return;
+      const c = (await res.json()).character;
+      const nowDone = new Set((c.quests || []).filter((q) => q.done).map((q) => q.id));
+      if (questsSeen) {
+        for (const q of c.quests || []) {
+          if (q.done && !questsSeen.has(q.id)) {
+            const r = q.reward || {};
+            const bits = [r.xp ? `+${r.xp} XP` : "", r.coins ? `+${r.coins} coins` : "", r.gems ? `+${r.gems} gems` : ""].filter(Boolean).join(", ");
+            toast(`Quest complete: ${q.title}${bits ? ` (${bits})` : ""}`);
+          }
+        }
+        if (activeSheet && c.level > activeSheet.level) toast(`Level up! ${c.name} is now level ${c.level}`);
+      }
+      questsSeen = nowDone;
+      const changed = JSON.stringify(c) !== JSON.stringify(activeSheet);
+      activeSheet = c;
+      if (!changed) return;
+      renderHud();
+      if (!c.ai_online && !watching && !popShownFor.has(c.id) && !startEl.classList.contains("open")) {
+        popShownFor.add(c.id);
+        openConnectPop();
+      }
+      if (notebook.classList.contains("open")) renderNotebook();
+    } catch {}
+  }
+  setInterval(() => { if (active && document.visibilityState !== "hidden") refreshActive(); }, 5000);
+
+  // ── The notebook ──
+  function openNotebook(tab) {
+    if (!active || watching) { exitToStart(); return; }
+    if (tab) notebookTab = tab;
+    notebook.classList.add("open");
+    renderNotebook();
+    refreshActive();
+  }
+  function closeNotebook() { notebook.classList.remove("open"); }
+  notebook.addEventListener("click", (e) => {
+    if (e.target === notebook) { closeNotebook(); return; }
+    const b = e.target.closest && e.target.closest("[data-track]");
+    if (b) trackQuest(b.getAttribute("data-track") || null);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && notebook.classList.contains("open")) closeNotebook();
+  }, true);
+
+  const line = (k, v) => `<div class="line"><span class="k">${escapeHtml(k)}</span><span class="v">${v}</span></div>`;
+
+  const GEAR_LABELS = { weapon: "Weapon", tool: "Tool", armor: "Armour", offhand: "Off hand", utility: "Utility", consumable: "Food" };
+  const PACK_SLOTS = 20; // 5 x 4, grows a row at a time when more is carried
+
+  function invSlot(it, label) {
+    if (!it || !it.name) {
+      return `<div class="slot empty">${label ? `<span class="lbl">${escapeHtml(label)}</span>` : ""}</div>`;
+    }
+    const rarity = ["common", "uncommon", "epic", "legendary"].includes(it.rarity) ? it.rarity : "";
+    const qty = Number(it.qty) > 1 ? `<span class="qty">${fmt(it.qty)}</span>` : "";
+    const icon = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(it.icon || "")
+      ? `<img src="${it.icon}" alt="">`
+      : `<span class="ph">${escapeHtml(String(it.name).charAt(0).toUpperCase())}</span>`;
+    const tipBits = [`<b>${escapeHtml(it.name)}</b>`];
+    if (it.rarity_label) tipBits.push(`<span class="rar ${rarity || "common"}">${escapeHtml(it.rarity_label)}</span>`);
+    if (Number(it.qty) > 1) tipBits.push(`<span class="tq">x${fmt(it.qty)}</span>`);
+    const desc = it.description ? `<span class="td">${escapeHtml(String(it.description).slice(0, 140))}</span>` : "";
+    return `<div class="slot full ${rarity}" tabindex="0" aria-label="${escapeHtml(it.name)}">
+      ${icon}${qty}${label ? `<span class="lbl">${escapeHtml(label)}</span>` : ""}
+      <span class="tip">${tipBits.join(" ")}${desc}</span></div>`;
+  }
+
+  function inventoryPage(c) {
+    const inv = c.inventory;
+    let out = `<div class="purse"><span>${ICON_COIN(18)} <b>${fmt(c.gold)}</b> coins</span><span>${ICON_GEM(18)} <b>${fmt(c.gems)}</b> gems</span></div>`;
+    if (!inv) {
+      out += `<div class="sec">Pack</div><div class="slots pack">${Array.from({ length: PACK_SLOTS }, () => invSlot(null)).join("")}</div>`;
+      return out + `<div class="muted">${escapeHtml(c.name)} isn't in the world right now, so there's nothing to look through.</div>`;
+    }
+    const gear = inv.gear || Object.entries(inv.equipped || {}).map(([slot, name]) => (name ? { slot, name } : { slot }));
+    const all = inv.pack || [];
+    const inHand = all.find((it) => it.held);
+    const hand = inHand ? { ...inHand, held: false } : null;
+    out += `<div class="sec">Worn and held</div><div class="slots gear">${invSlot(hand, "Hand")}${gear.map((g) => invSlot(g, GEAR_LABELS[g.slot] || g.slot)).join("")}</div>`;
+    const pack = all.filter((it) => it !== inHand);
+    const n = Math.max(PACK_SLOTS, Math.ceil(pack.length / 5) * 5);
+    const cells = [];
+    for (let i = 0; i < n; i++) cells.push(invSlot(pack[i]));
+    out += `<div class="sec">Pack <span class="muted">${fmt(pack.length)} / ${fmt(n)}</span></div><div class="slots pack">${cells.join("")}</div>`;
+    if (!pack.length) out += `<div class="muted">Nothing carried yet. Wood, stone and things you're given land here.</div>`;
+    return out;
+  }
+
+  function statsPage(c) {
+    const left = Math.max(0, (c.level_needs || 100) - (c.level_progress || 0));
+    let out = `<div class="sec">${escapeHtml(c.name)}</div>
+      ${line("Race", escapeHtml(c.race))}
+      ${line("Level", fmt(c.level))}
+      ${line("Experience", `${fmt(c.experience)} <span class="muted">(${fmt(left)} to level ${fmt(c.level + 1)})</span>`)}`;
+    out += `<div class="sec">Attributes</div>`;
+    for (const [k, v] of Object.entries(c.attributes || {})) {
+      const n = Math.max(0, Math.min(20, Number(v) || 0));
+      const pips = Array.from({ length: 20 }, (_, i) => `<i class="${i < n ? "f" : ""}"></i>`).join("");
+      out += line(k, `<span class="pips">${pips}</span> ${escapeHtml(v)}`);
+    }
+    const st = c.stats;
+    out += `<div class="sec">In the world</div>`;
+    if (st) {
+      out += line("Health", `${fmt(st.hp)} / ${fmt(st.max_hp)}`) + line("Attack", escapeHtml(st.attack)) +
+        line("Defence", `${escapeHtml(st.defence_pct)}%`) + line("Speed", escapeHtml(st.speed)) +
+        line("Fights won", fmt(st.kills)) + line("Age", fmt(st.age)) + line("Traits", escapeHtml(st.traits || "none"));
+    } else {
+      out += `<div class="muted">Not in the world right now.</div>`;
+    }
+    if (c.bio) out += `<div class="sec">About</div><div>${escapeHtml(c.bio)}</div>`;
+    return out;
+  }
+
+  function questsPage(c) {
+    const qs = c.quests || [];
+    const open = qs.filter((q) => !q.done), done = qs.filter((q) => q.done);
+    const one = (q) => {
+      const r = q.reward || {};
+      const pct = Math.round((100 * (q.have || 0)) / Math.max(1, q.need || 1));
+      const reward = [
+        r.xp ? `+${fmt(r.xp)} XP` : "",
+        r.coins ? `${ICON_COIN(15)} ${fmt(r.coins)}` : "",
+        r.gems ? `${ICON_GEM(15)} ${fmt(r.gems)}` : "",
+      ].filter(Boolean).join(" &nbsp; ");
+      const on = !q.done && c.active_quest === q.id;
+      const follow = q.done ? "" : on
+        ? `<button class="follow on" data-track="" title="Stop following this quest">${ICON_PIN(13)} Following</button>`
+        : `<button class="follow" data-track="${escapeHtml(q.id)}" title="Follow this quest in the world">Follow</button>`;
+      return `<div class="quest ${q.done ? "done" : ""}${on ? " following" : ""}">
+        <span class="box">${q.done ? "✓" : ""}</span>
+        <div class="qmain"><div class="t">${escapeHtml(q.title)}</div><div class="d">${escapeHtml(q.detail)}</div>
+          <div class="r">${q.done ? "Done" : `<span class="qbar"><i style="width:${pct}%"></i></span> ${fmt(q.have)} / ${fmt(q.need)}`}<span>${reward}</span></div></div>
+        ${follow}
+      </div>`;
+    };
+    let out = `<div class="sec">To do (${open.length})</div>`;
+    out += open.length ? open.map(one).join("") : `<div class="muted">Every quest is done. More are on the way.</div>`;
+    if (done.length) out += `<div class="sec">Done (${done.length})</div>` + done.map(one).join("");
+    if (open.length && !c.active_quest) out = `<div class="muted" style="margin-top:6px">Pick a quest to follow and it's marked in the world.</div>` + out;
+    if (!c.ai_connected) out += `<div class="muted" style="margin-top:10px">Your character only moves when an AI is connected to it: use the "Not connected" button on the bar to connect one.</div>`;
+    return out;
+  }
+
+  function mapPage() {
+    const world = window.__wbCurrentServerId || getCurrentServerId() || "";
+    const api = params.get("api");
+    const base = location.pathname.includes("/worldbox-rs/") ? "/worldbox-rs/" : "/";
+    const src = `${base}map.html?embed=1&world=${encodeURIComponent(world)}${api ? `&api=${encodeURIComponent(api)}` : params.has("standalone") ? "&standalone" : ""}`;
+    return `<iframe title="Map" src="${escapeHtml(src)}"></iframe>`;
+  }
+  const NB_PAGES = { inventory: ["Inventory", inventoryPage], stats: ["Stats", statsPage], quests: ["Quests", questsPage], map: ["Map", mapPage] };
+  window.__wbCloseNotebook = () => closeNotebook();
+
+  // The notebook's cover, rings and tabs are built once; after that only the page is redrawn,
+  // and only when what's on it changes, so a click on a tab is never lost to a refresh.
+  function buildNotebook() {
+    notebook.innerHTML = `
+      <div class="book">
+        <div class="rings">${"<i></i>".repeat(12)}</div>
+        <div class="paper">
+          <div class="head"><h2></h2><button class="close" aria-label="Close notebook">&times;</button></div>
+          <div class="body"></div>
+        </div>
+        <div class="tabs">
+          ${Object.entries(NB_PAGES).map(([k, [t]]) => `<button class="tab" data-tab="${k}">${t}</button>`).join("")}
+        </div>
+      </div>`;
+    notebook.querySelector(".close").addEventListener("click", closeNotebook);
+    notebook.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => {
+      notebookTab = b.getAttribute("data-tab");
+      renderNotebook();
+      notebook.querySelector(".body").scrollTop = 0;
+    }));
+  }
+
+  function renderNotebook() {
+    if (!notebook.querySelector(".book")) buildNotebook();
+    const c = activeSheet;
+    const [title, page] = NB_PAGES[notebookTab] || NB_PAGES.inventory;
+    notebook.querySelector("h2").textContent = title;
+    notebook.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.getAttribute("data-tab") === notebookTab));
+    const html = c || notebookTab === "map" ? page(c) : `<div class="muted">Opening ${escapeHtml(active ? active.name : "")}'s notebook...</div>`;
+    const body = notebook.querySelector(".body");
+    body.classList.toggle("map", notebookTab === "map");
+    notebook.querySelector(".book").classList.toggle("wide", notebookTab === "map");
+    // The coin drawings carry fresh gradient ids each time; leave them out of the "did anything
+    // change?" test, or the page would redraw on every refresh and hover labels would flicker.
+    const same = html.replace(/\bc\d+([rf])\b/g, "c$1");
+    if (body.__html !== same) {
+      body.innerHTML = html;
+      body.__html = same;
+    }
+  }
+
+  // ── The start screen: a page of its own, in front of the game, to make or load a character ──
+  const startEl = document.createElement("div");
+  startEl.id = "pc-start";
+  document.body.appendChild(startEl);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+    startEl.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    startEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
+  let startRace = "Human";
+
+  // The town behind the start screen: its map picture, dimmed and blurred.
+  function townOf(id) {
+    const join = id.lastIndexOf("__");
+    if (join <= 0) return id;
+    return localStorage.getItem(`wb_way_home:${id}`) || id.slice(0, join);
+  }
+  function startShell(inner) {
+    const world = getCurrentServerId() || "";
+    const town = townOf(world);
+    startEl.innerHTML = `
+      <div class="bg" style="background-image:url('${STANDALONE ? ((window.__wbLocalMaps || {})[town] || "") : `${apiBase}/api/worlds/${encodeURIComponent(town)}/map.png`}')"></div>
+      <div class="shade"></div>
+      <div class="wrap">
+        <div class="logo"><h1>WorldBox</h1><div>A small town in the Northern California redwoods</div></div>
+        <div class="panel">${inner}</div>
+        ${world ? `<div class="world">World: ${escapeHtml(world)}</div>` : ""}
+      </div>`;
+    startEl.classList.add("open");
+  }
+
+  function exitToStart() {
+    closeNotebook();
+    closeConnectPop();
+    closePc();
+    try { closeTalk(); } catch {}
+    showStartMenu();
+    renderQuestCard();
+  }
+  async function enterGame(watch) {
+    watching = !!watch;
+    startEl.classList.remove("open");
+    // Watching: the chat is up. Playing: it's opened and closed from the bar.
+    sendChat(watching || !active ? true : chatOpen);
+    renderHud();
+    canvas()?.focus?.();
+    if (watching || !active) return;
+    await refreshActive();
+    if (activeSheet && !activeSheet.ai_online && !popShownFor.has(activeSheet.id)) {
+      popShownFor.add(activeSheet.id);
+      openConnectPop();
+    }
+  }
+  const canvas = () => document.getElementById("bevy-canvas");
+
+  function showStartMenu() {
+    const cont = active
+      ? `<button class="big primary" id="st-continue"><span class="ic" style="background:${RACE_COLOR[activeSheet?.race] || "#e8c27a"}">${escapeHtml(active.name.charAt(0).toUpperCase())}</span>
+           <span><b>Continue as ${escapeHtml(active.name)}</b><span class="s">${activeSheet ? `Level ${fmt(activeSheet.level)} ${escapeHtml(activeSheet.race)} · ${fmt(activeSheet.gold)} coins · ${fmt(activeSheet.gems)} gems` : "Pick up where you left off"}</span></span></button>`
+      : "";
+    startShell(`
+      ${cont}
+      <button class="big" id="st-new"><span class="ic">+</span><span><b>Create a character</b><span class="s">Name them, pick a race and give them a story.</span></span></button>
+      <button class="big" id="st-load"><span class="ic">&#8635;</span><span><b>Load a character</b><span class="s">Play as someone you made before.</span></span></button>
+      <div class="row" style="justify-content:center"><button class="watch" id="st-watch">Just watch the town</button></div>`);
+    startEl.querySelector("#st-continue")?.addEventListener("click", () => enterGame());
+    startEl.querySelector("#st-new").addEventListener("click", showStartCreate);
+    startEl.querySelector("#st-load").addEventListener("click", showStartLoad);
+    startEl.querySelector("#st-watch").addEventListener("click", () => enterGame(true));
+  }
+
+  // Characters live in the town, wherever round it you happen to be.
+  const townPcApi = () => `${apiBase}/api/worlds/${encodeURIComponent(townOf(getCurrentServerId()))}/my-characters`;
+
+  function showStartCreate() {
+    const races = ["Human", "Elf", "Dwarf", "Orc"].map((r) => `
+      <button class="race ${r === startRace ? "on" : ""}" data-race="${r}"><i style="background:${RACE_COLOR[r]}"></i>${r}</button>`).join("");
+    startShell(`
+      <h2>Create a character</h2>
+      <div><label class="pc-label" for="st-name">Name</label><input id="st-name" class="pc-input" maxlength="32" placeholder="e.g. Juniper Hale" autocomplete="off"></div>
+      <div><span class="pc-label">Race</span><div class="races">${races}</div></div>
+      <div><label class="pc-label" for="st-bio">Bio (optional)</label><textarea id="st-bio" class="pc-text" maxlength="240" placeholder="Who they are, where they're from"></textarea></div>
+      <div><label class="pc-label" for="st-pers">Personality (optional)</label><textarea id="st-pers" class="pc-text" maxlength="240" placeholder="How they talk and act"></textarea></div>
+      <div class="pc-err" id="st-err"></div>
+      <div class="foot"><button class="at-btn-sec" id="st-back">Back</button><button class="at-btn" id="st-create">Create and play</button></div>`);
+    const nameEl = startEl.querySelector("#st-name");
+    nameEl.focus();
+    startEl.querySelectorAll("[data-race]").forEach((b) => b.addEventListener("click", () => {
+      startRace = b.getAttribute("data-race");
+      startEl.querySelectorAll("[data-race]").forEach((x) => x.classList.toggle("on", x === b));
+    }));
+    startEl.querySelector("#st-back").addEventListener("click", showStartMenu);
+    const go = async () => {
+      const err = startEl.querySelector("#st-err");
+      const btn = startEl.querySelector("#st-create");
+      const name = nameEl.value.trim();
+      if (!name) { err.textContent = "Give your character a name."; return; }
+      if (!getCurrentServerId()) { err.textContent = "The world is still loading. Try again in a moment."; return; }
+      btn.disabled = true; btn.textContent = "Creating...";
+      try {
+        const res = await fetch(townPcApi(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            race: startRace,
+            bio: startEl.querySelector("#st-bio").value.trim(),
+            personality: startEl.querySelector("#st-pers").value.trim(),
+          }),
+        });
+        if (!res.ok) throw new Error((await res.text()) || `Error ${res.status}`);
+        const data = await res.json();
+        try { localStorage.setItem(tokenKey(data.character.id), data.token); } catch {}
+        setActive(data.character, townOf(getCurrentServerId()));
+        enterGame();
+      } catch (e) {
+        err.textContent = String(e.message || e);
+        btn.disabled = false; btn.textContent = "Create and play";
+      }
+    };
+    startEl.querySelector("#st-create").addEventListener("click", go);
+    nameEl.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  }
+
+  async function showStartLoad() {
+    startShell(`<h2>Load a character</h2><div class="pc-note">Loading...</div>`);
+    let list = [];
+    try {
+      const res = await fetch(townPcApi());
+      if (res.ok) list = (await res.json()).characters || [];
+    } catch {}
+    const yours = (id) => { try { return !!localStorage.getItem(tokenKey(id)); } catch { return false; } };
+    list.sort((a, b) => Number(yours(b.id)) - Number(yours(a.id)));
+    const rows = list.map((c) => `
+      <div class="pc-play-row ${yours(c.id) ? "yours" : ""}">
+        <span class="face" style="width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-weight:800;color:#1b1c1f;background:${RACE_COLOR[c.race] || "#c2c6ce"}">${escapeHtml(c.name.charAt(0).toUpperCase())}</span>
+        <span class="grow"><div class="nm">${escapeHtml(c.name)}${yours(c.id) ? `<span class="pc-tag">Yours</span>` : ""}</div>
+          <div class="sub">${escapeHtml(c.race)} · Level ${fmt(c.level)} · ${fmt(c.gold)} coins · ${fmt(c.gems)} gems</div></span>
+        <button class="at-btn" data-play="${escapeHtml(c.id)}">Play</button>
+      </div>`).join("");
+    startShell(`
+      <h2>Load a character</h2>
+      ${rows ? `<div class="list">${rows}</div>` : `<div class="pc-note">No characters in this world yet. Create one to get started.</div>`}
+      <div class="foot"><button class="at-btn-sec" id="st-back">Back</button><button class="at-btn" id="st-make">Create a character</button></div>`);
+    startEl.querySelector("#st-back").addEventListener("click", showStartMenu);
+    startEl.querySelector("#st-make").addEventListener("click", showStartCreate);
+    startEl.querySelectorAll("[data-play]").forEach((b) => b.addEventListener("click", () => {
+      const c = list.find((x) => x.id === b.getAttribute("data-play"));
+      if (!c) return;
+      setActive(c, townOf(getCurrentServerId()));
+      enterGame();
+      toast(`Playing as ${c.name}`);
+    }));
+  }
+
+  // Show the start screen as soon as we know which world we're in.
+  if (!params.has("nochooser")) {
+    const waitForWorld = setInterval(() => {
+      const creator = document.getElementById("world-creator");
+      const creating = creator && !creator.classList.contains("hidden");
+      if (creating || !getCurrentServerId()) return;
+      clearInterval(waitForWorld);
+      showStartMenu();
+    }, 200);
+  }
+  renderHud();
+  refreshActive();
 
   try {
     const was = JSON.parse(localStorage.getItem("wb-talk-open") || "null");

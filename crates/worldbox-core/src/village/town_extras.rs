@@ -2311,6 +2311,128 @@ pub(super) fn gun_shop_interior() -> String {
     c.encode()
 }
 
+// ---------------------------------------------------------------------------
+// Pioneer Bank (footprint 3): a little granite bank in the old style, a pediment with a clock,
+// a navy frieze with gilt BANK lettering, four white columns, bronze doors under a lit
+// fanlight, tall windows and wide stone steps
+// ---------------------------------------------------------------------------
+pub(super) fn bank_exterior() -> String {
+    // 1 outline 2 granite 3 granite shade 4 column white 5 column shade 6 navy 7 gold
+    // 8 gold dark 9 bronze 10 bronze dark 11 dark glass 12 window glow 13 step 14 step dark
+    // 15 cornice
+    let mut c = Canvas::new(
+        48,
+        48,
+        &[
+            OUTLINE, "#d8d2c4", "#b3ab9a", "#f1ede2", "#c9c2b0", "#2f3e5a", "#e0b13c", "#a87a1c",
+            "#6a4626", "#3e2816", "#2c3438", "#d9a04a", "#a9a294", "#8a8476", "#8d8576",
+        ],
+    );
+    // Pediment: a shallow stone gable, with a round clock in it
+    for row in 0..9isize {
+        let y = 2 + row;
+        let hw = 1 + row * 22 / 8;
+        c.hline(24 - hw, 23 + hw, y, 2);
+        c.set(24 - hw, y, 1);
+        c.set(23 + hw, y, 1);
+    }
+    c.hline(22, 25, 1, 1);
+    for row in 3..9isize {
+        let hw = 1 + row * 22 / 8;
+        c.set(25 - hw, 2 + row, 3);
+    }
+    c.circle(23.5, 6.5, 3.0, 3.0, 1);
+    c.circle(23.5, 6.5, 2.1, 2.1, 4);
+    c.set(23, 5, 1);
+    c.set(23, 6, 1);
+    c.set(24, 6, 1);
+    // Cornice
+    c.rect(1, 11, 46, 2, 1);
+    c.hline(2, 45, 11, 15);
+    // Frieze: a navy board with gilt lettering
+    c.rect(3, 13, 42, 13, 1);
+    c.rect(4, 14, 40, 11, 6);
+    c.hline(4, 43, 14, 8);
+    c.hline(4, 43, 24, 8);
+    let tw = Canvas::text_width_scaled("BANK", 2);
+    c.text_scaled(4 + (40 - tw) / 2, 15, "BANK", 7, 2);
+    // The granite front behind the columns, in courses
+    c.rect(3, 26, 42, 16, 1);
+    c.rect(4, 26, 40, 15, 2);
+    for (i, y) in (29..41isize).step_by(4).enumerate() {
+        c.hline(4, 43, y, 3);
+        let off = if i % 2 == 0 { 0 } else { 4 };
+        for x in ((6 + off)..44isize).step_by(8) {
+            c.vline(x, y + 1, (y + 3).min(40), 3);
+        }
+    }
+    // Tall windows with warm light
+    for x0 in [9isize, 34] {
+        c.rect(x0, 28, 5, 12, 1);
+        c.rect(x0 + 1, 29, 3, 10, 11);
+        c.rect(x0 + 1, 33, 3, 6, 12);
+        c.hline(x0 + 1, x0 + 3, 32, 1);
+    }
+    // Bronze double doors under a lit fanlight
+    c.rect(19, 27, 10, 15, 1);
+    c.rect(20, 28, 8, 3, 12);
+    c.set(20, 28, 1);
+    c.set(27, 28, 1);
+    c.hline(20, 27, 31, 1);
+    c.rect(20, 32, 8, 9, 9);
+    c.vline(23, 32, 40, 10);
+    c.vline(24, 32, 40, 10);
+    c.rect(21, 33, 2, 3, 10);
+    c.rect(25, 33, 2, 3, 10);
+    c.set(22, 37, 7);
+    c.set(25, 37, 7);
+    // Four white columns with capitals and bases
+    for x in [5isize, 15, 30, 40] {
+        c.rect(x - 1, 26, 5, 16, 1);
+        c.rect(x, 28, 3, 12, 4);
+        c.vline(x + 2, 28, 39, 5);
+        c.rect(x - 1, 26, 5, 2, 1);
+        c.hline(x - 1, x + 3, 27, 4);
+        c.hline(x - 1, x + 3, 40, 5);
+    }
+    // Wide stone steps
+    c.rect(1, 41, 46, 6, 1);
+    c.hline(2, 45, 42, 13);
+    c.hline(2, 45, 43, 14);
+    c.hline(1, 46, 44, 13);
+    c.hline(1, 46, 45, 14);
+    // Brass lamps by the door
+    for x in [17isize, 30] {
+        c.set(x, 30, 1);
+        c.set(x, 31, 7);
+        c.set(x, 32, 8);
+    }
+    c.encode()
+}
+
+pub(super) fn bank_interior() -> String {
+    let mut c = make_interior_shell_48(
+        &[
+            "#1c1a1d", "#d8d2c4", "#2f3e5a", "#b3ab9a", "#9a8f7c", "#8f949a", "#e0b13c", "#4a3322",
+            "#6a4626", "#f1ede2",
+        ],
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+    );
+    // Teller counter, the vault door, and a rug
+    c.rect(6, 12, 24, 6, 1);
+    c.rect(7, 13, 22, 4, 9);
+    c.circle(38.0, 16.0, 5.0, 5.0, 1);
+    c.circle(38.0, 16.0, 4.0, 4.0, 6);
+    c.circle(38.0, 16.0, 1.5, 1.5, 7);
+    c.rect(10, 28, 14, 5, 3);
+    c.encode()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2349,6 +2471,8 @@ mod tests {
             town_hall_interior(),
             gun_shop_exterior(),
             gun_shop_interior(),
+            bank_exterior(),
+            bank_interior(),
         ];
         for (i, art) in all.iter().enumerate() {
             let parsed = parse_pixel_art(art, MAX_STRUCT_ART_DIM)

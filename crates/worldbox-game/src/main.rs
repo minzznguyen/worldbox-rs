@@ -1,10 +1,14 @@
 mod ambient;
 mod buildings;
 mod chat;
+mod critters;
 mod dragons;
 mod input;
+mod local;
+mod nephilim;
 mod persist;
 mod pixel_art;
+mod quest;
 mod render;
 mod sprites;
 mod ui;
@@ -92,6 +96,12 @@ pub struct SandboxRes {
     pub pending_camera_focus: bool,
     pub pending_camera_cmd: Option<CameraCommand>,
     pub pending_focus_unit: Option<String>,
+    /// Point the camera here (world units), for the page's quest Find button.
+    pub pending_focus_tile: Option<Vec2>,
+    /// After taking a way off the map: where to meet you in the other world (`"<area>|town"` or
+    /// `"<area>|area"`), when it was asked for and when the other world first showed (seconds),
+    /// and the seed of the world you left (a new seed means the other world is here).
+    pub pending_arrival: Option<((usize, usize), f64, Option<f64>, u64)>,
     pub left_drag_origin: Option<Vec2>,
     pub left_drag_panning: bool,
     pub space_used_for_pan: bool,
@@ -142,6 +152,8 @@ impl Default for SandboxRes {
             pending_camera_focus: true,
             pending_camera_cmd: None,
             pending_focus_unit: None,
+            pending_focus_tile: None,
+            pending_arrival: None,
             left_drag_origin: None,
             left_drag_panning: false,
             space_used_for_pan: false,
@@ -172,6 +184,7 @@ fn main() {
         .init_resource::<SandboxRes>()
         .init_resource::<chat::ChatRes>()
         .init_resource::<persist::PersistRes>()
+        .init_resource::<local::LocalTown>()
         .init_resource::<buildings::CustomStructurePool>()
         .init_resource::<buildings::WorldItemPool>()
         .init_resource::<buildings::WorldFxPool>()
@@ -195,6 +208,9 @@ fn main() {
                 dragons::setup_dragon_sprites,
                 ui::setup_ui,
                 chat::spawn_floating_bubble,
+                quest::setup_quest_marker,
+                critters::setup_critters,
+                nephilim::setup_nephilim,
             )
                 .chain(),
         )
@@ -210,7 +226,10 @@ fn main() {
                     persist::poll_live_agent_sync,
                     input::camera_controls,
                     input::map_pointer_input,
+                    local::local_commands,
                     step_simulation,
+                    local::local_step,
+                    local::local_publish,
                     persist::drive_world_autosave,
                     chat::drive_civilian_chat,
                 )
@@ -230,7 +249,12 @@ fn main() {
                     ambient::animate_world_ambience,
                     buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,
+                    critters::spawn_critters,
+                    critters::animate_critters,
+                    nephilim::sync_crater,
+                    nephilim::animate_nephilim,
                     render::draw_effects_and_gizmos,
+                    quest::sync_quest_marker,
                 )
                     .chain(),
                 (

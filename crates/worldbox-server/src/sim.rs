@@ -14,7 +14,7 @@ use worldbox_core::{
     format_hhmm, validate_and_normalize_routine, ActionTarget, ActiveBehavior, AdhocTask,
     AdhocTaskStatus, AgentAction, AgentActionKind, AgentCharacter, AgentScheduler, AgentStepEvent,
     OfflineAdhocSpec, OfflineAgentSpec, Race, RoutineBlock, RoutineBlockInput, World,
-    WorldGenConfig, WORLD_H, WORLD_W,
+    WORLD_H, WORLD_W,
 };
 
 use crate::db::{AdhocTaskRecord, CharacterRecord, RoutineBlockRecord, Store};
@@ -171,6 +171,12 @@ impl WorldManager {
             }
         });
         mgr
+    }
+
+    /// The world's runtime if it is running now (never starts one).
+    pub async fn running(&self, raw_world_id: &str) -> Option<Arc<WorldRuntime>> {
+        let id = crate::db::normalize_world_id(raw_world_id);
+        self.worlds.read().await.get(&id).cloned()
     }
 
     pub async fn open_world_ids(&self) -> Vec<String> {
@@ -487,7 +493,7 @@ impl WorldRuntime {
                                 world_id, err
                             );
                             (
-                                World::generate_empty_with_config(seed, &WorldGenConfig::classic()),
+                                World::generate_for_world_id(&world_id, seed),
                                 1,
                                 snap.theme_line,
                                 0,
@@ -497,7 +503,7 @@ impl WorldRuntime {
                     }
                 }
                 _ => (
-                    World::generate_empty_with_config(seed, &WorldGenConfig::classic()),
+                    World::generate_for_world_id(&world_id, seed),
                     1,
                     String::new(),
                     0,
@@ -657,7 +663,7 @@ impl WorldRuntime {
         *self.dirty.write().await = false;
     }
 
-    /// Moves the town's own 14 residents (`village::residents`) in: each gets a character owned by
+    /// Moves the town's own 15 residents (`village::residents`) in: each gets a character owned by
     /// `RESIDENT_USER_ID` with their look, bio, and Pacific-time day, and goes inside their
     /// assigned building, which they never leave. Existing saved residents are picked up again
     /// rather than duplicated. A resident whose building isn't in this world stays away.

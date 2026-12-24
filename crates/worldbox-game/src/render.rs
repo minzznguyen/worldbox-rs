@@ -470,7 +470,7 @@ pub fn update_world_texture(
     canvas.force_full_redraw = false;
 }
 
-/// Renders war attack animations, blast rings, selected unit ring, and hover brush ring via GPU Gizmos.
+/// Renders war attack animations, blast rings and the selected unit ring via GPU Gizmos.
 pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gizmos: Gizmos) {
     let world = &sandbox.world;
     let anim_tick = (time.elapsed_secs() * 5.0) as usize;
@@ -682,15 +682,5 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
         }
     }
 
-    // 4. Hover brush preview ring
-    if let Some((hx, hy)) = sandbox.hover_tile {
-        let r_world = (sandbox.brush_radius.max(1) as f32) * tile_world;
-        draw_gizmo_ring(
-            &mut gizmos,
-            tile_to_world(hx as f32 + 0.5, hy as f32 + 0.5),
-            r_world,
-            36,
-            Color::srgba(1.0, 1.0, 1.0, 0.85),
-        );
-    }
+    // No ring round the pointer: the god powers that used the brush are hidden in this town.
 }

@@ -816,6 +816,44 @@ fn harry(step: Step) -> Pic {
     p
 }
 
+fn bill(step: Step) -> Pic {
+    let mut p = Pic::new();
+    let g = geo(Build::Adult);
+    let (hx, hy) = (g.hx, g.hy);
+    let suit = rgb(58, 62, 74);
+    let stripe = rgb(88, 94, 108);
+    let gold = rgb(226, 182, 70);
+    let grey = rgb(176, 176, 172);
+    body(&mut p, &g, step, &Outfit {
+        skin: rgb(236, 198, 166),
+        shade: rgb(206, 162, 130),
+        top: suit,
+        sleeves: Sleeves::Long,
+        legs: Legs::Pants(rgb(50, 54, 64)),
+        shoes: rgb(34, 28, 26),
+    });
+    // A pinstripe three-piece: white collar, red tie, a gold watch chain.
+    for x in [g.tx0 + 1, g.tx1 - 1] {
+        p.col(x, g.ty0 + 1, g.ty1, stripe);
+    }
+    let white = rgb(244, 244, 240);
+    p.row(10, 13, g.ty0, white);
+    p.row(11, 12, g.ty0 + 1, white);
+    let red = rgb(176, 36, 44);
+    p.dots(&[(11, g.ty0 + 1), (12, g.ty0 + 1), (11, g.ty0 + 2), (12, g.ty0 + 2), (11, g.ty0 + 3), (12, g.ty0 + 4)], red);
+    p.dots(&[(9, g.ty0 + 5), (10, g.ty0 + 6), (13, g.ty0 + 6), (14, g.ty0 + 5)], gold);
+    // Neat grey hair at the sides, under a green teller's eyeshade.
+    p.dots(&[(hx, hy + 1), (hx, hy + 2), (hx + 7, hy + 1), (hx + 7, hy + 2), (hx, hy + 3), (hx + 7, hy + 3)], grey);
+    p.row(hx + 1, hx + 6, hy - 1, rgb(70, 160, 96));
+    p.row(hx - 1, hx + 8, hy, rgb(44, 112, 66));
+    p.row(hx, hx + 7, hy + 1, rgb(70, 160, 96));
+    // Little round spectacles and a grey moustache.
+    p.dots(&[(hx + 1, hy + 4), (hx + 3, hy + 4), (hx + 4, hy + 4), (hx + 6, hy + 4)], gold);
+    p.row(hx + 2, hx + 5, hy + 6, grey);
+    p.outline();
+    p
+}
+
 /// A resident's sprite, by index into [`RESIDENTS`].
 pub(crate) fn sprite(idx: usize, step: Step) -> Pic {
     match RESIDENTS[idx].name {
@@ -832,6 +870,7 @@ pub(crate) fn sprite(idx: usize, step: Step) -> Pic {
         "Pastor Pete" => pastor(step),
         "Robert" => robert(step),
         "Lovely Linda" => linda(step),
+        "Banker Bill" => bill(step),
         _ => harry(step),
     }
 }

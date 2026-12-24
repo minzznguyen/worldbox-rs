@@ -1,5 +1,5 @@
-//! The Classic Village's townsfolk: fourteen people who live in the town, each in a place of
-//! their own (the bar, the gun shop, the school, a house...), with a look of their own and a
+//! The Classic Village's townsfolk: fifteen people who live in the town, each in a place of
+//! their own (the bar, the gun shop, the bank, the school, a house...), with a look of their own and a
 //! handful of things they like to say.
 //!
 //! The server moves them into every new Classic Village (they're ordinary agent characters
@@ -50,7 +50,7 @@ pub struct Resident {
     pub to: &'static [(&'static str, &'static str)],
 }
 
-pub const RESIDENTS: [Resident; 14] = [
+pub const RESIDENTS: [Resident; 15] = [
     Resident {
         name: "Rhonda",
         home: "Elementary School",
@@ -368,6 +368,30 @@ pub const RESIDENTS: [Resident; 14] = [
             ("Lovely Linda", "Linda, you're a sweet girl, but that Marx fella couldn't shoot."),
             ("Buck", "No sir. Not till you're older and quit stealin' my jerky."),
             ("Dave", "Dave, my truck runs fine. Only catches fire on Sundays."),
+        ],
+    },
+    Resident {
+        name: "Banker Bill",
+        home: "Pioneer Bank",
+        bio: "Runs the Pioneer Bank, as his father and grandfather did. Knows every account in town to the penny and has never once approved a loan on the first ask.",
+        personality: "Buttoned-up, polite and very careful with money, other people's most of all. Dry humor, loves a good interest rate, and gets nervous when anyone says 'risk'.",
+        wakes: "06:30",
+        sleeps: "21:30",
+        lines: &[
+            "Interest compounds, friend. So does regret.",
+            "The vault's locked. I checked. Then I checked again.",
+            "A penny saved is a penny I can lend back to you at four percent.",
+            "Pioneer Bank: trusted since 1889. Mostly.",
+            "No, we don't do 'crypto'. We do coins. Real ones. In the vault.",
+            "I balanced the books twice this morning. They were already balanced.",
+        ],
+        to: &[
+            (VISITOR, "Welcome to Pioneer Bank. Would you like to open an account? Please say yes."),
+            (VISITOR, "Wipe your feet, please. That's a marble floor."),
+            ("Money Bags Mel", "Mel! Your usual chair by the vault is ready. I dusted it."),
+            ("Pretentious Pete", "Pete, an overdraft is not a lifestyle."),
+            ("Robert", "Robert, a coffee can is not a savings account."),
+            ("Dave", "Dave, I can't take a car with no engine as collateral."),
         ],
     },
 ];
@@ -690,6 +714,7 @@ mod tests {
             ("Buck", "Water Tower"),
             ("Robert", "Old Trailer"),
             ("Pastor Pete", "Community Church"),
+            ("Banker Bill", "Pioneer Bank"),
         ] {
             assert_eq!(in_place(place), [name]);
         }

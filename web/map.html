@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Map</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #1c1d20;
+      color: #e6e8ec;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body { display: flex; flex-direction: column; }
+    header {
+      display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+      padding: 12px 18px; border-bottom: 1px solid #33363d;
+    }
+    h1 { font-size: 1.05rem; margin: 0; font-weight: 700; }
+    .sub { color: #9aa0ab; font-size: 0.82rem; }
+    .spacer { flex: 1; }
+    a.btn {
+      height: 30px; padding: 0 12px; display: inline-flex; align-items: center;
+      border-radius: 8px; background: #2a2c30; color: #fafafa; text-decoration: none;
+      border: 1px solid #61666f; font-size: 0.78rem; font-weight: 700;
+    }
+    a.btn:hover { background: #383b41; border-color: #8a8f9a; }
+    main { flex: 1; min-height: 0; padding: 10px 14px 16px; display: flex; }
+    svg { width: 100%; height: 100%; display: block; }
+    .world { cursor: pointer; }
+    .world image { image-rendering: pixelated; }
+    .world .frame { fill: none; stroke: #4a4e58; stroke-width: 1.2; }
+    .world:hover .frame { stroke: #e8e2cf; stroke-width: 2; }
+    .world.town .frame { stroke: #8a8f9a; }
+    .world.here .frame { stroke: #f2c94c; stroke-width: 2.4; }
+    .label { font-size: 9px; font-weight: 700; fill: #e6e8ec; paint-order: stroke; stroke: #1c1d20; stroke-width: 3px; stroke-linejoin: round; }
+    .label .note { font-weight: 500; fill: #9aa0ab; }
+    .world.here .label { fill: #f2c94c; }
+    .road { fill: none; stroke-linejoin: round; }
+    .label.end { font-weight: 500; fill: #9aa0ab; font-size: 8px; }
+    .zoom { display: inline-flex; gap: 6px; }
+    svg { cursor: grab; touch-action: none; }
+    svg.dragging, svg.dragging .world { cursor: grabbing; }
+    body.embed header { padding: 6px 10px; border-bottom: 0; }
+    body.embed #title, body.embed .sub, body.embed #back { display: none; }
+    body.embed main { padding: 0 6px 6px; }
+    .msg { margin: auto; color: #9aa0ab; font-size: 0.9rem; text-align: center; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="title">Map</h1>
+    <span class="sub" id="sub">The town and the worlds round it, each joined to its neighbours where their roads meet. Click one to go there; scroll to zoom, drag to move.</span>
+    <span class="spacer"></span>
+    <span class="zoom">
+      <a class="btn" id="zoom-out" href="#" title="Zoom out">−</a>
+      <a class="btn" id="zoom-fit" href="#" title="Show the whole map">Fit</a>
+      <a class="btn" id="zoom-in" href="#" title="Zoom in">+</a>
+    </span>
+    <a class="btn" id="back" href="./">Back to the game</a>
+  </header>
+  <main id="main"></main>
+  <script>
+    (function () {
+      const params = new URLSearchParams(location.search);
+      // Inside the game's notebook: no header, and a click moves the game itself.
+      const embed = params.get("embed") === "1";
+      if (embed) document.body.classList.add("embed");
+      const host = (() => { try { return embed && window.parent !== window ? window.parent : null; } catch { return null; } })();
+      // The web version has no server: the game in the page draws each world's map picture,
+      // and the grid of worlds comes from ways.json beside this page.
+      const standalone = !params.get("api") && params.has("standalone");
+      const api = (params.get("api") || (/\.github\.io$/i.test(location.hostname) ? "https://worldbox-server-h2hh.onrender.com" : location.origin)).replace(/\/$/, "");
+      const keepApi = params.get("api") ? `&api=${params.get("api")}` : standalone && params.has("standalone") ? "&standalone" : "";
+      const clean = (raw) =>
+        String(raw || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+      const main = document.getElementById("main");
+      const say = (text) => { main.innerHTML = `<div class="msg">${text}</div>`; };
+
+      const here = clean(params.get("world") || localStorage.getItem("wb_agent_world_id"));
+      if (!here) {
+        say("No town yet. Open the game, go into a town, then use its Map button.");
+        return;
+      }
+
+      fetch(standalone ? "./ways.json" : `${api}/api/ways`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then(draw)
+        .catch((e) => say(`Couldn't load the map (${e.message}). Is the game server running?`));
+
+      function draw(layout) {
+        // The grid of worlds and the ways between them (crates/worldbox-core/src/village/ways.rs).
+        const W = layout.tiles_w, H = layout.tiles_h, R = layout.radius, G = 26;
+        const slugs = new Set(layout.spots.filter((s) => s.slug).map((s) => s.slug));
+        const join = here.lastIndexOf("__");
+        const isArea = join > 0 && slugs.has(here.slice(join + 2));
+        const town = isArea ? localStorage.getItem(`wb_way_home:${here}`) || here.slice(0, join) : here;
+        const idOf = (spot) => (spot.slug ? `${town.slice(0, 48 - 2 - spot.slug.length)}__${spot.slug}` : town);
+        const ox = (col) => col * (W + G), oy = (row) => row * (H + G);
+
+        document.getElementById("title").textContent = `Map of ${town}`;
+        document.getElementById("sub").textContent = `${layout.spots.length} worlds, each joined to its neighbours where their roads meet. Click one to go there; scroll to zoom, drag to move.`;
+        document.title = `Map — ${town}`;
+        document.getElementById("back").href = `./?world=${here}${keepApi}`;
+
+        const NS = "http://www.w3.org/2000/svg";
+        const el = (tag, attrs, parent) => {
+          const e = document.createElementNS(NS, tag);
+          for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+          if (parent) parent.appendChild(e);
+          return e;
+        };
+        main.innerHTML = "";
+        const pad = 70;
+        const full = {
+          x: ox(-R) - pad, y: oy(-R) - pad + 10,
+          w: (2 * R + 1) * W + 2 * R * G + 2 * pad, h: (2 * R + 1) * H + 2 * R * G + 2 * pad - 10,
+        };
+        let view = { ...full };
+        const svg = el("svg", { preserveAspectRatio: "xMidYMid meet" }, main);
+        const setView = () => svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
+        setView();
+
+        // Roads and trails across the gaps, drawn under the worlds so they meet each edge.
+        const road = (d, hw) => {
+          el("path", { d, class: "road", stroke: "#15161a", "stroke-width": 3.6 }, svg);
+          el("path", { d, class: "road", stroke: hw ? "#4a4a4e" : "#b8a076", "stroke-width": 2.2 }, svg);
+          if (hw) el("path", { d, class: "road", stroke: "#e6c24a", "stroke-width": 0.4, "stroke-dasharray": "3 3" }, svg);
+        };
+        for (const w of layout.ways) {
+          const [ac, ar] = w.a, [bc, br] = w.b;
+          if (w.east_west) {
+            const y = oy(ar) + w.along + 1;
+            road(`M ${ox(ac) + W - 1} ${y} H ${ox(bc) + 1}`, w.road);
+          } else {
+            const x = ox(ac) + w.along + 1;
+            road(`M ${x} ${oy(ar) + H - 1} V ${oy(br) + 1}`, w.road);
+          }
+        }
+        // The highway goes on past the last worlds at both ends.
+        const hy = layout.highway_row + 1;
+        road(`M ${ox(-R) + 1} ${hy} H ${ox(-R) - 46}`, true);
+        road(`M ${ox(R) + W - 1} ${hy} H ${ox(R) + W + 46}`, true);
+        el("text", { class: "label end", x: ox(-R) - 8, y: hy - 6, "text-anchor": "end" }, svg).textContent = "← to the coast";
+        el("text", { class: "label end", x: ox(R) + W + 8, y: hy - 6 }, svg).textContent = "to Tahoe →";
+
+        const images = [];
+        let dragged = false;
+        for (const spot of layout.spots) {
+          const id = idOf(spot);
+          const x = ox(spot.col), y = oy(spot.row);
+          const isTown = !spot.slug;
+          const g = el("g", { class: `world${id === here ? " here" : ""}${isTown ? " town" : ""}` }, svg);
+          const img = el("image", { x, y, width: W, height: H }, g);
+          images.push({ img, id, col: spot.col, row: spot.row });
+          el("rect", { class: "frame", x, y, width: W, height: H, rx: 1.5 }, g);
+          const label = el("text", { class: "label", x: x + 3, y: y - 5 }, g);
+          label.textContent = isTown ? `${town} (town)` : spot.name;
+          if (id === here) {
+            const t = el("tspan", { class: "note", dx: 6 }, label);
+            t.textContent = "you are here";
+          }
+          el("title", {}, g).textContent = `Go to ${isTown ? "the town" : spot.name}`;
+          g.addEventListener("click", () => {
+            if (dragged) return;
+            if (!isTown) localStorage.setItem(`wb_way_home:${id}`, town);
+            if (host && typeof host.__wbGoToWorld === "function") {
+              host.__wbGoToWorld(id, isTown ? town : `${spot.name} (${town})`);
+              if (typeof host.__wbCloseNotebook === "function") host.__wbCloseNotebook();
+              return;
+            }
+            (host || window).location.href = `./?world=${id}${keepApi}`;
+          });
+        }
+
+        const refresh = async () => {
+          if (standalone) {
+            // Only the world you're in changes; draw it first, then the rest one at a time.
+            if (!host || typeof host.__wbLocalMap !== "function") return;
+            if (host.__wbLocalMaps) delete host.__wbLocalMaps[here];
+            const me = images.find((i) => i.id === here) || { col: 0, row: 0 };
+            const far = (i) => (i.id === here ? -1 : Math.max(Math.abs(i.col - me.col), Math.abs(i.row - me.row)));
+            const order = [...images].sort((a, b) => far(a) - far(b));
+            for (const { img, id } of order) {
+              if (id !== here && img.getAttribute("href")) continue;
+              const url = await host.__wbLocalMap(id);
+              if (url) img.setAttribute("href", url);
+            }
+            return;
+          }
+          const t = Math.floor(Date.now() / 15000);
+          for (const { img, id } of images) {
+            img.setAttribute("href", `${api}/api/worlds/${encodeURIComponent(id)}/map.png?t=${t}`);
+          }
+        };
+        refresh();
+        setInterval(() => { if (document.visibilityState !== "hidden") refresh(); }, 15000);
+
+        // Zoom (wheel, buttons) and drag to look around.
+        const toUnits = (cx, cy) => {
+          const r = svg.getBoundingClientRect();
+          const s = Math.max(view.w / r.width, view.h / r.height);
+          const left = view.x - (r.width * s - view.w) / 2, top = view.y - (r.height * s - view.h) / 2;
+          return { x: left + (cx - r.left) * s, y: top + (cy - r.top) * s, s };
+        };
+        const zoom = (k, cx, cy) => {
+          const nw = Math.min(full.w * 1.5, Math.max(full.w / 12, view.w * k));
+          k = nw / view.w;
+          const p = cx == null ? { x: view.x + view.w / 2, y: view.y + view.h / 2 } : toUnits(cx, cy);
+          view = { x: p.x - (p.x - view.x) * k, y: p.y - (p.y - view.y) * k, w: view.w * k, h: view.h * k };
+          setView();
+        };
+        svg.addEventListener("wheel", (e) => {
+          e.preventDefault();
+          zoom(Math.exp(e.deltaY * 0.0015), e.clientX, e.clientY);
+        }, { passive: false });
+        let drag = null;
+        svg.addEventListener("pointerdown", (e) => {
+          drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+          dragged = false;
+        });
+        window.addEventListener("pointermove", (e) => {
+          if (!drag) return;
+          const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+          if (!dragged && Math.hypot(dx, dy) < 5) return;
+          dragged = true;
+          svg.classList.add("dragging");
+          const { s } = toUnits(0, 0);
+          view.x = drag.vx - dx * s;
+          view.y = drag.vy - dy * s;
+          setView();
+        });
+        window.addEventListener("pointerup", () => {
+          drag = null;
+          svg.classList.remove("dragging");
+          setTimeout(() => { dragged = false; }, 0);
+        });
+        const btn = (id, fn) => document.getElementById(id).addEventListener("click", (e) => { e.preventDefault(); fn(); });
+        btn("zoom-in", () => zoom(1 / 1.4));
+        btn("zoom-out", () => zoom(1.4));
+        btn("zoom-fit", () => { view = { ...full }; setView(); });
+
+        // Start on where you are and the worlds round it (three across); Fit shows them all.
+        const me = layout.spots.find((s) => idOf(s) === here) || layout.spots.find((s) => !s.slug);
+        if (me) {
+          const rx = ox(me.col) + W / 2, ry = oy(me.row) + H / 2;
+          const w = 3 * W + 2 * G + 40, h = 3 * H + 2 * G + 50;
+          view = { x: rx - w / 2, y: ry - h / 2 - 6, w, h };
+          setView();
+        }
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -951,6 +951,9 @@ pub fn resolve_poi(world: &World, poi: &str, home: (usize, usize)) -> (usize, us
         "gun_shop" | "gun_store" | "guns" | "gunsmith" | "sporting_goods" => {
             find_struct(&["gun"]).unwrap_or_else(|| world.village_square_tile())
         }
+        "bank" | "pioneer_bank" | "the_bank" => {
+            find_struct(&["bank"]).unwrap_or_else(|| world.village_square_tile())
+        }
         "mansion" | "lurve" | "lurve_mansion" => {
             find_struct(&["lurve", "mansion"]).unwrap_or_else(|| world.village_square_tile())
         }

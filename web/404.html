@@ -43,10 +43,13 @@
           worldId = cleanSlug(seg);
         }
       }
+      // Keep ?api= (a local or other game server) through the redirect.
+      const api = new URLSearchParams(window.location.search).get("api");
+      const apiQs = api ? `api=${encodeURIComponent(api)}` : "";
       if (worldId) {
-        window.location.replace(`${basePrefix}?world=${encodeURIComponent(worldId)}`);
+        window.location.replace(`${basePrefix}?world=${encodeURIComponent(worldId)}${apiQs ? "&" + apiQs : ""}`);
       } else {
-        window.location.replace(basePrefix);
+        window.location.replace(`${basePrefix}${apiQs ? "?" + apiQs : ""}`);
       }
     })();
   </script>

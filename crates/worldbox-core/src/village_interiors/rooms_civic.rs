@@ -767,3 +767,123 @@ pub(super) fn build_town_hall(render_pixels: bool) -> HiResRoom {
     potted_plant(&mut r, 76, 44, true);
     r
 }
+
+pub(super) const PIONEER_BANK_SPOTS: [(f32, f32, &str); 5] = [
+    (0.16, 0.30, "Going over the books in the Manager's Office"),
+    (0.50, 0.30, "Counting out cash at the teller windows"),
+    (0.84, 0.30, "Checking the vault door, twice"),
+    (0.24, 0.72, "Waiting by the fire in the lounge"),
+    (0.75, 0.72, "Reading loan papers very slowly"),
+];
+
+/// Pioneer Bank: a marble banking hall with its teller line, the manager's office, the vault,
+/// a waiting lounge by the fire, and the loans & records office.
+pub(super) fn build_pioneer_bank(render_pixels: bool) -> HiResRoom {
+    let mut r = HiResRoom::new(render_pixels);
+    let navy = [47, 62, 90, 255];
+    let brass = [214, 172, 72, 255];
+    let pal = RoomPalette {
+        outline: [26, 28, 34, 255],
+        wall_top: [40, 52, 76, 255],
+        plaster: [226, 220, 204, 255],
+        plaster_hi: [240, 236, 222, 255],
+        wainscot_top: [128, 92, 60, 255],
+        wainscot_mid: [92, 64, 40, 255],
+        wainscot_dk: [56, 38, 24, 255],
+        trim: brass,
+        mat_main: navy,
+        mat_trim: brass,
+    };
+    let walnut = FloorStyle::Hardwood {
+        a: [126, 88, 58, 255],
+        b: [112, 78, 50, 255],
+        grain: [76, 52, 32, 255],
+    };
+    let marble = FloorStyle::CheckeredTile {
+        a: [238, 234, 226, 255],
+        b: [196, 192, 184, 255],
+        grout: [140, 136, 128, 255],
+    };
+    let steel = FloorStyle::StoneTile {
+        base: [128, 132, 138, 255],
+        hi: [156, 160, 166, 255],
+        lo: [98, 102, 108, 255],
+        grout: [70, 74, 80, 255],
+    };
+    let lounge_carpet = FloorStyle::Carpet {
+        main: [118, 36, 44, 255],
+        pattern: [138, 48, 56, 255],
+        accent: brass,
+    };
+
+    r.build_shell(&pal, marble);
+    r.fill_floor(1, 2, 24, 22, walnut); // NW: Manager's Office
+    r.fill_floor(55, 2, 24, 22, steel); // NE: The Vault
+    r.fill_floor(1, 26, 39, 23, lounge_carpet); // SW: Waiting Lounge
+    r.fill_floor(41, 26, 38, 23, walnut); // SE: Loans & Records
+
+    r.draw_h_partition(1, 79, 24, &pal);
+    r.draw_v_partition(25, 2, 24, &pal);
+    r.draw_v_partition(54, 2, 24, &pal);
+    r.draw_v_partition(40, 26, 49, &pal);
+
+    r.carve_v_doorway(25, 11, 5, walnut, &pal);
+    r.carve_v_doorway(54, 11, 5, steel, &pal);
+    r.carve_h_doorway(11, 24, 5, walnut, &pal);
+    r.carve_h_doorway(31, 24, 5, marble, &pal);
+    r.carve_h_doorway(43, 24, 5, marble, &pal);
+    r.carve_h_doorway(63, 24, 5, walnut, &pal);
+    r.carve_v_doorway(40, 35, 5, lounge_carpet, &pal);
+
+    r.north_window(6, 0, 6, [226, 238, 248, 255], [176, 200, 222, 255], pal.wainscot_mid, pal.outline, [214, 232, 250, 30]);
+    r.north_window(30, 0, 6, [226, 238, 248, 255], [176, 200, 222, 255], pal.wainscot_mid, pal.outline, [214, 232, 250, 32]);
+    r.north_window(44, 0, 6, [226, 238, 248, 255], [176, 200, 222, 255], pal.wainscot_mid, pal.outline, [214, 232, 250, 32]);
+    r.room_plaque(37, 0, 6, pal.outline, navy, brass, [246, 226, 150, 255]);
+
+    // NW: Manager's Office
+    bookshelf(&mut r, 3, 4, 6);
+    grandfather_clock(&mut r, 21, 4);
+    office_desk(&mut r, 9, 8, true);
+    armchair(&mut r, 10, 12, navy, [70, 88, 122, 255], [30, 40, 60, 255]);
+    ornate_rug(&mut r, 5, 15, 15, 6, navy, brass, [64, 80, 112, 255], [236, 224, 194, 255]);
+    bookshelf(&mut r, 15, 21, 7);
+    potted_plant(&mut r, 3, 20, true);
+
+    // N-centre: the Banking Hall and its teller line
+    teller_counter(&mut r, 28, 8, 24);
+    grandfather_clock(&mut r, 27, 3);
+    potted_plant(&mut r, 51, 3, true);
+    velvet_rope(&mut r, 30, 13, 8);
+    velvet_rope(&mut r, 42, 13, 8);
+    ornate_rug(&mut r, 31, 17, 17, 5, navy, brass, [60, 76, 108, 255], [236, 224, 194, 255]);
+
+    // NE: The Vault
+    vault_door(&mut r, 62, 0);
+    safe_deposit_wall(&mut r, 69, 3, 9);
+    gold_bar_stack(&mut r, 57, 6);
+    gold_bar_stack(&mut r, 57, 9);
+    gold_bar_stack(&mut r, 71, 9);
+    gold_bar_stack(&mut r, 74, 9);
+    safe_deposit_wall(&mut r, 56, 18, 8);
+    safe_deposit_wall(&mut r, 70, 18, 8);
+
+    // SW: Waiting Lounge
+    fireplace_hearth(&mut r, 14, 24, 6);
+    ornate_rug(&mut r, 8, 30, 18, 11, navy, brass, [64, 80, 112, 255], [236, 224, 194, 255]);
+    sofa_h(&mut r, 13, 33, 8, [118, 36, 44, 255], [150, 56, 64, 255], [80, 22, 28, 255], brass);
+    armchair(&mut r, 6, 33, navy, [70, 88, 122, 255], [30, 40, 60, 255]);
+    armchair(&mut r, 27, 33, navy, [70, 88, 122, 255], [30, 40, 60, 255]);
+    bookshelf(&mut r, 3, 43, 7);
+    potted_plant(&mut r, 35, 28, true);
+    potted_plant(&mut r, 3, 28, true);
+
+    // SE: Loans & Records
+    office_desk(&mut r, 45, 30, true);
+    office_desk(&mut r, 58, 30, true);
+    armchair(&mut r, 46, 33, navy, [70, 88, 122, 255], [30, 40, 60, 255]);
+    armchair(&mut r, 59, 33, navy, [70, 88, 122, 255], [30, 40, 60, 255]);
+    bookshelf(&mut r, 70, 28, 7);
+    locker_bank(&mut r, 44, 42, 10, [118, 124, 132, 255]);
+    potted_plant(&mut r, 75, 44, true);
+    r
+}

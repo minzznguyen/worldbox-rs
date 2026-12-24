@@ -1,4 +1,5 @@
 mod db;
+mod icons;
 mod mcp;
 mod selfie;
 mod sheet;
@@ -174,6 +175,14 @@ fn build_router(state: AppState) -> Router {
             get(player_character_handler),
         )
         .route(
+            "/api/worlds/:world_id/my-characters/:char_id/portrait.png",
+            get(saved_portrait_handler).post(retake_portrait_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/my-characters/:char_id/quest",
+            post(track_quest_handler),
+        )
+        .route(
             "/api/worlds/:world_id/my-characters/:char_id/talk",
             get(get_talk_handler).post(post_talk_handler),
         )
@@ -187,6 +196,8 @@ fn build_router(state: AppState) -> Router {
             get(list_creations_handler).post(create_creation_handler),
         )
         .route("/api/worlds/:world_id/selfie.png", get(selfie_png_handler))
+        .route("/api/worlds/:world_id/map.png", get(world_map_png_handler))
+        .route("/api/ways", get(ways_handler))
         .route("/api/worlds/:world_id/chat", get(list_chat_handler))
         .route("/api/worlds/:world_id/social", get(social_handler))
         .route("/ws/worlds/:world_id", get(ws_world_handler))
@@ -846,6 +857,224 @@ async fn selfie_png_handler(
         HeaderValue::from_static("public, max-age=2"),
     );
     Ok((StatusCode::OK, headers, png_bytes).into_response())
+}
+
+/// Takes a snapshot of a player character as they are right now and saves it with them (it stays
+/// the same until it is retaken). `None` when they aren't in the world to be pictured.
+async fn take_portrait(
+    state: &AppState,
+    wid: &str,
+    mut rec: crate::db::CharacterRecord,
+) -> Result<Option<(Vec<u8>, String)>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(wid, None)
+        .await
+        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let png = {
+        let world = rt.world.read().await;
+        selfie::render_portrait_png(&world, &rec.name).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    };
+    let Some(png) = png else { return Ok(None) };
+    let at = chrono::Utc::now().to_rfc3339();
+    if !rec.appearance.is_object() {
+        rec.appearance = json!({});
+    }
+    rec.appearance["portrait_png"] = json!(worldbox_core::b64_encode(&png));
+    rec.appearance["portrait_at"] = json!(at);
+    state
+        .store
+        .upsert_character(rec)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Some((png, at)))
+}
+
+async fn player_record(
+    state: &AppState,
+    wid: &str,
+    char_id: &str,
+) -> Result<crate::db::CharacterRecord, (StatusCode, String)> {
+    let id = Uuid::parse_str(char_id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid character id".to_string()))?;
+    state
+        .store
+        .get_character(id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .filter(|c| sheet::is_player(&c.user_id) && normalize_world_id(&c.world_id) == wid)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "No such character".to_string()))
+}
+
+fn png_response(png: Vec<u8>) -> Response {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    // The address changes whenever the snapshot is retaken, so it can be kept a long time.
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"));
+    (StatusCode::OK, headers, png).into_response()
+}
+
+/// A player character's saved snapshot for the page's bar; the first time, it's taken now.
+async fn saved_portrait_handler(
+    State(state): State<AppState>,
+    AxumPath((world_id, char_id)): AxumPath<(String, String)>,
+) -> Result<Response, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let rec = player_record(&state, &wid, &char_id).await?;
+    if let Some(png) = rec
+        .appearance
+        .get("portrait_png")
+        .and_then(Value::as_str)
+        .and_then(|b| worldbox_core::b64_decode(b).ok())
+    {
+        return Ok(png_response(png));
+    }
+    match take_portrait(&state, &wid, rec).await? {
+        Some((png, _)) => Ok(png_response(png)),
+        None => Err((StatusCode::NOT_FOUND, "Not in the world to be pictured".to_string())),
+    }
+}
+
+/// Retakes a player character's snapshot from where they are now.
+/// Picks the quest the player follows on screen (or none): {"quest": "<id>" | null}.
+async fn track_quest_handler(
+    State(state): State<AppState>,
+    AxumPath((world_id, char_id)): AxumPath<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let mut rec = player_record(&state, &wid, &char_id).await?;
+    let pick = match body.get("quest") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let id = v.as_str().unwrap_or("");
+            let q = sheet::QUESTS
+                .iter()
+                .find(|q| q.id == id)
+                .ok_or_else(|| (StatusCode::BAD_REQUEST, "No such quest".to_string()))?;
+            Some(q.id)
+        }
+    };
+    let (mut sh, _) = sheet::sheet_of(&rec);
+    if pick.is_some_and(|id| sh.get("quests_done").and_then(|d| d.get(id)).is_some()) {
+        return Err((StatusCode::BAD_REQUEST, "That quest is already done".to_string()));
+    }
+    sh["active_quest"] = json!(pick);
+    if !rec.appearance.is_object() {
+        rec.appearance = json!({});
+    }
+    rec.appearance["sheet"] = sh;
+    state
+        .store
+        .upsert_character(rec)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(json!({ "active_quest": pick })))
+}
+
+async fn retake_portrait_handler(
+    State(state): State<AppState>,
+    AxumPath((world_id, char_id)): AxumPath<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let rec = player_record(&state, &wid, &char_id).await?;
+    match take_portrait(&state, &wid, rec).await? {
+        Some((_, at)) => Ok(Json(json!({ "portrait_at": at }))),
+        None => Err((StatusCode::NOT_FOUND, "They aren't in the world right now, so there's nothing to snap.".to_string())),
+    }
+}
+
+/// The whole world from above, for the map page. Draws the world as it is now if it's running,
+/// else its last saved state, else the world it would start as, without starting it: the map
+/// page shows the town and all five worlds off its edges at once, more than may run together.
+async fn world_map_png_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Response, (StatusCode, String)> {
+    let id = db::normalize_world_id(&world_id);
+    let png_bytes = if let Some(rt) = state.worlds.running(&id).await {
+        let world = rt.world.read().await;
+        selfie::render_world_map_png(&world).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    } else {
+        let saved = state
+            .store
+            .get_world_snapshot(&id)
+            .await
+            .ok()
+            .flatten()
+            .map(|s| s.state_b64)
+            .filter(|b| !b.is_empty());
+        // A world no one has been to yet is always drawn the same, so draw it once.
+        let fresh = saved.is_none();
+        let cached = if fresh { fresh_maps().lock().ok().and_then(|m| m.get(&id).cloned()) } else { None };
+        match cached {
+            Some(bytes) => bytes,
+            None => {
+                let key = id.clone();
+                let bytes = tokio::task::spawn_blocking(move || {
+                    let world = saved
+                        .and_then(|b| worldbox_core::World::from_snapshot_b64_with_speed(&b).ok().map(|(w, _)| w))
+                        .unwrap_or_else(|| {
+                            let seed = db::deterministic_seed(&id).max(1) as u64;
+                            worldbox_core::World::generate_for_world_id(&id, seed)
+                        });
+                    selfie::render_world_map_png(&world)
+                })
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+                if fresh {
+                    if let Ok(mut m) = fresh_maps().lock() {
+                        if m.len() > 400 {
+                            m.clear();
+                        }
+                        m.insert(key, bytes.clone());
+                    }
+                }
+                bytes
+            }
+        }
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=5"));
+    Ok((StatusCode::OK, headers, png_bytes).into_response())
+}
+
+/// Map pictures of worlds no one has been to yet (they never change until someone goes in).
+fn fresh_maps() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>> {
+    static MAPS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> =
+        std::sync::OnceLock::new();
+    MAPS.get_or_init(Default::default)
+}
+
+/// The grid of worlds round a town and the ways between them, for the map page.
+async fn ways_handler() -> Json<Value> {
+    use worldbox_core::village::{highway_row, links, Spot};
+    let spots: Vec<Value> = Spot::all()
+        .into_iter()
+        .map(|s| json!({ "col": s.col, "row": s.row, "slug": s.slug(), "name": s.name() }))
+        .collect();
+    let ways: Vec<Value> = links()
+        .into_iter()
+        .map(|l| {
+            json!({
+                "a": [l.a.col, l.a.row],
+                "b": [l.b.col, l.b.row],
+                "along": l.along,
+                "east_west": l.east_west(),
+                "road": l.road,
+            })
+        })
+        .collect();
+    Json(json!({
+        "tiles_w": worldbox_core::WORLD_W,
+        "tiles_h": worldbox_core::WORLD_H,
+        "radius": worldbox_core::village::ways::GRID_RADIUS,
+        "highway_row": highway_row(),
+        "spots": spots,
+        "ways": ways,
+    }))
 }
 
 async fn list_chat_handler(
@@ -2761,6 +2990,7 @@ async fn create_player_character_handler(
         &state.worlds,
     )
     .await;
+    state.store.forget_agent(&user_id).await;
     let made = resp
         .result
         .as_ref()
@@ -2798,8 +3028,9 @@ async fn create_player_character_handler(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     let unit = rt.unit_of(&rec).await;
+    let places = sheet::places_in(&*rt.world.read().await);
     Ok(Json(json!({
-        "character": sheet::sheet_view(&rec, unit.as_ref(), false),
+        "character": sheet::sheet_view(&rec, unit.as_ref(), false, &places),
         "token": token,
     })))
 }
@@ -2823,8 +3054,9 @@ async fn player_sheets(
         .filter(|c| sheet::is_player(&c.user_id) && only.map_or(true, |id| id == c.id))
         .collect();
     chars.sort_by_key(|c| c.created_at);
+    let places = sheet::places_in(&*rt.world.read().await);
     let mut out = Vec::with_capacity(chars.len());
-    for rec in chars {
+    for mut rec in chars {
         let unit = rt.unit_of(&rec).await;
         let has_day = !state
             .store
@@ -2832,7 +3064,38 @@ async fn player_sheets(
             .await
             .unwrap_or_default()
             .is_empty();
-        out.push(sheet::sheet_view(&rec, unit.as_ref(), has_day));
+        // An AI counts as connected while it is waiting on the talk window, or has used the
+        // character's token in the last minute and a half.
+        let last_seen = state.store.agent_presence(&rec.user_id).await.map(|(at, listening)| {
+            let ago = (chrono::Utc::now() - at).num_seconds().max(0);
+            (ago, listening)
+        });
+        let online = last_seen.map_or(false, |(ago, listening)| listening || ago < 90);
+        let has_day = has_day || online;
+        // Finish any quests the character has done since last time, and pay them out.
+        let (mut sh, fresh) = sheet::sheet_of(&rec);
+        let finished = sheet::advance_quests(&mut sh, unit.as_ref(), has_day, &places);
+        if fresh || !finished.is_empty() {
+            if !rec.appearance.is_object() {
+                rec.appearance = json!({});
+            }
+            rec.appearance["sheet"] = sh;
+            if let Ok(saved) = state.store.upsert_character(rec.clone()).await {
+                rec = saved;
+            }
+        }
+        let mut view = sheet::sheet_view(&rec, unit.as_ref(), has_day, &places);
+        let targets = sheet::quest_targets(&*rt.world.read().await, unit.as_ref(), &places);
+        if let Some(qs) = view.get_mut("quests").and_then(Value::as_array_mut) {
+            for q in qs {
+                if let Some(t) = q.get("id").and_then(Value::as_str).and_then(|id| targets.get(id)) {
+                    q["target"] = t.clone();
+                }
+            }
+        }
+        view["ai_online"] = json!(online);
+        view["ai_last_seen_secs"] = json!(last_seen.map(|(ago, _)| ago));
+        out.push(view);
     }
     Ok(out)
 }

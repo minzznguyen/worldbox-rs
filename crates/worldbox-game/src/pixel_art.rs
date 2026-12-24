@@ -532,6 +532,16 @@ fn draw_terrain_16x16(
                 set(px, cx + 1, cy + 1, [255, 250, 194]);
             }
         }
+        // The crater in Dry Gulch: the game paints the crater picture over these (nephilim.rs);
+        // this is the plain ground under it.
+        TileKind::CraterRim => fill_textured(px, [150, 128, 98], 3),
+        TileKind::CraterFloor => {
+            fill_textured(px, [96, 80, 66], 3);
+            if h % 3 == 0 {
+                rect(px, (h >> 4) % 10, (h >> 8) % 12, 4, 1, [58, 46, 40]);
+            }
+        }
+        TileKind::Abyss => fill_textured(px, [12, 8, 12], 1),
         _ => {}
     }
 }
