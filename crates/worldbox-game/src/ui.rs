@@ -2407,8 +2407,8 @@ pub fn layout_world_chat(
 pub fn scroll_world_chat(
     mut wheel: EventReader<bevy::input::mouse::MouseWheel>,
     mouse: Res<ButtonInput<MouseButton>>,
-    touches: Res<bevy::input::touch::Touches>,
-    panel_q: Query<(&bevy::ui::RelativeCursorPosition, &ComputedNode, &GlobalTransform), With<ChatPanel>>,
+    mut touch_state: ResMut<crate::input::TouchInputState>,
+    panel_q: Query<(&bevy::ui::RelativeCursorPosition, &ComputedNode, &GlobalTransform, &ViewVisibility), With<ChatPanel>>,
     track_q: Query<&bevy::ui::RelativeCursorPosition, With<ChatTrack>>,
     mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), With<ChatScroll>>,
     text_q: Query<&ComputedNode, (With<ChatLogText>, Without<ChatScroll>)>,
@@ -2420,7 +2420,7 @@ pub fn scroll_world_chat(
     mut touch_scroll: Local<Option<(u64, Vec2)>>,
 ) {
     let open = sandbox.show_chat && !sandbox.chat_minimized;
-    let over_panel = sandbox.show_chat && panel_q.iter().any(|(r, _, _)| r.mouse_over());
+    let over_panel = sandbox.show_chat && panel_q.iter().any(|(r, _, _, _)| r.mouse_over());
     let track = track_q.get_single().ok().copied().unwrap_or_default();
 
     let mut touch_dy = 0.0f32;
@@ -2428,8 +2428,7 @@ pub fn scroll_world_chat(
         *touch_scroll = None;
     } else {
         if let Some((tid, last_pos)) = *touch_scroll {
-            if let Some(t) = touches.get_pressed(tid) {
-                let cur_pos = t.position();
+            if let Some(cur_pos) = touch_state.get_active(tid) {
                 if open {
                     touch_dy += cur_pos.y - last_pos.y;
                 }
@@ -2439,9 +2438,11 @@ pub fn scroll_world_chat(
             }
         }
         if touch_scroll.is_none() {
-            for t in touches.iter_just_pressed() {
-                let pos = t.position();
-                let inside_panel = panel_q.iter().any(|(_, computed, gt)| {
+            for (tid, pos) in touch_state.just_pressed.iter().copied() {
+                let inside_panel = panel_q.iter().any(|(_, computed, gt, view_vis)| {
+                    if !view_vis.get() {
+                        return false;
+                    }
                     let k = computed.inverse_scale_factor();
                     let size = computed.size() * k;
                     let center = gt.translation().truncate() * k;
@@ -2452,12 +2453,13 @@ pub fn scroll_world_chat(
                         && pos.y <= center.y + half.y
                 });
                 if inside_panel {
-                    *touch_scroll = Some((t.id(), pos));
+                    *touch_scroll = Some((tid, pos));
                     break;
                 }
             }
         }
     }
+    touch_state.touch_on_chat = touch_scroll.is_some();
 
     if !open || !mouse.pressed(MouseButton::Left) {
         *dragging = false;

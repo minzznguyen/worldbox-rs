@@ -27,10 +27,20 @@ enum TouchGesture {
 
 #[derive(Resource, Default)]
 pub struct TouchInputState {
+    pub active: Vec<(u64, Vec2)>,
+    pub just_pressed: Vec<(u64, Vec2)>,
+    pub ended_this_frame: Vec<(u64, Vec2)>,
+    pub touch_on_chat: bool,
     gesture: TouchGesture,
     pub pending_tap: Option<Vec2>,
     pub touch_active: bool,
     pan_velocity: Vec2,
+}
+
+impl TouchInputState {
+    pub fn get_active(&self, id: u64) -> Option<Vec2> {
+        self.active.iter().find(|(tid, _)| *tid == id).map(|(_, p)| *p)
+    }
 }
 
 /// Asks the page to go through a way off the map to the world at `to` ("" for the town, or an
@@ -53,11 +63,18 @@ export function wb_pop_chat_cmd() {
 export function wb_current_world_id() {
   return (typeof window !== 'undefined' && window.__wbCurrentServerId) ? String(window.__wbCurrentServerId) : '';
 }
+export function wb_pop_touch_event() {
+  if (typeof window === 'undefined' || !Array.isArray(window.__wbTouchEvents) || window.__wbTouchEvents.length === 0) {
+    return '';
+  }
+  return String(window.__wbTouchEvents.shift() || '');
+}
 "#)]
 extern "C" {
     fn wb_take_way_out(to: &str, from_area: bool) -> bool;
     fn wb_current_world_id() -> String;
     fn wb_pop_chat_cmd() -> String;
+    fn wb_pop_touch_event() -> String;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -73,6 +90,85 @@ fn wb_current_world_id() -> String {
 #[cfg(not(target_arch = "wasm32"))]
 fn wb_pop_chat_cmd() -> String {
     String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_touch_event() -> String {
+    String::new()
+}
+
+/// Syncs native DOM touch events (on wasm32, bypassing winit's flaky PointerEvent coalesced
+/// touchmove handling on iOS Safari/WebKit) or Bevy's `Touches` (native) into `TouchInputState`.
+pub fn sync_touch_input(touches: Res<Touches>, mut touch_state: ResMut<TouchInputState>) {
+    touch_state.just_pressed.clear();
+    touch_state.ended_this_frame.clear();
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = &touches;
+        loop {
+            let raw = wb_pop_touch_event();
+            if raw.is_empty() {
+                break;
+            }
+            if raw == "R" {
+                touch_state.active.clear();
+                continue;
+            }
+            let mut parts = raw.split('\t');
+            if let (Some(phase), Some(id_s), Some(x_s), Some(y_s)) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            {
+                if let (Ok(id), Ok(x), Ok(y)) = (id_s.parse::<u64>(), x_s.parse::<f32>(), y_s.parse::<f32>()) {
+                    if !x.is_finite() || !y.is_finite() {
+                        continue;
+                    }
+                    let pos = Vec2::new(x, y);
+                    match phase {
+                        "S" => {
+                            touch_state.just_pressed.push((id, pos));
+                            if let Some((_, existing)) = touch_state.active.iter_mut().find(|(tid, _)| *tid == id) {
+                                *existing = pos;
+                            } else {
+                                touch_state.active.push((id, pos));
+                            }
+                        }
+                        "M" => {
+                            if let Some((_, existing)) = touch_state.active.iter_mut().find(|(tid, _)| *tid == id) {
+                                *existing = pos;
+                            } else {
+                                touch_state.active.push((id, pos));
+                            }
+                        }
+                        "E" => {
+                            touch_state.active.retain(|(tid, _)| *tid != id);
+                            touch_state.ended_this_frame.push((id, pos));
+                        }
+                        "C" => {
+                            touch_state.active.retain(|(tid, _)| *tid != id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        touch_state.active.clear();
+        for t in touches.iter() {
+            touch_state.active.push((t.id(), t.position()));
+        }
+        for t in touches.iter_just_pressed() {
+            touch_state.just_pressed.push((t.id(), t.position()));
+        }
+        for t in touches.iter_just_released() {
+            touch_state.ended_this_frame.push((t.id(), t.position()));
+        }
+    }
+
+    touch_state.touch_active = !touch_state.active.is_empty();
 }
 
 #[inline]
@@ -146,14 +242,13 @@ fn apply_zoom_at_cursor(
 /// (Left-drag in Hand/Inspect/Space+Drag, Right/Middle-drag anytime, 2-finger trackpad scroll,
 /// pinch/Ctrl+scroll/mouse-wheel cursor-anchored zoom, touch 1-finger pan / 2-finger pinch+pan,
 /// +/-/0/H/P/WASD/Arrows).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn camera_controls(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    touches: Res<Touches>,
     windows: Query<&Window>,
-    ui_buttons: Query<&Interaction, With<Button>>,
+    ui_buttons: Query<(&Interaction, &ComputedNode, &GlobalTransform, &ViewVisibility), With<Button>>,
     mut wheel: EventReader<MouseWheel>,
     mut motion: EventReader<MouseMotion>,
     mut sandbox: ResMut<SandboxRes>,
@@ -172,7 +267,22 @@ pub fn camera_controls(
         .unwrap_or(false);
     let over_button = ui_buttons
         .iter()
-        .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
+        .any(|(i, _, _, _)| matches!(i, Interaction::Hovered | Interaction::Pressed));
+    let touch_pos_on_button = |pos: Vec2| -> bool {
+        ui_buttons.iter().any(|(_, computed, gt, view_vis)| {
+            if !view_vis.get() {
+                return false;
+            }
+            let k = computed.inverse_scale_factor();
+            let size = computed.size() * k;
+            let center = gt.translation().truncate() * k;
+            let half = size * 0.5;
+            pos.x >= center.x - half.x
+                && pos.x <= center.x + half.x
+                && pos.y >= center.y - half.y
+                && pos.y <= center.y + half.y
+        })
+    };
 
     // Pressing Escape inside a building exits cleanly back to the outdoor village
     if keys.just_pressed(KeyCode::Escape) && sandbox.selected_home.is_some() {
@@ -489,7 +599,7 @@ pub fn camera_controls(
     // - 1 finger: drag to pan (with gentle inertia on release)
     // - 1 finger short tap: inspect unit / open or exit building
     let dt = time.delta_secs().max(1e-4);
-    let active_touches: Vec<_> = touches.iter().collect();
+    let active_touches = touch_state.active.clone();
     touch_state.touch_active = !active_touches.is_empty();
     if active_touches.len() >= 2 {
         touch_state.pending_tap = None;
@@ -499,19 +609,19 @@ pub fn camera_controls(
 
         let pair = match touch_state.gesture {
             TouchGesture::Pinch { id_a, id_b, prev_dist, prev_mid } => {
-                match (touches.get_pressed(id_a), touches.get_pressed(id_b)) {
-                    (Some(ta), Some(tb)) => Some((ta, tb, Some((prev_dist, prev_mid)))),
+                match (touch_state.get_active(id_a), touch_state.get_active(id_b)) {
+                    (Some(pa), Some(pb)) => Some(((id_a, pa), (id_b, pb), Some((prev_dist, prev_mid)))),
                     _ => None,
                 }
             }
             _ => None,
         };
-        let (ta, tb, prev_opt) = match pair {
+        let ((id_a, pos_a), (id_b, pos_b), prev_opt) = match pair {
             Some(p) => p,
             None => (active_touches[0], active_touches[1], None),
         };
-        let cur_mid = (ta.position() + tb.position()) * 0.5;
-        let cur_dist = ta.position().distance(tb.position()).max(1.0);
+        let cur_mid = (pos_a + pos_b) * 0.5;
+        let cur_dist = pos_a.distance(pos_b).max(1.0);
         if let Some((prev_dist, prev_mid)) = prev_opt {
             // Zoom anchored at previous midpoint BEFORE panning by midpoint delta
             let zoom_mul = (prev_dist / cur_dist).clamp(0.5, 2.0);
@@ -533,15 +643,13 @@ pub fn camera_controls(
             }
         }
         touch_state.gesture = TouchGesture::Pinch {
-            id_a: ta.id(),
-            id_b: tb.id(),
+            id_a,
+            id_b,
             prev_dist: cur_dist,
             prev_mid: cur_mid,
         };
     } else if active_touches.len() == 1 {
-        let t = active_touches[0];
-        let id = t.id();
-        let cur_pos = t.position();
+        let (id, cur_pos) = active_touches[0];
         match touch_state.gesture {
             TouchGesture::Single {
                 id: prev_id,
@@ -586,28 +694,54 @@ pub fn camera_controls(
                 };
             }
             _ => {
-                // Fresh 0 -> 1 press
+                // Fresh 0 -> 1 press: use exact rect hit-testing (never stale hover flags)
                 touch_state.pan_velocity = Vec2::ZERO;
-                let started_on_ui = over_button || sandbox.pointer_over_chat;
+                let start_pos = touch_state
+                    .just_pressed
+                    .iter()
+                    .find(|(tid, _)| *tid == id)
+                    .map(|(_, p)| *p)
+                    .unwrap_or(cur_pos);
+                let started_on_ui = touch_state.touch_on_chat || touch_pos_on_button(start_pos);
+                let moved = cur_pos.distance(start_pos) >= 8.0;
+                if !started_on_ui && cur_pos != start_pos {
+                    let delta = cur_pos - start_pos;
+                    cam_tf.translation.x -= delta.x * proj.scale;
+                    cam_tf.translation.y += delta.y * proj.scale;
+                }
                 touch_state.gesture = TouchGesture::Single {
                     id,
-                    start_pos: cur_pos,
+                    start_pos,
                     last_pos: cur_pos,
-                    moved: false,
+                    moved,
                     started_on_ui,
                 };
             }
         }
     } else {
-        if let TouchGesture::Single {
-            moved: false,
-            started_on_ui: false,
-            last_pos,
-            ..
-        } = touch_state.gesture
-        {
-            touch_state.pending_tap = Some(last_pos);
-            touch_state.pan_velocity = Vec2::ZERO;
+        match touch_state.gesture {
+            TouchGesture::Single {
+                moved: false,
+                started_on_ui: false,
+                last_pos,
+                ..
+            } => {
+                touch_state.pending_tap = Some(last_pos);
+                touch_state.pan_velocity = Vec2::ZERO;
+            }
+            TouchGesture::None if touch_state.just_pressed.len() == 1 => {
+                let (id, start_pos) = touch_state.just_pressed[0];
+                if let Some((_, end_pos)) = touch_state.ended_this_frame.iter().find(|(tid, _)| *tid == id) {
+                    if end_pos.distance(start_pos) < 12.0
+                        && !touch_state.touch_on_chat
+                        && !touch_pos_on_button(start_pos)
+                    {
+                        touch_state.pending_tap = Some(*end_pos);
+                        touch_state.pan_velocity = Vec2::ZERO;
+                    }
+                }
+            }
+            _ => {}
         }
         touch_state.gesture = TouchGesture::None;
         if touch_state.pan_velocity.length_squared() > 4.0 {
@@ -729,7 +863,8 @@ pub fn map_pointer_input(
     let top_guard = if sandbox.show_top_bar { 76.0 } else { 0.0 };
     let bot_guard = if sandbox.show_dock { 126.0 } else { 0.0 };
     if (!is_touch_tap && over_ui)
-        || sandbox.pointer_over_chat
+        || (!is_touch_tap && sandbox.pointer_over_chat)
+        || (is_touch_tap && touch_state.touch_on_chat)
         || cursor.y < top_guard
         || cursor.y > window.height() - bot_guard
     {

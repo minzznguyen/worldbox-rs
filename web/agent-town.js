@@ -103,6 +103,10 @@
       flex-direction: row;
       align-items: center;
       gap: 8px;
+      pointer-events: none;
+    }
+    #at-top-right > * {
+      pointer-events: auto;
     }
     #at-spawn-cta {
       height: 30px;

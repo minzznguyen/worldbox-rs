@@ -218,6 +218,7 @@ fn main() {
             Update,
             (
                 (
+                    input::sync_touch_input,
                     ui::handle_ui_buttons,
                     ui::scroll_world_chat,
                     chat::poll_world_theme,

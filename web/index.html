@@ -1005,6 +1005,7 @@
     // `e.ctrlKey === true` (without firing a Control keydown event). Safari
     // reports WebKit `gesturestart`/`gesturechange`/`gestureend` with `e.scale`.
     window.__wbPinchQueue = [];
+    window.__wbTouchEvents = [];
     let lastMouseClient = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
     let lastGestureScale = 1.0;
     let activeTouchCount = 0;
@@ -1024,13 +1025,39 @@
       ];
     };
 
+    const pushTouch = (phase, t) => {
+      const [cx, cy] = canvasCoords(t.clientX, t.clientY);
+      if (window.__wbTouchEvents.length >= 256) {
+        window.__wbTouchEvents.shift();
+      }
+      window.__wbTouchEvents.push(`${phase}\t${t.identifier}\t${cx.toFixed(1)}\t${cy.toFixed(1)}`);
+    };
+
     window.addEventListener("mousemove", (e) => {
       lastMouseClient.x = e.clientX;
       lastMouseClient.y = e.clientY;
     }, { passive: true });
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-    canvas.addEventListener("touchmove", (e) => { e.preventDefault(); }, { passive: false });
+    canvas.addEventListener("touchstart", (e) => {
+      activeTouchCount = e.touches.length;
+      for (const t of e.changedTouches) pushTouch("S", t);
+    }, { passive: true });
+    canvas.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      activeTouchCount = e.touches.length;
+      for (const t of e.changedTouches) pushTouch("M", t);
+    }, { passive: false });
+    canvas.addEventListener("touchend", (e) => {
+      activeTouchCount = e.touches.length;
+      for (const t of e.changedTouches) pushTouch("E", t);
+      if (e.touches.length === 0) window.__wbTouchEvents.push("R");
+    }, { passive: true });
+    canvas.addEventListener("touchcancel", (e) => {
+      activeTouchCount = e.touches.length;
+      for (const t of e.changedTouches) pushTouch("C", t);
+      if (e.touches.length === 0) window.__wbTouchEvents.push("R");
+    }, { passive: true });
 
     // Capture phase intercepts pinch-wheel before winit drops e.ctrlKey.
     window.addEventListener("wheel", (e) => {
