@@ -2445,6 +2445,9 @@ pub fn scroll_world_chat(
                     }
                     let k = computed.inverse_scale_factor();
                     let size = computed.size() * k;
+                    if size.x <= 0.5 || size.y <= 0.5 {
+                        return false;
+                    }
                     let center = gt.translation().truncate() * k;
                     let half = size * 0.5;
                     pos.x >= center.x - half.x

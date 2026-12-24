@@ -27,6 +27,7 @@
       position: relative;
       width: 100%;
       height: 100%;
+      touch-action: none;
     }
     #bevy-canvas {
       display: block;
@@ -1012,6 +1013,9 @@
 
     const updateTouchCount = (e) => {
       activeTouchCount = e.touches ? e.touches.length : 0;
+      if (activeTouchCount === 0 && window.__wbTouchEvents[window.__wbTouchEvents.length - 1] !== "R") {
+        window.__wbTouchEvents.push("R");
+      }
     };
     window.addEventListener("touchstart", updateTouchCount, { passive: true });
     window.addEventListener("touchend", updateTouchCount, { passive: true });
@@ -1025,12 +1029,17 @@
       ];
     };
 
+    const appContainer = document.getElementById("app-container");
+    const isGameViewportTarget = (target) =>
+      target === canvas || canvas.contains(target) || target === appContainer;
+
     const pushTouch = (phase, t) => {
       const [cx, cy] = canvasCoords(t.clientX, t.clientY);
+      const id = t.identifier >>> 0;
       if (window.__wbTouchEvents.length >= 256) {
         window.__wbTouchEvents.shift();
       }
-      window.__wbTouchEvents.push(`${phase}\t${t.identifier}\t${cx.toFixed(1)}\t${cy.toFixed(1)}`);
+      window.__wbTouchEvents.push(`${phase}\t${id}\t${cx.toFixed(1)}\t${cy.toFixed(1)}`);
     };
 
     window.addEventListener("mousemove", (e) => {
@@ -1040,9 +1049,10 @@
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("touchstart", (e) => {
+      if (e.touches.length >= 2) e.preventDefault();
       activeTouchCount = e.touches.length;
       for (const t of e.changedTouches) pushTouch("S", t);
-    }, { passive: true });
+    }, { passive: false });
     canvas.addEventListener("touchmove", (e) => {
       e.preventDefault();
       activeTouchCount = e.touches.length;
@@ -1061,7 +1071,7 @@
 
     // Capture phase intercepts pinch-wheel before winit drops e.ctrlKey.
     window.addEventListener("wheel", (e) => {
-      if (e.target !== canvas && !canvas.contains(e.target)) return;
+      if (!isGameViewportTarget(e.target)) return;
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1076,14 +1086,14 @@
 
     // Safari / WebKit native trackpad gesture events.
     window.addEventListener("gesturestart", (e) => {
-      if (e.target !== canvas && !canvas.contains(e.target)) return;
+      if (!isGameViewportTarget(e.target)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       lastGestureScale = e.scale || 1.0;
     }, { capture: true, passive: false });
 
     window.addEventListener("gesturechange", (e) => {
-      if (e.target !== canvas && !canvas.contains(e.target)) return;
+      if (!isGameViewportTarget(e.target)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       const s = e.scale || 1.0;
@@ -1100,7 +1110,7 @@
     }, { capture: true, passive: false });
 
     window.addEventListener("gestureend", (e) => {
-      if (e.target !== canvas && !canvas.contains(e.target)) return;
+      if (!isGameViewportTarget(e.target)) return;
       e.preventDefault();
       lastGestureScale = 1.0;
     }, { capture: true, passive: false });

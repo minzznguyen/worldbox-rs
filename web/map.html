@@ -217,11 +217,12 @@
         }, { passive: false });
         let drag = null;
         svg.addEventListener("pointerdown", (e) => {
+          if (e.pointerType === "touch") return;
           drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
           dragged = false;
         });
         window.addEventListener("pointermove", (e) => {
-          if (!drag) return;
+          if (!drag || e.pointerType === "touch") return;
           const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
           if (!dragged && Math.hypot(dx, dy) < 5) return;
           dragged = true;
@@ -231,11 +232,84 @@
           view.y = drag.vy - dy * s;
           setView();
         });
-        window.addEventListener("pointerup", () => {
+        window.addEventListener("pointerup", (e) => {
+          if (e.pointerType === "touch") return;
           drag = null;
           svg.classList.remove("dragging");
           setTimeout(() => { dragged = false; }, 0);
         });
+
+        // Mobile Google Maps-style 1-finger pan and 2-finger pinch-to-zoom on the SVG map.
+        let tMode = null;
+        svg.addEventListener("touchstart", (e) => {
+          if (e.touches.length >= 2) {
+            e.preventDefault();
+            const a = e.touches[0], b = e.touches[1];
+            tMode = {
+              kind: "pinch",
+              dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
+              midX: (a.clientX + b.clientX) * 0.5,
+              midY: (a.clientY + b.clientY) * 0.5,
+            };
+            dragged = true;
+          } else if (e.touches.length === 1) {
+            const t = e.touches[0];
+            tMode = { kind: "pan", startX: t.clientX, startY: t.clientY, lastX: t.clientX, lastY: t.clientY };
+            dragged = false;
+          }
+        }, { passive: false });
+        svg.addEventListener("touchmove", (e) => {
+          if (!tMode) return;
+          e.preventDefault();
+          if (e.touches.length >= 2) {
+            const a = e.touches[0], b = e.touches[1];
+            const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+            const midX = (a.clientX + b.clientX) * 0.5;
+            const midY = (a.clientY + b.clientY) * 0.5;
+            if (tMode.kind === "pinch") {
+              const anchor = toUnits(tMode.midX, tMode.midY);
+              const rawK = Math.max(0.5, Math.min(2.0, tMode.dist / dist));
+              const nw = Math.min(full.w * 1.5, Math.max(full.w / 12, view.w * rawK));
+              const k = nw / view.w;
+              view.w *= k;
+              view.h *= k;
+              const r = svg.getBoundingClientRect();
+              const s = Math.max(view.w / r.width, view.h / r.height);
+              const oxOff = (r.width * s - view.w) * 0.5;
+              const oyOff = (r.height * s - view.h) * 0.5;
+              view.x = anchor.x - (midX - r.left) * s + oxOff;
+              view.y = anchor.y - (midY - r.top) * s + oyOff;
+              setView();
+            }
+            tMode = { kind: "pinch", dist, midX, midY };
+            dragged = true;
+          } else if (e.touches.length === 1 && tMode.kind === "pan") {
+            const t = e.touches[0];
+            if (!dragged && Math.hypot(t.clientX - tMode.startX, t.clientY - tMode.startY) >= 6) {
+              dragged = true;
+            }
+            const dx = t.clientX - tMode.lastX;
+            const dy = t.clientY - tMode.lastY;
+            const { s } = toUnits(0, 0);
+            view.x -= dx * s;
+            view.y -= dy * s;
+            tMode.lastX = t.clientX;
+            tMode.lastY = t.clientY;
+            setView();
+          }
+        }, { passive: false });
+        const endTouch = (e) => {
+          if (e.touches.length === 1 && tMode && tMode.kind === "pinch") {
+            const t = e.touches[0];
+            tMode = { kind: "pan", startX: t.clientX, startY: t.clientY, lastX: t.clientX, lastY: t.clientY };
+            dragged = true;
+          } else if (e.touches.length === 0) {
+            tMode = null;
+            setTimeout(() => { dragged = false; }, 0);
+          }
+        };
+        svg.addEventListener("touchend", endTouch, { passive: true });
+        svg.addEventListener("touchcancel", endTouch, { passive: true });
         const btn = (id, fn) => document.getElementById(id).addEventListener("click", (e) => { e.preventDefault(); fn(); });
         btn("zoom-in", () => zoom(1 / 1.4));
         btn("zoom-out", () => zoom(1.4));

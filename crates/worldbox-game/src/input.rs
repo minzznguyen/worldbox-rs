@@ -119,7 +119,8 @@ pub fn sync_touch_input(touches: Res<Touches>, mut touch_state: ResMut<TouchInpu
             if let (Some(phase), Some(id_s), Some(x_s), Some(y_s)) =
                 (parts.next(), parts.next(), parts.next(), parts.next())
             {
-                if let (Ok(id), Ok(x), Ok(y)) = (id_s.parse::<u64>(), x_s.parse::<f32>(), y_s.parse::<f32>()) {
+                if let (Ok(id_i), Ok(x), Ok(y)) = (id_s.parse::<i64>(), x_s.parse::<f32>(), y_s.parse::<f32>()) {
+                    let id = id_i as u64;
                     if !x.is_finite() || !y.is_finite() {
                         continue;
                     }
@@ -200,40 +201,37 @@ fn first_community_world_pos(world: &World) -> Vec2 {
     Vec2::ZERO
 }
 
+const MIN_CAMERA_SCALE: f32 = 0.15;
 const MAX_OUTDOOR_SCALE: f32 = 2.20 * (WORLD_SPRITE_W / 1600.0);
-
-fn cover_scale(camera: &Camera) -> Option<f32> {
-    let vp = camera.logical_viewport_size()?;
-    if vp.x <= 1.0 || vp.y <= 1.0 {
-        return None;
-    }
-    Some((WORLD_SPRITE_W / vp.x).min(WORLD_SPRITE_H / vp.y).max(0.25))
-}
 
 fn apply_zoom_at_cursor(
     cam_tf: &mut Transform,
     proj: &mut OrthographicProjection,
     camera: &Camera,
-    cam_g: &GlobalTransform,
+    bounds: Vec2,
     cursor_opt: Option<Vec2>,
     target_scale: f32,
 ) {
     let old_scale = proj.scale;
-    let max_scale = cover_scale(camera)
-        .map(|s| s.min(MAX_OUTDOOR_SCALE))
-        .unwrap_or(MAX_OUTDOOR_SCALE);
-    let new_scale = target_scale.clamp(0.18, max_scale.max(0.44));
+    let vp_opt = camera
+        .logical_viewport_size()
+        .filter(|v| v.x > 1.0 && v.y > 1.0);
+    let max_scale = vp_opt
+        .map(|vp| (bounds.x / vp.x).min(bounds.y / vp.y))
+        .unwrap_or(MAX_OUTDOOR_SCALE)
+        .min(MAX_OUTDOOR_SCALE)
+        .max(MIN_CAMERA_SCALE);
+    let new_scale = target_scale.clamp(MIN_CAMERA_SCALE, max_scale);
     if (new_scale - old_scale).abs() < f32::EPSILON {
         return;
     }
-    if let Some(cursor) = cursor_opt {
-        if let Ok(before) = camera.viewport_to_world_2d(cam_g, cursor) {
-            let ratio = new_scale / old_scale;
-            let offset = before - cam_tf.translation.truncate();
-            let new_pos = before - offset * ratio;
-            cam_tf.translation.x = new_pos.x;
-            cam_tf.translation.y = new_pos.y;
-        }
+    if let (Some(cursor), Some(vp)) = (cursor_opt, vp_opt) {
+        let dx = cursor.x - vp.x * 0.5;
+        let dy = vp.y * 0.5 - cursor.y;
+        let before_x = cam_tf.translation.x + dx * old_scale;
+        let before_y = cam_tf.translation.y + dy * old_scale;
+        cam_tf.translation.x = before_x - dx * new_scale;
+        cam_tf.translation.y = before_y - dy * new_scale;
     }
     proj.scale = new_scale;
 }
@@ -253,9 +251,9 @@ pub fn camera_controls(
     mut motion: EventReader<MouseMotion>,
     mut sandbox: ResMut<SandboxRes>,
     mut touch_state: ResMut<TouchInputState>,
-    mut cam_q: Query<(&mut Transform, &mut OrthographicProjection, &Camera, &GlobalTransform), With<Camera2d>>,
+    mut cam_q: Query<(&mut Transform, &mut OrthographicProjection, &Camera), With<Camera2d>>,
 ) {
-    let Ok((mut cam_tf, mut proj, camera, cam_g)) = cam_q.get_single_mut() else {
+    let Ok((mut cam_tf, mut proj, camera)) = cam_q.get_single_mut() else {
         return;
     };
 
@@ -275,6 +273,9 @@ pub fn camera_controls(
             }
             let k = computed.inverse_scale_factor();
             let size = computed.size() * k;
+            if size.x <= 0.5 || size.y <= 0.5 {
+                return false;
+            }
             let center = gt.translation().truncate() * k;
             let half = size * 0.5;
             pos.x >= center.x - half.x
@@ -394,18 +395,23 @@ pub fn camera_controls(
         sandbox.pending_camera_focus = false;
     }
 
+    let bounds = match crate::buildings::active_expanded_home(&sandbox) {
+        Some((hx, hy)) => crate::buildings::expanded_room_size(&sandbox.world, hx, hy),
+        None => Vec2::new(WORLD_SPRITE_W, WORLD_SPRITE_H),
+    };
+
     // UI toolbar camera commands (- / % / + / Fit)
     if let Some(cmd) = sandbox.pending_camera_cmd.take() {
         let cur_scale = proj.scale;
         match cmd {
             CameraCommand::ZoomIn => {
-                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, cur_scale * 0.80);
+                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, bounds, None, cur_scale * 0.80);
             }
             CameraCommand::ZoomOut => {
-                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, cur_scale * 1.25);
+                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, bounds, None, cur_scale * 1.25);
             }
             CameraCommand::ResetZoom => {
-                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, cam_g, None, 1.0);
+                apply_zoom_at_cursor(&mut cam_tf, &mut proj, camera, bounds, None, 1.0);
             }
             CameraCommand::FitWorld => {
                 cam_tf.translation.x = 0.0;
@@ -567,7 +573,7 @@ pub fn camera_controls(
             &mut cam_tf,
             &mut proj,
             camera,
-            cam_g,
+            bounds,
             pinch_cursor.or(cursor_opt),
             target,
         );
@@ -594,8 +600,8 @@ pub fn camera_controls(
         cam_tf.translation.y += pan.normalize().y * speed;
     }
 
-    // Mobile / touchscreen gestures:
-    // - 2 fingers: pinch-to-zoom anchored at finger midpoint + simultaneous pan
+    // Mobile / touchscreen gestures (Google Maps style):
+    // - 2 fingers: simultaneous pinch-to-zoom + 2-finger pan locked to the finger midpoint
     // - 1 finger: drag to pan (with gentle inertia on release)
     // - 1 finger short tap: inspect unit / open or exit building
     let dt = time.delta_secs().max(1e-4);
@@ -623,21 +629,22 @@ pub fn camera_controls(
         let cur_mid = (pos_a + pos_b) * 0.5;
         let cur_dist = pos_a.distance(pos_b).max(1.0);
         if let Some((prev_dist, prev_mid)) = prev_opt {
-            // Zoom anchored at previous midpoint BEFORE panning by midpoint delta
             let zoom_mul = (prev_dist / cur_dist).clamp(0.5, 2.0);
-            if (zoom_mul - 1.0).abs() > 0.0005 {
-                let target_scale = proj.scale * zoom_mul;
-                apply_zoom_at_cursor(
-                    &mut cam_tf,
-                    &mut proj,
-                    camera,
-                    cam_g,
-                    Some(prev_mid),
-                    target_scale,
-                );
-            }
-            let mid_delta = cur_mid - prev_mid;
-            if mid_delta != Vec2::ZERO {
+            if let Some(vp) = camera.logical_viewport_size().filter(|v| v.x > 1.0 && v.y > 1.0) {
+                let old_scale = proj.scale;
+                let max_scale = (bounds.x / vp.x)
+                    .min(bounds.y / vp.y)
+                    .min(MAX_OUTDOOR_SCALE)
+                    .max(MIN_CAMERA_SCALE);
+                let new_scale = (old_scale * zoom_mul).clamp(MIN_CAMERA_SCALE, max_scale);
+                // Keep the world point that was under `prev_mid` locked directly under `cur_mid`
+                let anchor_x = cam_tf.translation.x + (prev_mid.x - vp.x * 0.5) * old_scale;
+                let anchor_y = cam_tf.translation.y + (vp.y * 0.5 - prev_mid.y) * old_scale;
+                cam_tf.translation.x = anchor_x - (cur_mid.x - vp.x * 0.5) * new_scale;
+                cam_tf.translation.y = anchor_y - (vp.y * 0.5 - cur_mid.y) * new_scale;
+                proj.scale = new_scale;
+            } else {
+                let mid_delta = cur_mid - prev_mid;
                 cam_tf.translation.x -= mid_delta.x * proj.scale;
                 cam_tf.translation.y += mid_delta.y * proj.scale;
             }
@@ -792,10 +799,6 @@ pub fn camera_controls(
     // Never show past the edge of what is on screen (the map outdoors, the room inside a
     // building): zoomed out no further than it filling the window, and the view kept on it, so
     // no blue shows round the outside when dragging (re-checked every frame, so resizing holds)
-    let bounds = match crate::buildings::active_expanded_home(&sandbox) {
-        Some((hx, hy)) => crate::buildings::expanded_room_size(&sandbox.world, hx, hy),
-        None => Vec2::new(WORLD_SPRITE_W, WORLD_SPRITE_H),
-    };
     if let Some(view) = camera.logical_viewport_size().filter(|v| v.x > 0.0 && v.y > 0.0) {
         proj.scale = proj.scale.min((bounds.x / view.x).min(bounds.y / view.y));
         let half = view * proj.scale * 0.5;
