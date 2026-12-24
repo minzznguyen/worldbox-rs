@@ -147,6 +147,22 @@
       transform: translateY(-0.5px);
     }
 
+    @media (max-width: 640px) {
+      #at-top-right {
+        top: max(8px, env(safe-area-inset-top));
+        right: 8px;
+        left: 8px;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      #at-spawn-cta, .pc-top-btn {
+        height: 34px;
+        padding: 0 10px;
+        font-size: 0.72rem;
+      }
+    }
+
     #at-spawn-modal-backdrop {
       position: fixed;
       inset: 0;
@@ -357,6 +373,9 @@
   const topRight = document.createElement("div");
   topRight.id = "at-top-right";
   document.body.appendChild(topRight);
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    topRight.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
 
   const stoppedOverlay = document.createElement("div");
   stoppedOverlay.id = "at-stopped-overlay";
@@ -378,6 +397,9 @@
   document.body.appendChild(spawnModal);
   spawnModal.addEventListener("keydown", (e) => e.stopPropagation());
   spawnModal.addEventListener("wheel", (e) => e.stopPropagation());
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    spawnModal.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
   spawnModal.addEventListener("click", (e) => {
     if (e.target === spawnModal) spawnModal.classList.remove("open");
   });
@@ -1112,6 +1134,15 @@
       border: 1px solid #454852; border-radius: 8px; padding: 9px 10px; font: inherit; font-size: 0.86rem; }
     #pc-talk textarea:focus { outline: none; border-color: #9aa0ab; }
     #pc-talk .t-send { flex: 0 0 auto; height: 40px; }
+    @media (max-width: 640px) {
+      #pc-talk {
+        left: 8px;
+        right: 8px;
+        bottom: max(8px, env(safe-area-inset-bottom));
+        width: auto;
+        height: min(72dvh, 520px);
+      }
+    }
   `;
   document.head.appendChild(pcStyle);
 
@@ -1133,6 +1164,9 @@
   document.body.appendChild(pcModal);
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown"]) {
     pcModal.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    pcModal.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
   }
   let pcTimer = null;
   function closePc() {
@@ -1393,6 +1427,9 @@
   document.body.appendChild(talk);
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
     talk.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    talk.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
   }
   let talkChar = null;
   let talkGen = 0;

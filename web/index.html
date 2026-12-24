@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WorldBox — Rust &amp; Bevy God Simulator</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23164b80'/><circle cx='16' cy='16' r='11' fill='%235fa845'/><path d='M10 15l4-5 4 4 4-3 2 5H8z' fill='%23e8cf86'/></svg>" />
   <meta name="description" content="Play an open-world WorldBox God Simulator MVP rebuilt in Rust + Bevy 0.15 and compiled to WebAssembly, with live 1-sentence LLM civilian chatting." />
@@ -13,7 +13,12 @@
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
+      overscroll-behavior: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
       background: #0e1c2e;
       color: #f3f5f8;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -962,6 +967,14 @@
     window.__wbPinchQueue = [];
     let lastMouseClient = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
     let lastGestureScale = 1.0;
+    let activeTouchCount = 0;
+
+    const updateTouchCount = (e) => {
+      activeTouchCount = e.touches ? e.touches.length : 0;
+    };
+    window.addEventListener("touchstart", updateTouchCount, { passive: true });
+    window.addEventListener("touchend", updateTouchCount, { passive: true });
+    window.addEventListener("touchcancel", updateTouchCount, { passive: true });
 
     const canvasCoords = (clientX, clientY) => {
       const rect = canvas.getBoundingClientRect();
@@ -977,6 +990,7 @@
     }, { passive: true });
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("touchmove", (e) => { e.preventDefault(); }, { passive: false });
 
     // Capture phase intercepts pinch-wheel before winit drops e.ctrlKey.
     window.addEventListener("wheel", (e) => {
@@ -1006,7 +1020,7 @@
       e.preventDefault();
       e.stopImmediatePropagation();
       const s = e.scale || 1.0;
-      if (s > 0.01 && lastGestureScale > 0.01) {
+      if (activeTouchCount === 0 && s > 0.01 && lastGestureScale > 0.01) {
         const ratio = Math.max(0.5, Math.min(2.0, lastGestureScale / s));
         const cxRaw = typeof e.clientX === "number" && e.clientX > 0 ? e.clientX : lastMouseClient.x;
         const cyRaw = typeof e.clientY === "number" && e.clientY > 0 ? e.clientY : lastMouseClient.y;

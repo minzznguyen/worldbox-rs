@@ -182,6 +182,7 @@ fn main() {
         .init_resource::<ambient::BuildingAmbiencePool>()
         .init_resource::<ambient::IndoorAmbiencePool>()
         .init_resource::<ui::InventoryUiRes>()
+        .init_resource::<input::TouchInputState>()
         .add_systems(
             Startup,
             (

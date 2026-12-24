@@ -1,9 +1,37 @@
 use bevy::input::mouse::{MouseMotion, MouseScrollUnit, MouseWheel};
+use bevy::input::touch::Touches;
 use bevy::prelude::*;
 use worldbox_core::{GodPower, World, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::{CameraCommand, SandboxRes};
+
+#[derive(Debug, Clone, Copy, Default)]
+enum TouchGesture {
+    #[default]
+    None,
+    Single {
+        id: u64,
+        start_pos: Vec2,
+        last_pos: Vec2,
+        moved: bool,
+        started_on_ui: bool,
+    },
+    Pinch {
+        id_a: u64,
+        id_b: u64,
+        prev_dist: f32,
+        prev_mid: Vec2,
+    },
+}
+
+#[derive(Resource, Default)]
+pub struct TouchInputState {
+    gesture: TouchGesture,
+    pub pending_tap: Option<Vec2>,
+    pub touch_active: bool,
+    pan_velocity: Vec2,
+}
 
 #[inline]
 fn tile_to_world_vec(tx: f32, ty: f32) -> Vec2 {
@@ -74,16 +102,20 @@ fn apply_zoom_at_cursor(
 
 /// Camera controls: initial focus on first community + Excalidraw-style panning & zoom
 /// (Left-drag in Hand/Inspect/Space+Drag, Right/Middle-drag anytime, 2-finger trackpad scroll,
-/// pinch/Ctrl+scroll/mouse-wheel cursor-anchored zoom, +/-/0/H/P/WASD/Arrows).
+/// pinch/Ctrl+scroll/mouse-wheel cursor-anchored zoom, touch 1-finger pan / 2-finger pinch+pan,
+/// +/-/0/H/P/WASD/Arrows).
+#[allow(clippy::too_many_arguments)]
 pub fn camera_controls(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
     windows: Query<&Window>,
     ui_buttons: Query<&Interaction, With<Button>>,
     mut wheel: EventReader<MouseWheel>,
     mut motion: EventReader<MouseMotion>,
     mut sandbox: ResMut<SandboxRes>,
+    mut touch_state: ResMut<TouchInputState>,
     mut cam_q: Query<(&mut Transform, &mut OrthographicProjection, &Camera, &GlobalTransform), With<Camera2d>>,
 ) {
     let Ok((mut cam_tf, mut proj, camera, cam_g)) = cam_q.get_single_mut() else {
@@ -92,6 +124,10 @@ pub fn camera_controls(
 
     let window_opt = windows.get_single().ok();
     let cursor_opt = window_opt.and_then(|w| w.cursor_position());
+    let is_mobile_vp = camera
+        .logical_viewport_size()
+        .map(|vp| vp.x < 640.0)
+        .unwrap_or(false);
     let over_button = ui_buttons
         .iter()
         .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
@@ -104,6 +140,7 @@ pub fn camera_controls(
     // Smooth camera transition into / out of full-map Expanded Interior Mode
     let current_expanded = crate::buildings::active_expanded_home(&sandbox);
     if current_expanded != sandbox.active_interior_home {
+        touch_state.pan_velocity = Vec2::ZERO;
         match (sandbox.active_interior_home, current_expanded) {
             (None, Some((hx, hy))) => {
                 // Entering a building from outdoors: remember outdoor camera, frame the lobby & adjacent wings!
@@ -112,14 +149,26 @@ pub fn camera_controls(
                 let sz = crate::buildings::expanded_room_size(&sandbox.world, hx, hy);
                 cam_tf.translation.x = 0.0;
                 cam_tf.translation.y = if sz.x > 600.0 { -75.0 } else { 0.0 };
-                proj.scale = if sz.x > 600.0 { 0.44 } else { 0.56 };
+                proj.scale = if is_mobile_vp {
+                    if sz.x > 600.0 { 0.70 } else { 0.72 }
+                } else if sz.x > 600.0 {
+                    0.44
+                } else {
+                    0.56
+                };
             }
             (Some(_), Some((hx, hy))) => {
                 // Switching directly to another room
                 let sz = crate::buildings::expanded_room_size(&sandbox.world, hx, hy);
                 cam_tf.translation.x = 0.0;
                 cam_tf.translation.y = if sz.x > 600.0 { -75.0 } else { 0.0 };
-                proj.scale = if sz.x > 600.0 { 0.44 } else { 0.56 };
+                proj.scale = if is_mobile_vp {
+                    if sz.x > 600.0 { 0.70 } else { 0.72 }
+                } else if sz.x > 600.0 {
+                    0.44
+                } else {
+                    0.56
+                };
             }
             (Some(_), None) => {
                 // Exiting back to the outdoor village: restore saved outdoor camera!
@@ -139,7 +188,8 @@ pub fn camera_controls(
         let focus = first_community_world_pos(&sandbox.world);
         cam_tf.translation.x = focus.x;
         cam_tf.translation.y = focus.y;
-        proj.scale = 0.58;
+        proj.scale = if is_mobile_vp { 0.78 } else { 0.58 };
+        touch_state.pan_velocity = Vec2::ZERO;
         sandbox.pending_camera_focus = false;
     }
 
@@ -256,6 +306,7 @@ pub fn camera_controls(
         }
     }
     if wheel_pan != Vec2::ZERO {
+        touch_state.pan_velocity = Vec2::ZERO;
         cam_tf.translation.x += wheel_pan.x * proj.scale * 1.1;
         cam_tf.translation.y += wheel_pan.y * proj.scale * 1.1;
     }
@@ -300,6 +351,7 @@ pub fn camera_controls(
 
     let total_zoom_mul = wheel_zoom_mul * key_zoom_mul * pinch_mul;
     if (total_zoom_mul - 1.0).abs() > 0.0005 {
+        touch_state.pan_velocity = Vec2::ZERO;
         let cur_scale = proj.scale;
         let target = cur_scale * total_zoom_mul;
         apply_zoom_at_cursor(
@@ -327,9 +379,146 @@ pub fn camera_controls(
         pan.x += 1.0;
     }
     if pan != Vec2::ZERO {
+        touch_state.pan_velocity = Vec2::ZERO;
         let speed = 560.0 * proj.scale * time.delta_secs();
         cam_tf.translation.x += pan.normalize().x * speed;
         cam_tf.translation.y += pan.normalize().y * speed;
+    }
+
+    // Mobile / touchscreen gestures:
+    // - 2 fingers: pinch-to-zoom anchored at finger midpoint + simultaneous pan
+    // - 1 finger: drag to pan (with gentle inertia on release)
+    // - 1 finger short tap: inspect unit / open or exit building
+    let dt = time.delta_secs().max(1e-4);
+    let active_touches: Vec<_> = touches.iter().collect();
+    touch_state.touch_active = !active_touches.is_empty();
+    if active_touches.len() >= 2 {
+        touch_state.pending_tap = None;
+        touch_state.pan_velocity = Vec2::ZERO;
+        sandbox.left_drag_origin = None;
+        sandbox.left_drag_panning = false;
+
+        let pair = match touch_state.gesture {
+            TouchGesture::Pinch { id_a, id_b, prev_dist, prev_mid } => {
+                match (touches.get_pressed(id_a), touches.get_pressed(id_b)) {
+                    (Some(ta), Some(tb)) => Some((ta, tb, Some((prev_dist, prev_mid)))),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let (ta, tb, prev_opt) = match pair {
+            Some(p) => p,
+            None => (active_touches[0], active_touches[1], None),
+        };
+        let cur_mid = (ta.position() + tb.position()) * 0.5;
+        let cur_dist = ta.position().distance(tb.position()).max(1.0);
+        if let Some((prev_dist, prev_mid)) = prev_opt {
+            // Zoom anchored at previous midpoint BEFORE panning by midpoint delta
+            let zoom_mul = (prev_dist / cur_dist).clamp(0.5, 2.0);
+            if (zoom_mul - 1.0).abs() > 0.0005 {
+                let target_scale = proj.scale * zoom_mul;
+                apply_zoom_at_cursor(
+                    &mut cam_tf,
+                    &mut proj,
+                    camera,
+                    cam_g,
+                    Some(prev_mid),
+                    target_scale,
+                );
+            }
+            let mid_delta = cur_mid - prev_mid;
+            if mid_delta != Vec2::ZERO {
+                cam_tf.translation.x -= mid_delta.x * proj.scale;
+                cam_tf.translation.y += mid_delta.y * proj.scale;
+            }
+        }
+        touch_state.gesture = TouchGesture::Pinch {
+            id_a: ta.id(),
+            id_b: tb.id(),
+            prev_dist: cur_dist,
+            prev_mid: cur_mid,
+        };
+    } else if active_touches.len() == 1 {
+        let t = active_touches[0];
+        let id = t.id();
+        let cur_pos = t.position();
+        match touch_state.gesture {
+            TouchGesture::Single {
+                id: prev_id,
+                start_pos,
+                last_pos,
+                moved,
+                started_on_ui,
+            } if prev_id == id => {
+                let moved = moved || cur_pos.distance(start_pos) >= 8.0;
+                if !started_on_ui {
+                    let delta = cur_pos - last_pos;
+                    if delta != Vec2::ZERO {
+                        cam_tf.translation.x -= delta.x * proj.scale;
+                        cam_tf.translation.y += delta.y * proj.scale;
+                        let inst_vel = Vec2::new(-delta.x * proj.scale / dt, delta.y * proj.scale / dt);
+                        let max_vel = 2200.0 * proj.scale;
+                        let next_vel = touch_state.pan_velocity.lerp(inst_vel, 0.45);
+                        touch_state.pan_velocity = if next_vel.length() > max_vel {
+                            next_vel.normalize() * max_vel
+                        } else {
+                            next_vel
+                        };
+                    }
+                }
+                touch_state.gesture = TouchGesture::Single {
+                    id,
+                    start_pos,
+                    last_pos: cur_pos,
+                    moved,
+                    started_on_ui,
+                };
+            }
+            TouchGesture::Pinch { .. } => {
+                // Lifting from 2 -> 1 finger: treat remaining finger as already moved so releasing won't fire a tap
+                touch_state.pan_velocity = Vec2::ZERO;
+                touch_state.gesture = TouchGesture::Single {
+                    id,
+                    start_pos: cur_pos,
+                    last_pos: cur_pos,
+                    moved: true,
+                    started_on_ui: false,
+                };
+            }
+            _ => {
+                // Fresh 0 -> 1 press
+                touch_state.pan_velocity = Vec2::ZERO;
+                let started_on_ui = over_button || sandbox.pointer_over_chat;
+                touch_state.gesture = TouchGesture::Single {
+                    id,
+                    start_pos: cur_pos,
+                    last_pos: cur_pos,
+                    moved: false,
+                    started_on_ui,
+                };
+            }
+        }
+    } else {
+        if let TouchGesture::Single {
+            moved: false,
+            started_on_ui: false,
+            last_pos,
+            ..
+        } = touch_state.gesture
+        {
+            touch_state.pending_tap = Some(last_pos);
+            touch_state.pan_velocity = Vec2::ZERO;
+        }
+        touch_state.gesture = TouchGesture::None;
+        if touch_state.pan_velocity.length_squared() > 4.0 {
+            cam_tf.translation.x += touch_state.pan_velocity.x * dt;
+            cam_tf.translation.y += touch_state.pan_velocity.y * dt;
+            let decay = (-9.0 * dt).exp();
+            touch_state.pan_velocity *= decay;
+        } else {
+            touch_state.pan_velocity = Vec2::ZERO;
+        }
     }
 
     // Mouse drag panning (Right/Middle anywhere, or Left-drag in Hand / Space+Drag / Inspect drag)
@@ -338,30 +527,33 @@ pub fn camera_controls(
         drag += ev.delta;
     }
 
-    if mouse.just_pressed(MouseButton::Left) && !over_button {
-        sandbox.left_drag_origin = cursor_opt;
-        sandbox.left_drag_panning = sandbox.pan_mode || keys.pressed(KeyCode::Space);
-    }
-    if mouse.pressed(MouseButton::Left) && sandbox.left_drag_origin.is_some() {
-        if sandbox.pan_mode || keys.pressed(KeyCode::Space) {
-            sandbox.left_drag_panning = true;
-            if keys.pressed(KeyCode::Space) {
-                sandbox.space_used_for_pan = true;
-            }
-        } else if sandbox.active_power == GodPower::Inspect && !sandbox.left_drag_panning {
-            if let (Some(orig), Some(cur)) = (sandbox.left_drag_origin, cursor_opt) {
-                if orig.distance(cur) >= 6.0 {
-                    sandbox.left_drag_panning = true;
+    if !touch_state.touch_active {
+        if mouse.just_pressed(MouseButton::Left) && !over_button {
+            sandbox.left_drag_origin = cursor_opt;
+            sandbox.left_drag_panning = sandbox.pan_mode || keys.pressed(KeyCode::Space);
+        }
+        if mouse.pressed(MouseButton::Left) && sandbox.left_drag_origin.is_some() {
+            if sandbox.pan_mode || keys.pressed(KeyCode::Space) {
+                sandbox.left_drag_panning = true;
+                if keys.pressed(KeyCode::Space) {
+                    sandbox.space_used_for_pan = true;
+                }
+            } else if sandbox.active_power == GodPower::Inspect && !sandbox.left_drag_panning {
+                if let (Some(orig), Some(cur)) = (sandbox.left_drag_origin, cursor_opt) {
+                    if orig.distance(cur) >= 6.0 {
+                        sandbox.left_drag_panning = true;
+                    }
                 }
             }
         }
-    }
 
-    let left_panning = mouse.pressed(MouseButton::Left) && sandbox.left_drag_panning;
-    let right_mid_panning = mouse.pressed(MouseButton::Right) || mouse.pressed(MouseButton::Middle);
-    if (left_panning || right_mid_panning) && drag != Vec2::ZERO {
-        cam_tf.translation.x -= drag.x * proj.scale;
-        cam_tf.translation.y += drag.y * proj.scale;
+        let left_panning = mouse.pressed(MouseButton::Left) && sandbox.left_drag_panning;
+        let right_mid_panning = mouse.pressed(MouseButton::Right) || mouse.pressed(MouseButton::Middle);
+        if (left_panning || right_mid_panning) && drag != Vec2::ZERO {
+            touch_state.pan_velocity = Vec2::ZERO;
+            cam_tf.translation.x -= drag.x * proj.scale;
+            cam_tf.translation.y += drag.y * proj.scale;
+        }
     }
 
     // Keep camera reasonably anchored near the world
@@ -370,7 +562,7 @@ pub fn camera_controls(
     sandbox.zoom_scale = proj.scale;
 }
 
-/// Maps mouse clicks/drags on the open world to GodPower painting or Unit/Kingdom inspection.
+/// Maps mouse clicks/drags and touch taps on the open world to GodPower painting or Unit/Kingdom inspection.
 pub fn map_pointer_input(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -378,10 +570,14 @@ pub fn map_pointer_input(
     camera_q: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
     ui_buttons: Query<&Interaction, With<Button>>,
     mut sandbox: ResMut<SandboxRes>,
+    mut touch_state: ResMut<TouchInputState>,
 ) {
     let over_ui = ui_buttons
         .iter()
         .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
+
+    let touch_tap = touch_state.pending_tap.take();
+    let is_touch_tap = touch_tap.is_some();
 
     let clear_drag_if_released = |sandbox: &mut SandboxRes| {
         if !mouse.pressed(MouseButton::Left) {
@@ -390,7 +586,12 @@ pub fn map_pointer_input(
         }
     };
 
-    if sandbox.pan_mode || keys.pressed(KeyCode::Space) || sandbox.left_drag_panning {
+    if !is_touch_tap
+        && (sandbox.pan_mode
+            || keys.pressed(KeyCode::Space)
+            || sandbox.left_drag_panning
+            || touch_state.touch_active)
+    {
         sandbox.hover_tile = None;
         clear_drag_if_released(&mut sandbox);
         return;
@@ -402,15 +603,15 @@ pub fn map_pointer_input(
         return;
     };
 
-    let Some(cursor) = window.cursor_position() else {
+    let Some(cursor) = touch_tap.or_else(|| window.cursor_position()) else {
         sandbox.hover_tile = None;
         clear_drag_if_released(&mut sandbox);
         return;
     };
 
-    let top_guard = if sandbox.show_top_bar { 76.0 } else { 36.0 };
-    let bot_guard = if sandbox.show_dock { 126.0 } else { 42.0 };
-    if over_ui
+    let top_guard = if sandbox.show_top_bar { 76.0 } else { 0.0 };
+    let bot_guard = if sandbox.show_dock { 126.0 } else { 0.0 };
+    if (!is_touch_tap && over_ui)
         || sandbox.pointer_over_chat
         || cursor.y < top_guard
         || cursor.y > window.height() - bot_guard
@@ -442,10 +643,11 @@ pub fn map_pointer_input(
 
     let power = sandbox.active_power;
     if power == GodPower::Inspect {
-        // Trigger inspect on clean short click release (so left-drags pan smoothly without inspecting)
-        let clean_click = mouse.just_released(MouseButton::Left)
-            && sandbox.left_drag_origin.is_some()
-            && !sandbox.left_drag_panning;
+        // Trigger inspect on clean short click release or touch tap (so drags pan smoothly without inspecting)
+        let clean_click = is_touch_tap
+            || (mouse.just_released(MouseButton::Left)
+                && sandbox.left_drag_origin.is_some()
+                && !sandbox.left_drag_panning);
         if clean_click {
             // 0a. Expanded Interior Mode: interact with the full-map room (click residents, or doorway/outside to exit)
             if let Some((ehx, ehy)) = crate::buildings::active_expanded_home(&sandbox) {

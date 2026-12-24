@@ -884,37 +884,49 @@ pub fn setup_ui(mut commands: Commands) {
                 InteriorBannerNode,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(56.0),
-                    left: Val::Percent(50.0),
-                    margin: UiRect::left(Val::Px(-260.0)),
-                    width: Val::Px(520.0),
-                    max_width: Val::Vw(92.0),
-                    padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
+                    top: Val::Px(52.0),
+                    left: Val::Px(0.0),
+                    right: Val::Px(0.0),
+                    justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
-                    column_gap: Val::Px(12.0),
-                    border: UiRect::all(Val::Px(1.5)),
+                    padding: UiRect::horizontal(Val::Px(8.0)),
                     display: Display::None,
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.08, 0.07, 0.10, 0.94)),
-                BorderColor(Color::srgb(0.95, 0.82, 0.45)),
-                BorderRadius::all(Val::Px(8.0)),
+                PickingBehavior::IGNORE,
                 Visibility::Hidden,
                 ZIndex(18),
             ))
-            .with_children(|bar| {
-                bar.spawn((
-                    InteriorBannerText,
-                    Text::new("INSIDE ROOM"),
-                    TextFont {
-                        font_size: 13.0,
+            .with_children(|wrap| {
+                wrap.spawn((
+                    Node {
+                        max_width: Val::Px(520.0),
+                        padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(12.0),
+                        row_gap: Val::Px(6.0),
+                        border: UiRect::all(Val::Px(1.5)),
                         ..default()
                     },
-                    TextColor(Color::srgb(0.99, 0.90, 0.62)),
-                ));
-                spawn_btn(bar, "<- Exit to Village (Esc)", UiAction::CloseHomeCutaway);
+                    BackgroundColor(Color::srgba(0.08, 0.07, 0.10, 0.94)),
+                    BorderColor(Color::srgb(0.95, 0.82, 0.45)),
+                    BorderRadius::all(Val::Px(8.0)),
+                ))
+                .with_children(|bar| {
+                    bar.spawn((
+                        InteriorBannerText,
+                        Text::new("INSIDE ROOM"),
+                        TextFont {
+                            font_size: 13.0,
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.99, 0.90, 0.62)),
+                    ));
+                    spawn_btn(bar, "<- Exit to Village (Esc)", UiAction::CloseHomeCutaway);
+                });
             });
         });
 }
@@ -2320,12 +2332,33 @@ pub fn build_world_chat(
 /// Sizes the World Chat for its state (minimized, normal, enlarged) and flips the buttons' labels.
 #[allow(clippy::type_complexity)]
 pub fn layout_world_chat(
-    sandbox: Res<SandboxRes>,
+    mut sandbox: ResMut<SandboxRes>,
+    windows: Query<&Window>,
+    mut mobile_init_done: Local<bool>,
     mut panel_q: Query<&mut Node, (With<ChatPanel>, Without<ChatBody>)>,
     mut body_q: Query<&mut Node, (With<ChatBody>, Without<ChatPanel>)>,
     mut label_q: Query<(&mut Text, &ChatBtnLabel)>,
 ) {
-    let (width, height) = if sandbox.chat_enlarged {
+    let win_w = windows
+        .get_single()
+        .map(|w| w.width())
+        .unwrap_or(1280.0);
+    let is_mobile = win_w < 640.0;
+    if !*mobile_init_done && win_w > 0.0 {
+        *mobile_init_done = true;
+        if is_mobile {
+            sandbox.chat_minimized = true;
+        }
+    }
+    let (width, height) = if is_mobile {
+        let w = Val::Px((win_w - 20.0).clamp(240.0, 400.0));
+        let h = if sandbox.chat_enlarged {
+            Val::Vh(56.0)
+        } else {
+            Val::Px(200.0)
+        };
+        (w, h)
+    } else if sandbox.chat_enlarged {
         (Val::Px(640.0), Val::Vh(70.0))
     } else {
         (Val::Px(400.0), Val::Px(260.0))
@@ -2367,13 +2400,15 @@ pub fn layout_world_chat(
     }
 }
 
-/// Scrolls the World Chat with the wheel/trackpad while hovered, or by dragging the scrollbar.
-/// While hovered (or dragging), the map leaves the wheel and clicks alone.
+/// Scrolls the World Chat with the wheel/trackpad while hovered, by dragging the scrollbar,
+/// or by dragging vertically with a finger on mobile.
+/// While hovered (or dragging), the map leaves the wheel, touches, and clicks alone.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn scroll_world_chat(
     mut wheel: EventReader<bevy::input::mouse::MouseWheel>,
     mouse: Res<ButtonInput<MouseButton>>,
-    panel_q: Query<&bevy::ui::RelativeCursorPosition, With<ChatPanel>>,
+    touches: Res<bevy::input::touch::Touches>,
+    panel_q: Query<(&bevy::ui::RelativeCursorPosition, &ComputedNode, &GlobalTransform), With<ChatPanel>>,
     track_q: Query<&bevy::ui::RelativeCursorPosition, With<ChatTrack>>,
     mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), With<ChatScroll>>,
     text_q: Query<&ComputedNode, (With<ChatLogText>, Without<ChatScroll>)>,
@@ -2382,10 +2417,48 @@ pub fn scroll_world_chat(
     mut reading_back: Local<bool>,
     mut dragging: Local<bool>,
     mut press_on_chat: Local<bool>,
+    mut touch_scroll: Local<Option<(u64, Vec2)>>,
 ) {
     let open = sandbox.show_chat && !sandbox.chat_minimized;
-    let over_panel = sandbox.show_chat && panel_q.iter().any(|r| r.mouse_over());
+    let over_panel = sandbox.show_chat && panel_q.iter().any(|(r, _, _)| r.mouse_over());
     let track = track_q.get_single().ok().copied().unwrap_or_default();
+
+    let mut touch_dy = 0.0f32;
+    if !sandbox.show_chat {
+        *touch_scroll = None;
+    } else {
+        if let Some((tid, last_pos)) = *touch_scroll {
+            if let Some(t) = touches.get_pressed(tid) {
+                let cur_pos = t.position();
+                if open {
+                    touch_dy += cur_pos.y - last_pos.y;
+                }
+                *touch_scroll = Some((tid, cur_pos));
+            } else {
+                *touch_scroll = None;
+            }
+        }
+        if touch_scroll.is_none() {
+            for t in touches.iter_just_pressed() {
+                let pos = t.position();
+                let inside_panel = panel_q.iter().any(|(_, computed, gt)| {
+                    let k = computed.inverse_scale_factor();
+                    let size = computed.size() * k;
+                    let center = gt.translation().truncate() * k;
+                    let half = size * 0.5;
+                    pos.x >= center.x - half.x
+                        && pos.x <= center.x + half.x
+                        && pos.y >= center.y - half.y
+                        && pos.y <= center.y + half.y
+                });
+                if inside_panel {
+                    *touch_scroll = Some((t.id(), pos));
+                    break;
+                }
+            }
+        }
+    }
+
     if !open || !mouse.pressed(MouseButton::Left) {
         *dragging = false;
     } else if mouse.just_pressed(MouseButton::Left) && track.mouse_over() {
@@ -2394,7 +2467,7 @@ pub fn scroll_world_chat(
     if mouse.just_pressed(MouseButton::Left) && over_panel {
         *press_on_chat = true;
     }
-    sandbox.pointer_over_chat = over_panel || *dragging || *press_on_chat;
+    sandbox.pointer_over_chat = over_panel || *dragging || *press_on_chat || touch_scroll.is_some();
     if !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left) {
         *press_on_chat = false;
     }
@@ -2411,7 +2484,7 @@ pub fn scroll_world_chat(
     let view_h = view.size().y * k;
     let text_h = text.size().y * k;
     let max = (text_h - view_h).max(0.0);
-    let mut dy = 0.0f32;
+    let mut dy = touch_dy;
     for ev in wheel.read() {
         if over_panel {
             dy += match ev.unit {
