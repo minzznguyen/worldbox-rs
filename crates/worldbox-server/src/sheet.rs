@@ -287,9 +287,19 @@ fn quests_view(sheet: &Value, unit: Option<&Unit>, ai: bool, places: &[Place]) -
 
 /// Everything the character sheet page shows: the saved sheet plus how the character is doing in
 /// the world right now (health, attack, defence, speed, what they carry).
+/// Returns the currently held custom weapon (if any) so the Notebook's `Weapon` gear slot
+/// reflects AI-crafted weapons alongside the `Hand` slot.
+fn held_custom_weapon(u: &Unit) -> Option<&worldbox_core::CustomItem> {
+    let hid = u.held_item_id?;
+    u.custom_items
+        .iter()
+        .find(|c| c.id == hid && worldbox_core::is_weapon_item(&c.category, &c.hold_style, &c.name))
+}
+
 /// The six worn/held slots, in the notebook's order, each with the game's picture.
 fn gear_slots(u: &Unit) -> Vec<Value> {
     let inv = &u.inventory;
+    let custom_weapon = held_custom_weapon(u);
     [
         ("weapon", inv.weapon),
         ("tool", inv.tool),
@@ -305,6 +315,21 @@ fn gear_slots(u: &Unit) -> Vec<Value> {
             "name": k.name(),
             "icon": crate::icons::icon_data_url(crate::icons::item_kind_art(k)),
         }),
+        None if slot == "weapon" => match custom_weapon {
+            Some(c) => json!({
+                "slot": slot,
+                "name": c.name,
+                "qty": c.qty,
+                "icon": crate::icons::icon_data_url(&c.art),
+                "description": c.description,
+                "category": c.category,
+                "rarity": c.rarity.as_str(),
+                "rarity_label": c.rarity.label(),
+                "aura_color": c.rarity.aura_hex(),
+                "from_held": true,
+            }),
+            None => json!({ "slot": slot }),
+        },
         None => json!({ "slot": slot }),
     })
     .collect()
@@ -366,6 +391,8 @@ pub fn sheet_view(rec: &CharacterRecord, unit: Option<&Unit>, ai_connected: bool
 
     let inventory = unit.map(|u| {
         let slot = |k: Option<worldbox_core::ItemKind>| k.map(|k| k.name().to_string());
+        let weapon_name = slot(u.inventory.weapon)
+            .or_else(|| held_custom_weapon(u).map(|c| c.name.clone()));
         let custom: Vec<Value> = u
             .custom_items
             .iter()
@@ -382,7 +409,7 @@ pub fn sheet_view(rec: &CharacterRecord, unit: Option<&Unit>, ai_connected: bool
             .collect();
         json!({
             "equipped": {
-                "weapon": slot(u.inventory.weapon),
+                "weapon": weapon_name,
                 "tool": slot(u.inventory.tool),
                 "armor": slot(u.inventory.armor),
                 "offhand": slot(u.inventory.offhand),
@@ -467,5 +494,59 @@ mod tests {
         let got: Vec<_> = advance_quests(&mut sh, None, true, &[]).iter().map(|q| q.id).collect();
         assert_eq!(got, vec!["rising"]);
         assert_eq!(sh["gems"], json!(5));
+    }
+
+    #[test]
+    fn held_custom_weapon_populates_weapon_gear_slot() {
+        let mut world = worldbox_core::World::generate_for_world_id("classic-village", 42);
+        let ui = world.units.len();
+        let uid = world
+            .spawn_unit(Race::Human, 120.0, 75.0, worldbox_core::Traits::default())
+            .expect("unit should spawn");
+        world.units[ui].name = "BladeTester".into();
+        assert_eq!(world.units[ui].id, uid);
+        let art = "16x16|#1a1c24,#d9dde6,#e04848,#f2c94c|\
+0*13 1*2 0/0*12 1 2 1 0/0*11 1 2 2 1/0*10 1 2 2 1 0/0*9 1 2 2 1 0*2/0*8 1 2 2 1 0*3/\
+0*7 1 2 2 1 0*4/0*6 1 2 2 1 0*5/0*5 1 2 2 1 0*6/0*3 1*2 1 2 1 0*7/0*3 1 4 4 1 1 0*7/\
+0*3 1 1 4 4 1 0*7/0*2 1 3 1 1*2 0*8/0 1 3 1 0*11/0 1 4 1 0*11/0 1*2 0*12";
+        let item_id = world
+            .give_custom_item_with_rarity(
+                ui,
+                "Ruby Greatsword".into(),
+                "weapon".into(),
+                "A blazing ruby blade".into(),
+                1,
+                art.into(),
+                "sword".into(),
+                true,
+                Vec::new(),
+                0,
+                "none".into(),
+                Some(worldbox_core::ItemRarity::Epic),
+            )
+            .expect("custom weapon should craft");
+        assert_eq!(world.units[ui].held_item_id, Some(item_id));
+
+        let rec = CharacterRecord {
+            id: Uuid::new_v4(),
+            world_id: "classic-village".into(),
+            user_id: "u1".into(),
+            unit_id: Some(uid as i32),
+            name: "BladeTester".into(),
+            race: "Human".into(),
+            bio: String::new(),
+            personality: String::new(),
+            appearance: json!({ "sheet": new_sheet(Uuid::nil(), Race::Human) }),
+            home_x: 120,
+            home_y: 75,
+            created_at: chrono::Utc::now(),
+        };
+        let view = sheet_view(&rec, Some(&world.units[ui]), true, &[]);
+        assert_eq!(view["inventory"]["equipped"]["weapon"], json!("Epic Ruby Greatsword"));
+        let weapon_slot = &view["inventory"]["gear"][0];
+        assert_eq!(weapon_slot["slot"], json!("weapon"));
+        assert_eq!(weapon_slot["name"], json!("Epic Ruby Greatsword"));
+        assert_eq!(weapon_slot["rarity"], json!("epic"));
+        assert_eq!(weapon_slot["aura_color"], json!("#ba55ff"));
     }
 }

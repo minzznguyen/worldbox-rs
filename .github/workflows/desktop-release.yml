@@ -1,0 +1,250 @@
+name: Build & Publish Free Desktop Releases (Windows, macOS, Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v0.1.0-alpha.1). Leave blank to auto-tag from commit SHA."
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark GitHub Release as a pre-release (recommended while playtesting)"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-build-wasm:
+    name: Verify tests & build Bevy WASM bundle
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.validate_tag.outputs.tag }}
+    steps:
+      - name: Validate release tag early
+        id: validate_tag
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="v0.1.0-preview-${SHORT_SHA:0:7}"
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Rust & wasm32 target
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Run worldbox-core tests
+        run: cargo test -p worldbox-core --release
+
+      - name: Run worldbox-server tests
+        run: cargo test -p worldbox-server
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check web/agent-town.js
+          node --check web/local-play.js
+
+      - name: Build Bevy 0.15 WASM bundle
+        run: cargo build -p worldbox-game --target wasm32-unknown-unknown --profile wasm-release
+
+      - name: Detect wasm-bindgen version from Cargo.lock
+        id: wb
+        run: |
+          WB_VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          if [ -z "$WB_VER" ]; then
+            echo "Could not detect wasm-bindgen version" >&2
+            exit 1
+          fi
+          echo "Detected wasm-bindgen version: ${WB_VER}"
+          echo "version=${WB_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install verified wasm-bindgen-cli
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+
+      - name: Generate web/pkg bundle
+        run: |
+          rm -rf web/pkg
+          mkdir -p web/pkg
+          wasm-bindgen \
+            --out-dir web/pkg \
+            --out-name worldbox_game \
+            --target web \
+            --no-typescript \
+            target/wasm32-unknown-unknown/wasm-release/worldbox-game.wasm
+          sed -i "s/__BUILD_SHA__/${GITHUB_SHA::8}/g" web/index.html
+          sed -i "s|\(from ['\"]\./snippets/[^'\"]*\.js\)\(['\"]\)|\1?v=${GITHUB_SHA::8}\2|g" web/pkg/worldbox_game.js
+          ls -lh web/pkg/
+
+      - name: Upload compiled web dist for desktop bundlers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: web-dist
+          path: web
+          retention-days: 1
+
+  build-desktop:
+    name: Build desktop (${{ matrix.label }})
+    needs: verify-and-build-wasm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - label: macos-arm64
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            bundles: dmg
+          - label: linux-x64
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Clean git-tracked web/pkg before overlaying fresh build
+        shell: bash
+        run: rm -rf web/pkg
+
+      - name: Download compiled web dist
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-dist
+          path: web
+
+      - name: Install Linux GTK/WebKit dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Tauri Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Cache pinned tauri-cli binary
+        id: cache_tauri_cli
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-tauri
+            ~/.cargo/bin/cargo-tauri.exe
+          key: tauri-cli-2.13.1-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install pinned Tauri CLI (2.13.1)
+        if: steps.cache_tauri_cli.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo install tauri-cli --version "=2.13.1" --locked
+
+      - name: Build Tauri desktop installers
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          cargo tauri --version
+          cargo tauri build --target "${{ matrix.rust_target }}" --bundles "${{ matrix.bundles }}"
+
+      - name: Collect installers into staging directory
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          BUNDLE_DIR="src-tauri/target/${{ matrix.rust_target }}/release/bundle"
+          find "$BUNDLE_DIR" -maxdepth 2 -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" \) -exec cp -v {} release-assets/ \;
+          ls -lh release-assets/
+
+      - name: Upload platform installers
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    name: Publish free GitHub Release
+    needs: [verify-and-build-wasm, build-desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform installers
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: desktop-*
+          path: all-assets
+          merge-multiple: true
+
+      - name: Compute SHA-256 checksums
+        run: |
+          cd all-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-build-wasm.outputs.release_tag }}
+          TARGET_SHA: ${{ github.sha }}
+          IS_PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || contains(needs.verify-and-build-wasm.outputs.release_tag, '-') }}
+        run: |
+          NOTES="Free multi-platform desktop playtest build of **WorldBox** (Windows, macOS, Linux).\n\n- Download the installer for your OS below (verify with \`SHA256SUMS.txt\`).\n- To test inside Steam for free before publishing: open Steam → **Games → Add a Non-Steam Game to My Library...** and select the installed WorldBox app.\n- Press \`F11\` (or \`Alt+Enter\`) for fullscreen, and use **Quit to desktop** on the Start Screen to exit cleanly."
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            EXISTING_PRE=$(gh release view "$TAG" --repo "${{ github.repository }}" --json isPrerelease -q .isPrerelease)
+            if [ "$EXISTING_PRE" != "true" ]; then
+              echo "Refusing to overwrite existing stable release $TAG; cut a new version tag instead." >&2
+              exit 1
+            fi
+            gh release upload "$TAG" all-assets/* --clobber --repo "${{ github.repository }}"
+          else
+            ARGS=(--target "$TARGET_SHA" --title "WorldBox $TAG" --notes "$(printf '%b' "$NOTES")" --repo "${{ github.repository }}")
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" all-assets/* "${ARGS[@]}"
+          fi

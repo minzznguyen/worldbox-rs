@@ -4,7 +4,23 @@
 // keeping characters in this browser's localStorage. Nothing is sent anywhere.
 (function () {
   const params = new URLSearchParams(window.location.search);
-  const STANDALONE = !params.get("api") && params.has("standalone");
+  function parseAllowedApiBase(raw) {
+    if (!raw) return "";
+    try {
+      const u = new URL(String(raw).trim());
+      const host = u.hostname.toLowerCase();
+      const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+      const isTrusted =
+        (u.protocol === "https:" && host === "worldbox-server-h2hh.onrender.com") ||
+        (isLoopback && (u.protocol === "http:" || u.protocol === "https:")) ||
+        ((u.protocol === "http:" || u.protocol === "https:") && u.origin === window.location.origin);
+      return isTrusted ? `${u.origin}${u.pathname}`.replace(/\/+$/, "") : "";
+    } catch {
+      return "";
+    }
+  }
+  const SAFE_API_PARAM = parseAllowedApiBase(params.get("api"));
+  const STANDALONE = !SAFE_API_PARAM && params.has("standalone");
   if (!STANDALONE) return;
 
   const BASE = "https://local.worldbox";

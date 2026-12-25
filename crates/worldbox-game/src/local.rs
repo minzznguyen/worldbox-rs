@@ -360,6 +360,11 @@ fn gathering_targets(world: &World, u: &Unit) -> Value {
 fn unit_view(world: &World, u: &Unit, race: Race) -> Value {
     use icons::{icon_data_url, item_kind_art, BOAT, STONE, WOOD};
     let inv = &u.inventory;
+    let custom_weapon = u.held_item_id.and_then(|hid| {
+        u.custom_items
+            .iter()
+            .find(|c| c.id == hid && worldbox_core::is_weapon_item(&c.category, &c.hold_style, &c.name))
+    });
     let gear: Vec<Value> = [
         ("weapon", inv.weapon),
         ("tool", inv.tool),
@@ -371,6 +376,21 @@ fn unit_view(world: &World, u: &Unit, race: Race) -> Value {
     .into_iter()
     .map(|(slot, k)| match k {
         Some(k) => json!({ "slot": slot, "name": k.name(), "icon": icon_data_url(item_kind_art(k)) }),
+        None if slot == "weapon" => match custom_weapon {
+            Some(c) => json!({
+                "slot": slot,
+                "name": c.name,
+                "qty": c.qty,
+                "icon": icon_data_url(&c.art),
+                "description": c.description,
+                "category": c.category,
+                "rarity": c.rarity.as_str(),
+                "rarity_label": c.rarity.label(),
+                "aura_color": c.rarity.aura_hex(),
+                "from_held": true,
+            }),
+            None => json!({ "slot": slot }),
+        },
         None => json!({ "slot": slot }),
     })
     .collect();
@@ -392,6 +412,7 @@ fn unit_view(world: &World, u: &Unit, race: Race) -> Value {
         }));
     }
     let slot = |k: Option<worldbox_core::ItemKind>| k.map(|k| k.name().to_string());
+    let weapon_name = slot(inv.weapon).or_else(|| custom_weapon.map(|c| c.name.clone()));
     let items: Vec<Value> = u
         .custom_items
         .iter()
@@ -409,7 +430,7 @@ fn unit_view(world: &World, u: &Unit, race: Race) -> Value {
         },
         "inventory": {
             "equipped": {
-                "weapon": slot(inv.weapon), "tool": slot(inv.tool), "armor": slot(inv.armor),
+                "weapon": weapon_name, "tool": slot(inv.tool), "armor": slot(inv.armor),
                 "offhand": slot(inv.offhand), "utility": slot(inv.utility), "consumable": slot(inv.consumable),
             },
             "wood": u.wood, "stone": u.stone, "boat": u.has_boat, "items": items, "gear": gear, "pack": pack,

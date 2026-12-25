@@ -70,13 +70,40 @@
       const host = (() => { try { return embed && window.parent !== window ? window.parent : null; } catch { return null; } })();
       // The web version has no server: the game in the page draws each world's map picture,
       // and the grid of worlds comes from ways.json beside this page.
-      const standalone = !params.get("api") && params.has("standalone");
-      const api = (params.get("api") || (/\.github\.io$/i.test(location.hostname) ? "https://worldbox-server-h2hh.onrender.com" : location.origin)).replace(/\/$/, "");
-      const keepApi = params.get("api") ? `&api=${params.get("api")}` : standalone && params.has("standalone") ? "&standalone" : "";
+      const DEFAULT_RENDER_API = "https://worldbox-server-h2hh.onrender.com";
+      const parseAllowedApiBase = (raw) => {
+        if (!raw) return "";
+        try {
+          const u = new URL(String(raw).trim());
+          const host = u.hostname.toLowerCase();
+          const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+          const isTrusted =
+            (u.protocol === "https:" && host === "worldbox-server-h2hh.onrender.com") ||
+            (isLoopback && (u.protocol === "http:" || u.protocol === "https:")) ||
+            ((u.protocol === "http:" || u.protocol === "https:") && u.origin === location.origin);
+          if (!isTrusted) return "";
+          return `${u.origin}${u.pathname}`.replace(/\/+$/, "");
+        } catch {
+          return "";
+        }
+      };
+      const rawApi = parseAllowedApiBase(params.get("api"));
+      const standalone = !rawApi && params.has("standalone");
+      const useRenderBackend =
+        /\.github\.io$/i.test(location.hostname) ||
+        location.protocol === "tauri:" ||
+        /(^|\.)tauri\.localhost$/i.test(location.hostname);
+      const api = (rawApi || (useRenderBackend ? DEFAULT_RENDER_API : location.origin)).replace(/\/$/, "");
+      const keepApi = rawApi ? `&api=${encodeURIComponent(rawApi)}` : standalone && params.has("standalone") ? "&standalone" : "";
       const clean = (raw) =>
         String(raw || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
       const main = document.getElementById("main");
-      const say = (text) => { main.innerHTML = `<div class="msg">${text}</div>`; };
+      const say = (text) => {
+        const div = document.createElement("div");
+        div.className = "msg";
+        div.textContent = String(text ?? "");
+        main.replaceChildren(div);
+      };
 
       const here = clean(params.get("world") || localStorage.getItem("wb_agent_world_id"));
       if (!here) {

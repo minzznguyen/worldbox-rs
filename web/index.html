@@ -233,7 +233,15 @@
     // 2. If hosted on a static CDN (GitHub Pages / Cloudflare Pages / Netlify), transparently runs
     //    SmolLM2-135M-Instruct (quantized ONNX) directly inside the browser via Transformers.js!
     const origFetch = window.fetch.bind(window);
-    const isStaticHost = /\.(github\.io|pages\.dev|netlify\.app|vercel\.app)$/i.test(location.hostname);
+    const isTauriApp = Boolean(
+      window.__TAURI_INTERNALS__ ||
+      location.protocol === "tauri:" ||
+      /(^|\.)tauri\.localhost$/i.test(location.hostname)
+    );
+    window.__wbIsDesktop = isTauriApp;
+    const isStaticHost =
+      isTauriApp ||
+      /\.(github\.io|pages\.dev|netlify\.app|vercel\.app)$/i.test(location.hostname);
     let backendAvailable = isStaticHost ? false : null;
     let browserGeneratorPromise = null;
     let llmBusy = false;
@@ -308,6 +316,7 @@
     }
 
     async function ensureBrowserLLM() {
+      if (isTauriApp) return null;
       if (!browserGeneratorPromise) {
         browserGeneratorPromise = (async () => {
           const { pipeline } = await import(
@@ -905,15 +914,45 @@
       return `${base}-${rand}`;
     }
 
+    function sanitizeApiParam(raw) {
+      if (!raw) return "";
+      try {
+        const u = new URL(String(raw).trim());
+        const host = u.hostname.toLowerCase();
+        const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+        const isTrusted =
+          (u.protocol === "https:" && host === "worldbox-server-h2hh.onrender.com") ||
+          (isLoopback && (u.protocol === "http:" || u.protocol === "https:")) ||
+          ((u.protocol === "http:" || u.protocol === "https:") && u.origin === location.origin);
+        if (!isTrusted) return "";
+        return `${u.origin}${u.pathname}`.replace(/\/+$/, "");
+      } catch {
+        return "";
+      }
+    }
+
     function applyServerIdToUrl(serverId, displayName) {
       const clean = slugifyServerId(serverId) || makeFreshServerId("village");
       try {
         // Keep ?api= (a local or other game server) in the address, with the world, so a
-        // reload comes back to the same world on the same server.
-        const api = new URLSearchParams(location.search).get("api");
-        const standalone = new URLSearchParams(location.search).has("standalone");
-        const query = api ? `?world=${clean}&api=${api}` : standalone ? `?world=${clean}&standalone` : "";
-        history.replaceState({ worldId: clean }, "", `${basePathPrefix}${clean}${query}`);
+        // reload comes back to the same world on the same server. Inside the Tauri desktop
+        // app, always keep the root path with ?world=... so reloads never 404.
+        const api = sanitizeApiParam(new URLSearchParams(location.search).get("api"));
+        const standalone = !api && new URLSearchParams(location.search).has("standalone");
+        if (window.__wbIsDesktop) {
+          const qs = new URLSearchParams();
+          qs.set("world", clean);
+          if (api) qs.set("api", api);
+          if (standalone) qs.set("standalone", "");
+          history.replaceState({ worldId: clean }, "", `${basePathPrefix}?${qs.toString()}`);
+        } else {
+          const query = api
+            ? `?world=${encodeURIComponent(clean)}&api=${encodeURIComponent(api)}`
+            : standalone
+              ? `?world=${encodeURIComponent(clean)}&standalone`
+              : "";
+          history.replaceState({ worldId: clean }, "", `${basePathPrefix}${clean}${query}`);
+        }
       } catch {}
       localStorage.setItem("wb_agent_world_id", clean);
       window.__wbCurrentServerId = clean;
@@ -959,6 +998,13 @@
     };
 
     const initialWorldParam = slugifyServerId(new URLSearchParams(location.search).get("world"));
+    const savedDesktopWorld = isTauriApp
+      ? slugifyServerId(localStorage.getItem("wb_agent_world_id")) || "classic-village"
+      : "";
+    const bootWorld = initialWorldParam || savedDesktopWorld;
+    if (bootWorld) {
+      window.__wbCurrentServerId = bootWorld;
+    }
 
     window.__wbOpenWorldCreator = () => {
       creatorEl.classList.remove("hidden");
@@ -1118,8 +1164,10 @@
     function onWasmReady() {
       loader.classList.add("fade-out");
       setTimeout(() => loader.remove(), 320);
-      // The web version (no server) opens straight into the town.
-      const firstWorld = initialWorldParam || (window.__wbStandalone ? "norcal-town" : "");
+      // The desktop app and server-free web mode open straight into the town.
+      const firstWorld =
+        bootWorld ||
+        (window.__wbStandalone ? "norcal-town" : "");
       if (firstWorld) {
         applyServerIdToUrl(firstWorld, firstWorld);
         canvas.focus();
@@ -1133,15 +1181,15 @@
         // Prefetch saved world snapshot & agents in parallel with downloading WASM
         // so Frame 1 restores directly to the persisted Year/state with ZERO Year 1 flash!
         let restorePromise = Promise.resolve();
-        if (initialWorldParam) {
+        if (bootWorld) {
           window.__wbRestorePending = true;
-          window.__wbCurrentServerId = initialWorldParam;
+          window.__wbCurrentServerId = bootWorld;
           statusEl.textContent = "Loading...";
           restorePromise = new Promise((resolve) => {
             const tryLoad = () => {
               if (typeof window.__wbLoadPersistentWorld === "function") {
                 Promise.race([
-                  window.__wbLoadPersistentWorld(initialWorldParam),
+                  window.__wbLoadPersistentWorld(bootWorld),
                   new Promise((r) => setTimeout(r, 4000)),
                 ]).finally(resolve);
               } else {

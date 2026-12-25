@@ -5,6 +5,7 @@ members = [
     "crates/worldbox-game",
     "crates/worldbox-server",
 ]
+exclude = ["src-tauri"]
 
 [profile.release]
 opt-level = "z"

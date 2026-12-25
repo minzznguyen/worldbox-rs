@@ -14,14 +14,32 @@
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-  // Where the game server is: ?api= if given, else the live Render backend. Pass ?standalone
-  // to run the town in the browser via window.__wbLocalApi (local-play.js) with localStorage.
-  const STANDALONE = !params.get("api") && params.has("standalone");
+  // Where the game server is: ?api= if given (and allowlisted), else the live Render backend.
+  // Pass ?standalone to run the town in the browser via window.__wbLocalApi (local-play.js).
+  const DEFAULT_RENDER_API = "https://worldbox-server-h2hh.onrender.com";
+  function parseAllowedApiBase(raw) {
+    if (!raw) return "";
+    try {
+      const u = new URL(String(raw).trim());
+      const host = u.hostname.toLowerCase();
+      const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+      const isTrusted =
+        (u.protocol === "https:" && host === "worldbox-server-h2hh.onrender.com") ||
+        (isLoopback && (u.protocol === "http:" || u.protocol === "https:")) ||
+        ((u.protocol === "http:" || u.protocol === "https:") && u.origin === window.location.origin);
+      if (!isTrusted) return "";
+      return `${u.origin}${u.pathname}`.replace(/\/+$/, "");
+    } catch {
+      return "";
+    }
+  }
+  const SAFE_API_PARAM = parseAllowedApiBase(params.get("api"));
+  const STANDALONE = !SAFE_API_PARAM && params.has("standalone");
   window.__wbStandalone = STANDALONE;
   const LOCAL_API_BASE = "https://local.worldbox";
   const AUTH_SERVER_HTTP = (
-    params.get("api") ||
-    (STANDALONE ? LOCAL_API_BASE : "https://worldbox-server-h2hh.onrender.com")
+    SAFE_API_PARAM ||
+    (STANDALONE ? LOCAL_API_BASE : DEFAULT_RENDER_API)
   ).replace(/\/$/, "");
   const AUTH_SERVER_WS = AUTH_SERVER_HTTP.replace(/^http/, "ws");
   let apiBase = AUTH_SERVER_HTTP;
@@ -55,7 +73,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function supaHeaders() {
@@ -1799,8 +1818,8 @@
     #pc-notebook .qbar i { display: block; height: 100%; background: #4f8f4a; }
     #pc-notebook .item { display: flex; justify-content: space-between; gap: 10px; }
     #pc-notebook .rar { font: 700 0.62rem Inter, sans-serif; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; margin-right: 6px; color: #fff; }
-    #pc-notebook .rar.common { background: #8a8f9a; } #pc-notebook .rar.uncommon { background: #3f9a4a; }
-    #pc-notebook .rar.epic { background: #8a4ad0; } #pc-notebook .rar.legendary { background: #d08a1e; }
+    #pc-notebook .rar.common { background: #409cff; } #pc-notebook .rar.uncommon { background: #38da72; color: #0a2414; }
+    #pc-notebook .rar.epic { background: #ba55ff; } #pc-notebook .rar.legendary { background: #ffe830; color: #1b1808; }
     #pc-notebook .purse { display: flex; gap: 22px; margin-top: 8px; }
     #pc-notebook .purse span { display: inline-flex; align-items: center; gap: 6px; }
     #pc-notebook .slots { display: grid; gap: 6px; margin: 6px 0 4px; }
@@ -1813,9 +1832,10 @@
     #pc-notebook .slot.empty { opacity: 0.78; }
     #pc-notebook .slot.full { cursor: default; outline: none; }
     #pc-notebook .slot.full:hover, #pc-notebook .slot.full:focus { border-color: #f2d27a; }
-    #pc-notebook .slot.uncommon { box-shadow: inset 0 0 10px #4fd060, 0 0 0 1px #3f9a4a; }
-    #pc-notebook .slot.epic { box-shadow: inset 0 0 10px #b070ff, 0 0 0 1px #8a4ad0; }
-    #pc-notebook .slot.legendary { box-shadow: inset 0 0 12px #ffb52e, 0 0 0 1px #d08a1e; }
+    #pc-notebook .slot.common { box-shadow: inset 0 0 10px #409cff, 0 0 0 1px #2f7ad9; }
+    #pc-notebook .slot.uncommon { box-shadow: inset 0 0 10px #38da72, 0 0 0 1px #259e50; }
+    #pc-notebook .slot.epic { box-shadow: inset 0 0 10px #ba55ff, 0 0 0 1px #8a36d0; }
+    #pc-notebook .slot.legendary { box-shadow: inset 0 0 12px #ffe830, 0 0 0 1px #d4b010; }
     #pc-notebook .slot img { width: 40px; height: 40px; image-rendering: pixelated; filter: drop-shadow(1px 2px 0 rgba(0,0,0,0.4)); }
     #pc-notebook .slot .ph { font: 700 1.2rem Inter, sans-serif; color: #f6efd9; }
     #pc-notebook .slot .qty { position: absolute; right: 3px; bottom: 2px; font: 800 0.72rem Inter, sans-serif; color: #fff;
@@ -2401,7 +2421,8 @@
     const gear = inv.gear || Object.entries(inv.equipped || {}).map(([slot, name]) => (name ? { slot, name } : { slot }));
     const all = inv.pack || [];
     const inHand = all.find((it) => it.held);
-    const hand = inHand ? { ...inHand, held: false } : null;
+    const heldInGear = gear.some((g) => g && g.from_held);
+    const hand = inHand && !heldInGear ? { ...inHand, held: false } : null;
     out += `<div class="sec">Worn and held</div><div class="slots gear">${invSlot(hand, "Hand")}${gear.map((g) => invSlot(g, GEAR_LABELS[g.slot] || g.slot)).join("")}</div>`;
     const pack = all.filter((it) => it !== inHand);
     const n = Math.max(PACK_SLOTS, Math.ceil(pack.length / 5) * 5);
@@ -2469,9 +2490,8 @@
 
   function mapPage() {
     const world = window.__wbCurrentServerId || getCurrentServerId() || "";
-    const api = params.get("api");
     const base = location.pathname.includes("/worldbox-rs/") ? "/worldbox-rs/" : "/";
-    const src = `${base}map.html?embed=1&world=${encodeURIComponent(world)}${api ? `&api=${encodeURIComponent(api)}` : params.has("standalone") ? "&standalone" : ""}`;
+    const src = `${base}map.html?embed=1&world=${encodeURIComponent(world)}${SAFE_API_PARAM ? `&api=${encodeURIComponent(SAFE_API_PARAM)}` : STANDALONE ? "&standalone" : ""}`;
     return `<iframe title="Map" src="${escapeHtml(src)}"></iframe>`;
   }
   const NB_PAGES = { inventory: ["Inventory", inventoryPage], stats: ["Stats", statsPage], quests: ["Quests", questsPage], map: ["Map", mapPage] };
@@ -2539,14 +2559,21 @@
   function startShell(inner) {
     const world = getCurrentServerId() || "";
     const town = townOf(world);
+    const bgUrl = STANDALONE
+      ? ((window.__wbLocalMaps || {})[town] || "")
+      : `${apiBase}/api/worlds/${encodeURIComponent(town)}/map.png`;
     startEl.innerHTML = `
-      <div class="bg" style="background-image:url('${STANDALONE ? ((window.__wbLocalMaps || {})[town] || "") : `${apiBase}/api/worlds/${encodeURIComponent(town)}/map.png`}')"></div>
+      <div class="bg"></div>
       <div class="shade"></div>
       <div class="wrap">
         <div class="logo"><h1>WorldBox</h1><div>A small town in the Northern California redwoods</div></div>
         <div class="panel">${inner}</div>
         ${world ? `<div class="world">World: ${escapeHtml(world)}</div>` : ""}
       </div>`;
+    const bgEl = startEl.querySelector(".bg");
+    if (bgEl && bgUrl && /^(https?:|data:image\/png;base64,)/.test(bgUrl)) {
+      bgEl.style.backgroundImage = `url(${JSON.stringify(bgUrl)})`;
+    }
     startEl.classList.add("open");
   }
 
@@ -2574,20 +2601,47 @@
   }
   const canvas = () => document.getElementById("bevy-canvas");
 
+  const isDesktopApp = () => Boolean(window.__wbIsDesktop || window.__TAURI_INTERNALS__);
+  const invokeDesktop = (cmd, args) => {
+    const fn = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+    return typeof fn === "function" ? fn(cmd, args || {}) : Promise.resolve(null);
+  };
+  if (isDesktopApp()) {
+    window.addEventListener("keydown", (e) => {
+      if (e.repeat) return;
+      const t = e.target;
+      const isEditable = Boolean(
+        t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)
+      );
+      const isF11 = e.key === "F11" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+      const isAltEnter = e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !isEditable;
+      if (isF11 || isAltEnter) {
+        e.preventDefault();
+        e.stopPropagation();
+        invokeDesktop("toggle_fullscreen").catch(() => {});
+      }
+    }, true);
+  }
+
   function showStartMenu() {
     const cont = active
       ? `<button class="big primary" id="st-continue"><span class="ic" style="background:${RACE_COLOR[activeSheet?.race] || "#e8c27a"}">${escapeHtml(active.name.charAt(0).toUpperCase())}</span>
            <span><b>Continue as ${escapeHtml(active.name)}</b><span class="s">${activeSheet ? `Level ${fmt(activeSheet.level)} ${escapeHtml(activeSheet.race)} · ${fmt(activeSheet.gold)} coins · ${fmt(activeSheet.gems)} gems` : "Pick up where you left off"}</span></span></button>`
       : "";
+    const desktopBtns = isDesktopApp()
+      ? `<button class="watch" id="st-fullscreen">Fullscreen (F11)</button><button class="watch" id="st-quit">Quit to desktop</button>`
+      : "";
     startShell(`
       ${cont}
       <button class="big" id="st-new"><span class="ic">+</span><span><b>Create a character</b><span class="s">Name them, pick a race and give them a story.</span></span></button>
       <button class="big" id="st-load"><span class="ic">&#8635;</span><span><b>Load a character</b><span class="s">Play as someone you made before.</span></span></button>
-      <div class="row" style="justify-content:center"><button class="watch" id="st-watch">Just watch the town</button></div>`);
+      <div class="row" style="justify-content:center;gap:18px;flex-wrap:wrap"><button class="watch" id="st-watch">Just watch the town</button>${desktopBtns}</div>`);
     startEl.querySelector("#st-continue")?.addEventListener("click", () => enterGame());
     startEl.querySelector("#st-new").addEventListener("click", showStartCreate);
     startEl.querySelector("#st-load").addEventListener("click", showStartLoad);
     startEl.querySelector("#st-watch").addEventListener("click", () => enterGame(true));
+    startEl.querySelector("#st-fullscreen")?.addEventListener("click", () => invokeDesktop("toggle_fullscreen").catch(() => {}));
+    startEl.querySelector("#st-quit")?.addEventListener("click", () => invokeDesktop("quit_app").catch(() => {}));
   }
 
   // Characters live in the town, wherever round it you happen to be.

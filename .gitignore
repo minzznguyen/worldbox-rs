@@ -4,3 +4,5 @@
 .DS_Store
 web/pkg/*.gz
 /data/
+/src-tauri/target
+/src-tauri/gen/schemas
