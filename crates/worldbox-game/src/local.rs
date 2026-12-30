@@ -20,6 +20,9 @@ use crate::SandboxRes;
 mod icons;
 #[path = "../../worldbox-server/src/bar_view.rs"]
 mod bar_view;
+#[path = "../../worldbox-server/src/battle_view.rs"]
+#[allow(dead_code)]
+mod battle_view;
 #[path = "../../worldbox-server/src/selfie.rs"]
 #[allow(dead_code)]
 mod selfie;
@@ -293,16 +296,186 @@ pub fn local_commands(mut sandbox: ResMut<SandboxRes>, mut chat: ResMut<ChatRes>
                 let now = (wb_local_now_ms() / 1000.0) as i64;
                 let gold = cmd.get("gold").and_then(Value::as_i64).unwrap_or(0);
                 let world = &mut sandbox.world;
+                let txt = s("text");
                 let done = match town.players.get(&s("id")) {
-                    Some(&uid) => bar_view::answer(world, uid, &s("text"), gold, now).map(|a| {
+                    Some(&uid) => bar_view::answer(world, uid, &txt, gold, now).map(|a| {
                         let view = world.units.iter().find(|u| u.id == uid).map(|u| bar_view::view(world, u, now));
                         json!({ "text": a.text, "cost": a.cost, "bar": view })
                     }),
                     None => None,
                 };
                 let mut out = done.unwrap_or_else(|| json!({}));
-                out["show_menu"] = json!(bar_view::hear(&s("text")) == Some(bar_view::Heard::Menu));
+                if out.get("text").is_none() {
+                    if let Some(&uid) = town.players.get(&s("id")) {
+                        let in_b = worldbox_core::combat::active_battle_for_unit(world, uid).map(|b| b.id);
+                        if let Some(intent) = battle_view::hear_combat(&txt, in_b.is_some()) {
+                            match (intent, in_b) {
+                                (worldbox_core::combat::CombatIntent::StartBattle(target), None) => {
+                                    if let Some((tid, _)) = battle_view::resolve_unit_by_name(world, &target) {
+                                        let player_ids: Vec<u32> = town.players.values().copied().collect();
+                                        let b_npc = !player_ids.contains(&tid);
+                                        if let Ok(bid) = worldbox_core::combat::start_battle(world, uid, tid, false, b_npc, now) {
+                                            if let Some(b) = world.battles.iter().find(|b| b.id == bid) {
+                                                out["text"] = json!(format!("Battle started inside {}!", b.venue_name));
+                                                out["battle"] = battle_view::public_battle_view(b);
+                                            }
+                                        }
+                                    } else {
+                                        out["text"] = json!(format!("Couldn't find '{}' in this world.", target));
+                                    }
+                                }
+                                (intent, Some(bid)) => {
+                                    let resolved = if let Some(b) = world.battles.iter().find(|b| b.id == bid) {
+                                        b.fighters.iter().find(|f| f.unit_id == uid)
+                                            .and_then(|f| worldbox_core::combat::match_ability_intent(&txt, &f.abilities))
+                                            .unwrap_or(intent)
+                                    } else { intent };
+                                    match worldbox_core::combat::execute_turn(world, bid, uid, resolved, now) {
+                                        Ok(o) => {
+                                            let mut msg = o.summary;
+                                            if !o.battle_finished {
+                                                if let Some(bp) = world.battles.iter().position(|b| b.id == bid) {
+                                                    let ni = world.battles[bp].turn_idx.min(1);
+                                                    if world.battles[bp].fighters[ni].is_npc {
+                                                        let nid = world.battles[bp].fighters[ni].unit_id;
+                                                        let ai_i = worldbox_core::combat::choose_auto_intent(
+                                                            &world.battles[bp].fighters[ni],
+                                                            &world.battles[bp].fighters[1 - ni],
+                                                        );
+                                                        if let Ok(oo) = worldbox_core::combat::execute_turn(world, bid, nid, ai_i, now) {
+                                                            msg = format!("{} {}", msg, oo.summary);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            out["text"] = json!(msg);
+                                        }
+                                        Err(e) => out["text"] = json!(e),
+                                    }
+                                    if let Some(b) = world.battles.iter().find(|b| b.id == bid) {
+                                        out["battle"] = battle_view::public_battle_view(b);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                out["show_menu"] = json!(bar_view::hear(&txt) == Some(bar_view::Heard::Menu));
                 wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
+                town.publish_in = 0.0;
+            }
+            "battle_list" => {
+                let world = &sandbox.world;
+                let player_names: Vec<String> = town
+                    .players
+                    .values()
+                    .filter_map(|uid| world.units.iter().find(|u| u.id == *uid).map(|u| u.name.clone()))
+                    .collect();
+                let battles: Vec<Value> = world.battles.iter().rev().map(battle_view::public_battle_view).collect();
+                let fighters = battle_view::fighters_list(world, &player_names);
+                let out = json!({ "world_id": town.world_id, "battles": battles, "fighters": fighters });
+                wb_local_put("__wbLocalBattle", &s("ask"), &out.to_string());
+            }
+            "battle_start" => {
+                let now = (wb_local_now_ms() / 1000.0) as i64;
+                let world = &mut sandbox.world;
+                let player_ids: Vec<u32> = town.players.values().copied().collect();
+                let out = match (
+                    battle_view::resolve_unit_by_name(world, &s("fighter_a")),
+                    battle_view::resolve_unit_by_name(world, &s("fighter_b")),
+                ) {
+                    (Some((aid, an)), Some((bid_u, bn))) => {
+                        match worldbox_core::combat::start_battle(
+                            world,
+                            aid,
+                            bid_u,
+                            !player_ids.contains(&aid),
+                            !player_ids.contains(&bid_u),
+                            now,
+                        ) {
+                            Ok(bid) => {
+                                let b = world.battles.iter().find(|b| b.id == bid).unwrap();
+                                json!({ "ok": true, "text": format!("{} challenges {}!", an, bn), "battle": battle_view::public_battle_view(b) })
+                            }
+                            Err(e) => json!({ "error": e }),
+                        }
+                    }
+                    _ => json!({ "error": "Could not find one of those fighters." }),
+                };
+                wb_local_put("__wbLocalBattle", &s("ask"), &out.to_string());
+                town.publish_in = 0.0;
+            }
+            "battle_cmd" => {
+                let now = (wb_local_now_ms() / 1000.0) as i64;
+                let bid = cmd.get("battle_id").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let auto_opp = cmd.get("auto_opponent").and_then(Value::as_bool).unwrap_or(true);
+                let actor_name = s("actor");
+                let command = s("command");
+                let world = &mut sandbox.world;
+                let out = if let Some(b_pos) = world.battles.iter().position(|b| b.id == bid) {
+                    let turn_idx = world.battles[b_pos].turn_idx.min(1);
+                    let actor_id = if !actor_name.is_empty() {
+                        world.battles[b_pos].fighters.iter().find(|f| f.name.eq_ignore_ascii_case(&actor_name)).map(|f| f.unit_id)
+                    } else {
+                        Some(world.battles[b_pos].fighters[turn_idx].unit_id)
+                    };
+                    if let Some(aid) = actor_id {
+                        let abs = world.battles[b_pos].fighters.iter().find(|f| f.unit_id == aid).unwrap().abilities.clone();
+                        match worldbox_core::combat::match_ability_intent(&command, &abs)
+                            .or_else(|| worldbox_core::combat::parse_ability_arg(&command, &abs).map(worldbox_core::combat::CombatIntent::UseAbility))
+                        {
+                            Some(intent) => match worldbox_core::combat::execute_turn(world, bid, aid, intent, now) {
+                                Ok(o) => {
+                                    let mut opp_text: Option<String> = None;
+                                    if !o.battle_finished && auto_opp {
+                                        if let Some(bp2) = world.battles.iter().position(|b| b.id == bid) {
+                                            let ni = world.battles[bp2].turn_idx.min(1);
+                                            let nid = world.battles[bp2].fighters[ni].unit_id;
+                                            let ai_i = worldbox_core::combat::choose_auto_intent(
+                                                &world.battles[bp2].fighters[ni],
+                                                &world.battles[bp2].fighters[1 - ni],
+                                            );
+                                            if let Ok(oo) = worldbox_core::combat::execute_turn(world, bid, nid, ai_i, now) {
+                                                opp_text = Some(oo.summary);
+                                            }
+                                        }
+                                    }
+                                    let bv = world.battles.iter().find(|b| b.id == bid).map(battle_view::public_battle_view);
+                                    json!({ "ok": true, "text": o.summary, "opponent_text": opp_text, "battle": bv })
+                                }
+                                Err(e) => json!({ "error": e }),
+                            },
+                            None => json!({ "error": "Try a move like 'light attack', 'big slash', 'stun', 'big ultimate', 'recharge', or 'flee'." }),
+                        }
+                    } else {
+                        json!({ "error": "Fighter not in battle." })
+                    }
+                } else {
+                    json!({ "error": "Battle not found." })
+                };
+                wb_local_put("__wbLocalBattle", &s("ask"), &out.to_string());
+                town.publish_in = 0.0;
+            }
+            "battle_auto" => {
+                let now = (wb_local_now_ms() / 1000.0) as i64;
+                let bid = cmd.get("battle_id").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let world = &mut sandbox.world;
+                let out = if let Some(bp) = world.battles.iter().position(|b| b.id == bid) {
+                    let ti = world.battles[bp].turn_idx.min(1);
+                    let aid = world.battles[bp].fighters[ti].unit_id;
+                    let ai_i = worldbox_core::combat::choose_auto_intent(&world.battles[bp].fighters[ti], &world.battles[bp].fighters[1 - ti]);
+                    match worldbox_core::combat::execute_turn(world, bid, aid, ai_i, now) {
+                        Ok(o) => {
+                            let bv = world.battles.iter().find(|b| b.id == bid).map(battle_view::public_battle_view);
+                            json!({ "ok": true, "text": o.summary, "battle": bv })
+                        }
+                        Err(e) => json!({ "error": e }),
+                    }
+                } else {
+                    json!({ "error": "Battle not found." })
+                };
+                wb_local_put("__wbLocalBattle", &s("ask"), &out.to_string());
                 town.publish_in = 0.0;
             }
             // A drink bought off the board, or one of theirs drunk.

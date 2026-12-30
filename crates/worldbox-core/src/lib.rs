@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod combat;
 pub mod daytime;
 pub mod norcal;
 pub mod pixel_art;
@@ -43,4 +44,8 @@ pub use world::{
     BUILDING_WOOD_COST, MAX_CHAT_MESSAGES, MAX_CUSTOM_ITEMS_PER_UNIT, MAX_CUSTOM_STRUCTURES,
     MAX_DRAGONS, MAX_INTERACTIONS, MAX_WORLD_FX, MAX_WORLD_ITEMS, WALL_STONE_COST, WORLD_H,
     WORLD_W,
+};
+pub use combat::{
+    AbilitySlot, ActiveStatus, BattleLogEntry, BattleState, CombatIntent, FighterState, StatusKind,
+    TurnOutcome, WeaponAbility,
 };

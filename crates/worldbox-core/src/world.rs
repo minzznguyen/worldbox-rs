@@ -1004,7 +1004,7 @@ pub fn item_name_matches(stored: &str, query: &str) -> bool {
     strip_rarity_prefix(s).eq_ignore_ascii_case(strip_rarity_prefix(q))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CustomItem {
     pub id: u32,
     pub name: String,
@@ -1022,6 +1022,8 @@ pub struct CustomItem {
     pub anim_motion: String,
     /// Server-rolled rarity tier controlling item aura color and weapon name prefix
     pub rarity: ItemRarity,
+    /// Backend-only 4 secret core weapon abilities (empty for non-weapons; never serialized to frontend)
+    pub abilities: Vec<crate::combat::WeaponAbility>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1964,6 +1966,7 @@ pub struct World {
     pub chat_messages: Vec<ChatMessage>,
     pub world_fx: Vec<WorldFx>,
     pub interactions: Vec<InteractionEvent>,
+    pub battles: Vec<crate::combat::BattleState>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
     /// The town clock (`daytime`), as whoever runs this world last told it. Not saved.
@@ -1972,6 +1975,7 @@ pub struct World {
     pub(crate) next_dragon_id: u32,
     pub(crate) next_kingdom_id: u32,
     pub(crate) next_custom_id: u32,
+    pub(crate) next_battle_id: u32,
     pub(crate) rng: Rng,
 }
 
@@ -2144,6 +2148,7 @@ impl World {
             chat_messages: Vec::new(),
             world_fx: Vec::new(),
             interactions: Vec::new(),
+            battles: Vec::new(),
             victory: None,
             tick_count: 0,
             town_minute: None,
@@ -2151,6 +2156,7 @@ impl World {
             next_dragon_id: 1,
             next_kingdom_id: 1,
             next_custom_id: 1,
+            next_battle_id: 1,
             rng,
         };
 
@@ -3308,7 +3314,14 @@ impl World {
             if !clean_desc.is_empty() {
                 existing.description = clean_desc;
             }
-            existing.category = clean_cat;
+            existing.category = clean_cat.clone();
+            existing.abilities = crate::combat::assign_weapon_abilities(
+                &existing.name,
+                &existing.category,
+                &existing.hold_style,
+                existing.rarity,
+                existing.id as u64,
+            );
             let eid = existing.id;
             if equip {
                 self.units[unit_idx].held_item_id = Some(eid);
@@ -3325,6 +3338,13 @@ impl World {
 
         let id = self.next_custom_id;
         self.next_custom_id = self.next_custom_id.saturating_add(1);
+        let abilities = crate::combat::assign_weapon_abilities(
+            &final_name,
+            &clean_cat,
+            &clean_hold,
+            rarity,
+            id as u64,
+        );
         self.units[unit_idx].custom_items.push(CustomItem {
             id,
             name: final_name,
@@ -3337,6 +3357,7 @@ impl World {
             anim_fps: clean_fps,
             anim_motion: clean_motion,
             rarity,
+            abilities,
         });
         if equip || self.units[unit_idx].held_item_id.is_none() {
             self.units[unit_idx].held_item_id = Some(id);

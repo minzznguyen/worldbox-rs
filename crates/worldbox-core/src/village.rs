@@ -1504,6 +1504,13 @@ fn place_shop_item(
     let rarity = crate::world::ItemRarity::roll(&mut world.rng);
     let display_name =
         crate::world::format_item_name_with_rarity(name, category, hold_style, rarity);
+    let abilities = crate::combat::assign_weapon_abilities(
+        &display_name,
+        category,
+        hold_style,
+        rarity,
+        id as u64,
+    );
     world.world_items.push(WorldItem {
         id,
         item: CustomItem {
@@ -1518,6 +1525,7 @@ fn place_shop_item(
             anim_fps: 0,
             anim_motion: anim_motion.to_string(),
             rarity,
+            abilities,
         },
         x: hx as f32 + 0.5,
         y: hy as f32 + 0.5,

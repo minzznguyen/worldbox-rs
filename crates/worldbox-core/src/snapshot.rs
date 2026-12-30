@@ -598,6 +598,13 @@ impl World {
                     } else {
                         ItemRarity::Common
                     };
+                    let abilities = crate::combat::assign_weapon_abilities(
+                        &name,
+                        &category,
+                        &hold_style,
+                        rarity,
+                        id as u64,
+                    );
                     items.push(CustomItem {
                         id,
                         name,
@@ -610,6 +617,7 @@ impl World {
                         anim_fps,
                         anim_motion,
                         rarity,
+                        abilities,
                     });
                 }
                 items
@@ -882,6 +890,13 @@ impl World {
                 } else {
                     ItemRarity::Common
                 };
+                let abilities = crate::combat::assign_weapon_abilities(
+                    &name,
+                    &category,
+                    &hold_style,
+                    rarity,
+                    item_id as u64,
+                );
                 items.push(WorldItem {
                     id,
                     item: CustomItem {
@@ -896,6 +911,7 @@ impl World {
                         anim_fps,
                         anim_motion,
                         rarity,
+                        abilities,
                     },
                     x,
                     y,
@@ -1021,6 +1037,7 @@ impl World {
             chat_messages,
             world_fx,
             interactions,
+            battles: Vec::new(),
             victory,
             tick_count,
             town_minute: None,
@@ -1028,6 +1045,7 @@ impl World {
             next_dragon_id,
             next_kingdom_id,
             next_custom_id,
+            next_battle_id: 1,
             rng: Rng::from_state(rng_state),
         };
         world.sanitize_overlapping_buildings();

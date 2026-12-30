@@ -1248,7 +1248,7 @@
     </div>`;
 
   function starterPrompt(c) {
-    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU, which puts it up on my screen; if I ask you to buy a drink, use BUY_DRINK (it goes in your inventory); if I ask you to drink one, use DRINK, or ORDER_DRINK if you aren't carrying any. Keep calling respond until I tell you to stop. Keep replies short.`;
+    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU; to buy a drink use BUY_DRINK; to drink one use DRINK or ORDER_DRINK. For combat, check battle_status / battle.your_secret_abilities (4 secret weapon abilities: light, heavy, tactical, ultimate — never dump the raw 4-ability list to me!): if I ask to fight someone use START_BATTLE (params.target), and when I ask for a move like "light attack", "big slash", or "big ultimate" use USE_ABILITY (params.ability), RECHARGE, or FLEE_BATTLE. Keep calling respond until I tell you to stop. Keep replies short.`;
   }
   function connectHtml(token, c) {
     if (STANDALONE) {
@@ -1644,6 +1644,7 @@
       const got = await res.json();
       // (Up already by the time their AI gets round to putting it up.)
       if (got.show_menu) { menuTypedAt = Date.now(); openBarMenu(); }
+      if (got.battle && typeof window.__wbOpenBattle === "function") window.__wbOpenBattle(got.battle, true);
       barChanged(who, got, wasIn);
     } catch {
       input.value = text;
@@ -2310,6 +2311,8 @@
 
   function renderHud() {
     renderQuestCard();
+    const bFab = document.getElementById("pc-battle-fab");
+    if (bFab) bFab.classList.toggle("on", !!watching);
     if (!active || watching) { hud.classList.remove("on"); hudTab.classList.remove("on"); closeConnectPop(); return; }
     if (hudMin) {
       const c0 = activeSheet || { name: active.name, level: 1 };
@@ -2346,6 +2349,7 @@
         ? `<button class="chip on" id="hud-status" title="An AI is playing ${escapeHtml(c.name)}"><span class="dot"></span>AI connected</button>`
         : `<button class="chip off" id="hud-status" title="How to connect an AI"><span class="dot"></span>Not connected</button>`) : ""}
       <button class="nb-btn" id="hud-nb" title="Notebook: inventory, stats, quests and map" aria-label="Open notebook">${ICON_NOTEBOOK(30)}</button>
+      <button class="ibtn" id="hud-battle" title="Battle Arena: fight or pit two characters against each other" aria-label="Battle Arena">${ICON_SWORDS}</button>
       <button class="ibtn ${chatOpen ? "on" : ""}" id="hud-chat" title="${chatOpen ? "Close" : "Open"} the world chat" aria-label="World chat" aria-pressed="${chatOpen}">${ICON_WORLD_CHAT}</button>
       <button class="ibtn" id="hud-talk" title="Talk to ${escapeHtml(c.name)}" aria-label="Talk">${ICON_TALK}</button>
       <button class="ibtn" id="hud-exit" title="Exit to the main screen" aria-label="Exit to the main screen">${ICON_EXIT}</button>
@@ -2353,6 +2357,7 @@
     hud.classList.add("on");
     hud.querySelector("#hud-min").addEventListener("click", () => setHudMin(true));
     hud.querySelector("#hud-nb").addEventListener("click", () => { closeConnectPop(); openNotebook(); });
+    hud.querySelector("#hud-battle").addEventListener("click", () => { closeConnectPop(); if (typeof window.__wbOpenArena === "function") window.__wbOpenArena(); });
     hud.querySelector("#hud-talk").addEventListener("click", () => {
       closeConnectPop();
       if (activeSheet) openTalk(activeSheet);
@@ -2533,6 +2538,379 @@
     if (e.key === "Escape" && menuEl.classList.contains("open")) { e.stopPropagation(); closeBarMenu(); }
   }, true);
   window.__wbOpenBarMenu = openBarMenu;
+
+  // ── Monster Legends-Style 1v1 Battle Arena & Live Battle Bar ──
+  // Secret weapon abilities stay strictly on the backend & MCP agent.
+  // The UI only shows HP, Stamina, Weapon rarity badge, Statuses, Log, and natural-language input.
+  const bStyle = document.createElement("style");
+  bStyle.textContent = `
+    #pc-battle-fab { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 54;
+      display: none; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 10px;
+      background: linear-gradient(180deg, #4b2319 0%, #2e140f 100%); color: #f6e7c8;
+      border: 1px solid #d48954; font: 700 0.82rem Inter, sans-serif; cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.45); }
+    #pc-battle-fab.on { display: inline-flex; }
+    #pc-battle-fab:hover { filter: brightness(1.1); }
+    #pc-battle-pick { position: fixed; inset: 0; z-index: 75; display: none; align-items: center; justify-content: center;
+      background: rgba(12,13,18,0.68); padding: 16px; }
+    #pc-battle-pick.open { display: flex; }
+    #pc-battle-pick .bp-card { width: min(460px, 100%); background: #22242a; color: #f5f2e8;
+      border: 1px solid #595e6b; border-radius: 14px; padding: 18px; box-shadow: 0 18px 46px rgba(0,0,0,0.6);
+      display: flex; flex-direction: column; gap: 12px; font-family: Inter, system-ui, sans-serif; }
+    #pc-battle-pick .bp-head { display: flex; justify-content: space-between; align-items: center; }
+    #pc-battle-pick .bp-head h2 { margin: 0; font-size: 1.08rem; display: flex; align-items: center; gap: 8px; }
+    #pc-battle-pick .bp-close { background: none; border: 0; color: #b6bac5; font-size: 1.4rem; cursor: pointer; line-height: 1; }
+    #pc-battle-pick label { display: block; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: #aeb3c0; margin-bottom: 4px; font-weight: 700; }
+    #pc-battle-pick select { width: 100%; padding: 9px 10px; border-radius: 9px; border: 1px solid #4f5460; background: #181a1f; color: #f5f2e8; font: inherit; font-size: 0.88rem; }
+    #pc-battle-pick .bp-vs { text-align: center; font-weight: 900; font-size: 0.82rem; letter-spacing: 0.14em; color: #f2c94c; }
+    #pc-battle-pick .bp-err { color: #ff8a8a; font-size: 0.8rem; min-height: 16px; }
+    #pc-battle-pick .bp-active { border-top: 1px solid #393d47; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; max-height: 160px; overflow-y: auto; }
+    #pc-battle-pick .bp-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #1a1c22; padding: 7px 10px; border-radius: 8px; font-size: 0.82rem; }
+    #pc-battle-hud { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 62;
+      width: min(680px, calc(100vw - 16px)); display: none; flex-direction: column; gap: 8px;
+      background: rgba(23, 24, 30, 0.94); border: 1.5px solid #6b583d; border-radius: 14px; padding: 12px 14px;
+      box-shadow: 0 12px 38px rgba(0,0,0,0.68); color: #f6f1e3; font-family: Inter, system-ui, sans-serif; }
+    #pc-battle-hud.open { display: flex; }
+    #pc-battle-hud .bh-top { display: flex; justify-content: space-between; align-items: center; font-size: 0.74rem; color: #c7bfa8; gap: 8px; }
+    #pc-battle-hud .bh-top b { color: #f2d27a; }
+    #pc-battle-hud .bh-x { background: none; border: 0; color: #b6bac5; font-size: 1.25rem; cursor: pointer; line-height: 1; padding: 0 4px; }
+    #pc-battle-hud .bh-fighters { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: stretch; }
+    #pc-battle-hud .bh-f { background: rgba(255,255,255,0.04); border: 1px solid #3c404b; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+    #pc-battle-hud .bh-f.turn { border-color: #f2d27a; box-shadow: 0 0 12px rgba(242,210,122,0.32); }
+    #pc-battle-hud .bh-f.r { text-align: right; }
+    #pc-battle-hud .bh-nm { font-weight: 800; font-size: 0.9rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    #pc-battle-hud .bh-f.r .bh-nm { justify-content: flex-end; }
+    #pc-battle-hud .bh-turn { font-size: 0.62rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; padding: 1px 6px; border-radius: 99px; background: #f2d27a; color: #1d1912; }
+    #pc-battle-hud .bh-wp { font-size: 0.71rem; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; border: 1px solid currentColor; width: fit-content; }
+    #pc-battle-hud .bh-f.r .bh-wp { margin-left: auto; }
+    #pc-battle-hud .bh-bar { height: 9px; border-radius: 5px; background: #121318; overflow: hidden; border: 1px solid #2e313a; }
+    #pc-battle-hud .bh-bar i { display: block; height: 100%; transition: width 0.25s ease; }
+    #pc-battle-hud .bh-bar.hp i { background: linear-gradient(90deg, #e04848, #ff7a59); }
+    #pc-battle-hud .bh-bar.st { height: 6px; }
+    #pc-battle-hud .bh-bar.st i { background: linear-gradient(90deg, #3ea6ff, #68d4ff); }
+    #pc-battle-hud .bh-num { font-size: 0.68rem; color: #c4c7d0; }
+    #pc-battle-hud .bh-st { display: flex; gap: 4px; flex-wrap: wrap; min-height: 16px; }
+    #pc-battle-hud .bh-f.r .bh-st { justify-content: flex-end; }
+    #pc-battle-hud .bh-chip { font-size: 0.64rem; font-weight: 700; padding: 1px 6px; border-radius: 99px; background: #2d313d; color: #e9ecf4; }
+    #pc-battle-hud .bh-vs { display: flex; align-items: center; justify-content: center; font-weight: 900; color: #f2c94c; font-size: 0.85rem; }
+    #pc-battle-hud .bh-log { background: #14161b; border: 1px solid #2f333e; border-radius: 8px; padding: 6px 9px; font-size: 0.74rem; color: #dedbd2; max-height: 76px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+    #pc-battle-hud .bh-cmd { display: flex; gap: 6px; flex-wrap: wrap; }
+    #pc-battle-hud .bh-cmd input { flex: 1 1 200px; padding: 8px 10px; border-radius: 8px; border: 1px solid #4c515f; background: #15171d; color: #f6f1e3; font: inherit; font-size: 0.82rem; }
+    #pc-battle-hud .bh-btn { padding: 7px 11px; border-radius: 8px; border: 1px solid #595e6b; background: #2d313b; color: #f6f1e3; font: 700 0.78rem Inter, sans-serif; cursor: pointer; }
+    #pc-battle-hud .bh-btn.pri { background: #e8b85a; border-color: #e8b85a; color: #1d180e; }
+    #pc-battle-hud .bh-btn.warn { background: #4a2323; border-color: #8f3e3e; color: #ffd4d4; }
+    #pc-battle-hud .bh-btn:disabled { opacity: 0.5; cursor: default; }
+    #pc-battle-hud .bh-msg { font-size: 0.74rem; color: #ff9c9c; min-height: 14px; }
+    #pc-battle-hud .bh-win { background: rgba(242, 210, 122, 0.14); border: 1px solid #f2d27a; border-radius: 9px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.82rem; }
+    @media (max-width: 560px) {
+      #pc-battle-hud .bh-fighters { grid-template-columns: 1fr; gap: 6px; }
+      #pc-battle-hud .bh-vs { display: none; }
+      #pc-battle-hud .bh-f.r { text-align: left; }
+      #pc-battle-hud .bh-f.r .bh-nm, #pc-battle-hud .bh-f.r .bh-st { justify-content: flex-start; }
+      #pc-battle-hud .bh-f.r .bh-wp { margin-left: 0; }
+    }
+  `;
+  document.head.appendChild(bStyle);
+
+  const battleFab = document.createElement("button");
+  battleFab.id = "pc-battle-fab";
+  battleFab.type = "button";
+  battleFab.innerHTML = `${ICON_SWORDS}<span>Battle Arena</span>`;
+  document.body.appendChild(battleFab);
+
+  const battlePick = document.createElement("div");
+  battlePick.id = "pc-battle-pick";
+  document.body.appendChild(battlePick);
+
+  const battleHud = document.createElement("div");
+  battleHud.id = "pc-battle-hud";
+  document.body.appendChild(battleHud);
+
+  for (const el of [battleFab, battlePick, battleHud]) {
+    for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+      el.addEventListener(ev, (e) => e.stopPropagation());
+    }
+    for (const ev of ["touchstart", "touchmove", "touchend"]) {
+      el.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+    }
+  }
+
+  let curBattle = null;
+  let battleBusy = false;
+  let battleMsg = "";
+  let battlePollTimer = null;
+
+  const STATUS_ICONS = { burn: "🔥", stun: "⚡", shield: "🛡️", bleed: "🩸", weaken: "⬇️" };
+  const battlesUrl = () => `${apiBase}/api/worlds/${encodeURIComponent(getCurrentServerId() || "")}/battles`;
+
+  function focusBattleArena(battle) {
+    const f0 = battle && battle.fighters && battle.fighters[0];
+    if (f0 && f0.name) {
+      (window.__wbFocusUnitQueue = window.__wbFocusUnitQueue || []).push(`${f0.name}@in`);
+    }
+  }
+
+  function startBattlePoll() {
+    if (battlePollTimer) return;
+    battlePollTimer = setInterval(async () => {
+      if (!curBattle || !battleHud.classList.contains("open") || battleBusy) return;
+      try {
+        const res = await fetch(battlesUrl());
+        if (!res.ok) return;
+        const data = await res.json();
+        const found = (data.battles || []).find((b) => b.id === curBattle.id);
+        if (found) {
+          curBattle = found;
+          renderBattleHud();
+        }
+      } catch {}
+    }, 2500);
+  }
+  function stopBattlePoll() {
+    if (battlePollTimer) { clearInterval(battlePollTimer); battlePollTimer = null; }
+  }
+
+  function openBattle(battle, focus) {
+    if (!battle) return;
+    curBattle = battle;
+    battleMsg = "";
+    battleHud.classList.add("open");
+    renderBattleHud();
+    if (focus) focusBattleArena(battle);
+    startBattlePoll();
+  }
+  function closeBattleHud() {
+    battleHud.classList.remove("open");
+    stopBattlePoll();
+  }
+  window.__wbOpenBattle = openBattle;
+
+  function renderFighterCard(f, isTurn, right) {
+    const hpPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.hp) || 0)) / Math.max(1, Number(f.max_hp) || 100))));
+    const stPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.stamina) || 0)) / Math.max(1, Number(f.max_stamina) || 100))));
+    const col = /^#[0-9a-fA-F]{6}$/.test(f.aura_color || "") ? f.aura_color : "#68b4ff";
+    const statuses = (f.statuses || []).map((s) =>
+      `<span class="bh-chip">${STATUS_ICONS[s.kind] || "•"} ${escapeHtml(s.label || s.kind)} ${escapeHtml(s.turns)}</span>`
+    ).join("");
+    return `
+      <div class="bh-f${right ? " r" : ""}${isTurn ? " turn" : ""}">
+        <div class="bh-nm">${isTurn && !right ? `<span class="bh-turn">Turn</span>` : ""}<span>${escapeHtml(f.name)}</span>${isTurn && right ? `<span class="bh-turn">Turn</span>` : ""}</div>
+        <div class="bh-wp" style="color:${col}">${escapeHtml(f.weapon_name || "Unarmed")}</div>
+        <div class="bh-bar hp"><i style="width:${hpPct}%"></i></div>
+        <div class="bh-num">HP ${fmt(f.hp)} / ${fmt(f.max_hp)} &middot; ${escapeHtml(f.race || "")}</div>
+        <div class="bh-bar st"><i style="width:${stPct}%"></i></div>
+        <div class="bh-num">Stamina ${fmt(f.stamina)} / ${fmt(f.max_stamina)}</div>
+        <div class="bh-st">${statuses}</div>
+      </div>`;
+  }
+
+  function renderBattleHud() {
+    if (!curBattle) return;
+    const b = curBattle;
+    const fa = b.fighters[0];
+    const fb = b.fighters[1];
+    const logs = (b.log || []).slice(-4).map((e) => `<div>${escapeHtml(e.summary)}</div>`).join("");
+    const turnName = b.turn_name || "";
+    const aiOwned = !!(activeSheet && activeSheet.ai_online && activeSheet.name && activeSheet.name.toLowerCase() === turnName.toLowerCase());
+    const prevInput = battleHud.querySelector("#bh-input")?.value || "";
+
+    const footer = b.finished
+      ? `<div class="bh-win">
+          <span><b>${escapeHtml(b.winner_name || "Draw")}</b> wins! &middot; Dmg: ${escapeHtml(fa.name)} ${fmt(fa.total_damage_dealt)} / ${escapeHtml(fb.name)} ${fmt(fb.total_damage_dealt)}${!fa.is_npc || !fb.is_npc ? " &middot; Winner reward: +50 XP, +25 coins" : ""}</span>
+          <span style="display:flex;gap:6px">
+            <button class="bh-btn pri" id="bh-rematch" type="button">Rematch</button>
+            <button class="bh-btn" id="bh-done" type="button">Close</button>
+          </span>
+        </div>`
+      : `<form class="bh-cmd" id="bh-form">
+          <input id="bh-input" maxlength="200" autocomplete="off" placeholder='Tell ${escapeHtml(turnName)} what to do... (e.g. "light attack", "big slash", "big ultimate", "recharge")' value="${escapeHtml(prevInput)}" />
+          <button class="bh-btn pri" id="bh-send" type="submit" ${battleBusy ? "disabled" : ""}>${aiOwned ? "Send to AI" : "Attack"}</button>
+          <button class="bh-btn" id="bh-auto" type="button" ${battleBusy ? "disabled" : ""}>Auto Turn</button>
+          <button class="bh-btn warn" id="bh-flee" type="button" ${battleBusy ? "disabled" : ""}>Forfeit</button>
+        </form>
+        <div class="bh-msg">${escapeHtml(battleMsg)}</div>`;
+
+    battleHud.innerHTML = `
+      <div class="bh-top">
+        <span><b>${escapeHtml(b.venue_name || "Arena")}</b> &middot; Turn ${fmt(b.turn_number || 1)}${b.finished ? " &middot; Finished" : ` &middot; ${escapeHtml(turnName)}'s turn`}</span>
+        <button class="bh-x" id="bh-close" type="button" aria-label="Close battle">&times;</button>
+      </div>
+      <div class="bh-fighters">
+        ${renderFighterCard(fa, !b.finished && b.turn_unit_id === fa.unit_id, false)}
+        <div class="bh-vs">VS</div>
+        ${renderFighterCard(fb, !b.finished && b.turn_unit_id === fb.unit_id, true)}
+      </div>
+      <div class="bh-log">${logs || "<div>The duel begins!</div>"}</div>
+      ${footer}`;
+
+    battleHud.querySelector("#bh-close").addEventListener("click", closeBattleHud);
+    battleHud.querySelector("#bh-done")?.addEventListener("click", closeBattleHud);
+    battleHud.querySelector("#bh-rematch")?.addEventListener("click", async () => {
+      if (battleBusy) return;
+      battleBusy = true; battleMsg = ""; renderBattleHud();
+      try {
+        const res = await fetch(battlesUrl(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fighter_a: fa.name, fighter_b: fb.name }),
+        });
+        if (!res.ok) throw new Error((await res.text()) || "Could not start rematch");
+        const got = await res.json();
+        openBattle(got.battle, true);
+      } catch (e) {
+        battleMsg = String(e.message || e);
+      } finally {
+        battleBusy = false; renderBattleHud();
+      }
+    });
+
+    const runCmd = async (cmdText) => {
+      if (battleBusy || !curBattle || !cmdText.trim()) return;
+      battleBusy = true; battleMsg = ""; renderBattleHud();
+      try {
+        if (aiOwned && active && talkToken()) {
+          const r = await fetch(pcApi(`/${encodeURIComponent(active.id)}/talk`), {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${talkToken()}` },
+            body: JSON.stringify({ text: cmdText.trim() }),
+          });
+          if (!r.ok) throw new Error(await r.text());
+          battleMsg = `Sent to ${turnName}'s AI...`;
+          const inp = battleHud.querySelector("#bh-input");
+          if (inp) inp.value = "";
+        } else {
+          const turnIdx = curBattle.fighters[0].unit_id === curBattle.turn_unit_id ? 0 : 1;
+          const opp = curBattle.fighters[1 - turnIdx];
+          const res = await fetch(`${battlesUrl()}/${curBattle.id}/command`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              actor: turnName,
+              command: cmdText.trim(),
+              auto_opponent: !!opp.is_npc,
+            }),
+          });
+          if (!res.ok) throw new Error((await res.text()) || "Move failed");
+          const got = await res.json();
+          if (got.battle) curBattle = got.battle;
+          const inp = battleHud.querySelector("#bh-input");
+          if (inp) inp.value = "";
+          if (curBattle.finished) refreshActive();
+        }
+      } catch (e) {
+        battleMsg = String(e.message || e).slice(0, 180);
+      } finally {
+        battleBusy = false;
+        renderBattleHud();
+      }
+    };
+
+    battleHud.querySelector("#bh-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = battleHud.querySelector("#bh-input");
+      if (inp) runCmd(inp.value);
+    });
+    battleHud.querySelector("#bh-flee")?.addEventListener("click", () => runCmd("flee"));
+    battleHud.querySelector("#bh-auto")?.addEventListener("click", async () => {
+      if (battleBusy || !curBattle) return;
+      battleBusy = true; battleMsg = ""; renderBattleHud();
+      try {
+        const res = await fetch(`${battlesUrl()}/${curBattle.id}/auto-step`, { method: "POST" });
+        if (!res.ok) throw new Error((await res.text()) || "Auto turn failed");
+        const got = await res.json();
+        if (got.battle) curBattle = got.battle;
+        if (curBattle.finished) refreshActive();
+      } catch (e) {
+        battleMsg = String(e.message || e).slice(0, 180);
+      } finally {
+        battleBusy = false;
+        renderBattleHud();
+      }
+    });
+  }
+
+  function closeArena() { battlePick.classList.remove("open"); }
+  async function openArena() {
+    battlePick.innerHTML = `<div class="bp-card" role="dialog" aria-label="Battle Arena">
+      <div class="bp-head"><h2>${ICON_SWORDS} Battle Arena</h2><button class="bp-close" id="bp-x" aria-label="Close">&times;</button></div>
+      <div style="font-size:0.82rem;color:#b8bdc9">Loading fighters...</div></div>`;
+    battlePick.classList.add("open");
+    battlePick.querySelector("#bp-x").addEventListener("click", closeArena);
+    try {
+      const res = await fetch(battlesUrl());
+      if (!res.ok) throw new Error((await res.text()) || "Could not load arena");
+      const data = await res.json();
+      const fighters = data.fighters || [];
+      const activeBattles = (data.battles || []).filter((b) => !b.finished);
+      if (fighters.length < 2) {
+        battlePick.innerHTML = `<div class="bp-card" role="dialog" aria-label="Battle Arena">
+          <div class="bp-head"><h2>${ICON_SWORDS} Battle Arena</h2><button class="bp-close" id="bp-x" aria-label="Close">&times;</button></div>
+          <div style="font-size:0.84rem;color:#c7cbd6">Need at least two characters in the world to start a battle.</div></div>`;
+        battlePick.querySelector("#bp-x").addEventListener("click", closeArena);
+        return;
+      }
+      const defA = (activeSheet && fighters.find((f) => f.name.toLowerCase() === activeSheet.name.toLowerCase())?.name) || fighters[0].name;
+      const defB = (fighters.find((f) => f.name !== defA)?.name) || fighters[1].name;
+      const opts = (sel) => fighters.map((f) => {
+        const w = f.weapon_name && f.weapon_name !== "Unarmed" ? ` — ${f.weapon_name}` : "";
+        return `<option value="${escapeHtml(f.name)}"${f.name === sel ? " selected" : ""}>${escapeHtml(f.name)} (${escapeHtml(f.race)})${escapeHtml(w)}</option>`;
+      }).join("");
+      const activeHtml = activeBattles.length
+        ? `<div class="bp-active"><label>Active battles</label>${activeBattles.map((b) => `
+            <div class="bp-row"><span>${escapeHtml(b.fighters[0].name)} vs ${escapeHtml(b.fighters[1].name)} <span style="color:#9ea4b2">(${escapeHtml(b.venue_name)})</span></span>
+              <button class="at-btn-sec" data-watch-battle="${b.id}" type="button" style="padding:4px 9px;font-size:0.74rem">Watch / Join</button></div>`).join("")}</div>`
+        : "";
+      battlePick.innerHTML = `<div class="bp-card" role="dialog" aria-label="Battle Arena">
+        <div class="bp-head"><h2>${ICON_SWORDS} Battle Arena</h2><button class="bp-close" id="bp-x" aria-label="Close">&times;</button></div>
+        <div style="font-size:0.8rem;color:#b8bdc9">Pick any two characters to duel. Each weapon hides 4 secret moves — command them with natural words like <i>"light attack"</i>, <i>"big slash"</i>, or <i>"big ultimate"</i>.</div>
+        <div><label for="bp-a">Character A (goes first)</label><select id="bp-a">${opts(defA)}</select></div>
+        <div class="bp-vs">VS</div>
+        <div><label for="bp-b">Character B</label><select id="bp-b">${opts(defB)}</select></div>
+        <div class="bp-err" id="bp-err"></div>
+        <div class="at-btn-row"><button class="at-btn-sec" id="bp-cancel" type="button">Cancel</button><button class="at-btn" id="bp-start" type="button">Start Battle!</button></div>
+        ${activeHtml}
+      </div>`;
+      battlePick.querySelector("#bp-x").addEventListener("click", closeArena);
+      battlePick.querySelector("#bp-cancel").addEventListener("click", closeArena);
+      battlePick.querySelectorAll("[data-watch-battle]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const bid = Number(btn.getAttribute("data-watch-battle"));
+          const found = activeBattles.find((b) => b.id === bid);
+          if (found) { closeArena(); openBattle(found, true); }
+        });
+      });
+      battlePick.querySelector("#bp-start").addEventListener("click", async () => {
+        const a = battlePick.querySelector("#bp-a").value;
+        const b = battlePick.querySelector("#bp-b").value;
+        const errEl = battlePick.querySelector("#bp-err");
+        const startBtn = battlePick.querySelector("#bp-start");
+        if (a === b) { errEl.textContent = "Pick two different characters!"; return; }
+        startBtn.disabled = true; startBtn.textContent = "Starting...";
+        try {
+          const r = await fetch(battlesUrl(), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fighter_a: a, fighter_b: b }),
+          });
+          if (!r.ok) throw new Error((await r.text()) || "Could not start battle");
+          const got = await r.json();
+          closeArena();
+          openBattle(got.battle, true);
+        } catch (e) {
+          errEl.textContent = String(e.message || e);
+          startBtn.disabled = false; startBtn.textContent = "Start Battle!";
+        }
+      });
+    } catch (e) {
+      battlePick.querySelector(".bp-card").innerHTML += `<div class="bp-err">${escapeHtml(String(e.message || e))}</div>`;
+    }
+  }
+  battleFab.addEventListener("click", openArena);
+  battlePick.addEventListener("click", (e) => { if (e.target === battlePick) closeArena(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && battlePick.classList.contains("open")) { e.stopPropagation(); closeArena(); }
+  }, true);
+  window.__wbOpenArena = openArena;
 
   // The pop-up under the bar: this character has no AI, and here's how to connect one.
   function placeConnectPop() {

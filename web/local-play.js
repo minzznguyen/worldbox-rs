@@ -398,13 +398,60 @@
           if (!got.text) return json({ message: msg });
           const reply = line("agent", got.text, false);
           lines.push(reply);
-          return json({ message: msg, reply, show_menu: !!got.show_menu, bar: got.bar || null, gold: got.gold });
+          return json({ message: msg, reply, show_menu: !!got.show_menu, bar: got.bar || null, battle: got.battle || null, gold: got.gold });
         }
         const now = () => talk.get(id) || [];
         const until = Date.now() + Math.min(25, Number(url.searchParams.get("wait") || 0)) * 1000;
         while (url.searchParams.get("known") === `${now().length}:none` && Date.now() < until) await sleep(150);
         const key = `${now().length}:none`;
         return json({ messages: now(), ai: { listening: false, last_seen_secs: null }, key });
+      }
+    }
+    const askBattle = async (cmd) => {
+      window.__wbLocalBattle = window.__wbLocalBattle || {};
+      const key = `b${++barAsks}`;
+      send(Object.assign({ ask: key }, cmd));
+      for (let i = 0; i < 100; i++) {
+        await sleep(30);
+        const got = window.__wbLocalBattle[key];
+        if (got !== undefined) {
+          delete window.__wbLocalBattle[key];
+          return JSON.parse(got);
+        }
+      }
+      throw new Error("The arena isn't answering");
+    };
+    if ((m = path.match(/^\/api\/worlds\/([^/]+)\/battles\/?$/))) {
+      try {
+        if (method === "POST") {
+          const got = await askBattle({ op: "battle_start", fighter_a: String(body.fighter_a || ""), fighter_b: String(body.fighter_b || "") });
+          return got.error ? text(got.error) : json(got);
+        }
+        return json(await askBattle({ op: "battle_list" }));
+      } catch (e) {
+        return text(String(e.message || e), 500);
+      }
+    }
+    if ((m = path.match(/^\/api\/worlds\/([^/]+)\/battles\/(\d+)\/command\/?$/)) && method === "POST") {
+      try {
+        const got = await askBattle({
+          op: "battle_cmd",
+          battle_id: Number(m[2]),
+          actor: String(body.actor || ""),
+          command: String(body.command || ""),
+          auto_opponent: body.auto_opponent !== false,
+        });
+        return got.error ? text(got.error) : json(got);
+      } catch (e) {
+        return text(String(e.message || e), 500);
+      }
+    }
+    if ((m = path.match(/^\/api\/worlds\/([^/]+)\/battles\/(\d+)\/auto-step\/?$/)) && method === "POST") {
+      try {
+        const got = await askBattle({ op: "battle_auto", battle_id: Number(m[2]) });
+        return got.error ? text(got.error) : json(got);
+      } catch (e) {
+        return text(String(e.message || e), 500);
       }
     }
     if ((m = path.match(/^\/api\/worlds\/([^/]+)\/map\.png$/))) {

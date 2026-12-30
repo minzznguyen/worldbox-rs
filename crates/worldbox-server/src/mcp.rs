@@ -426,6 +426,13 @@ async fn dispatch_tool(
                 ask.what = what.to_string();
                 return runtime.bar_act(char_id, &ask).await;
             }
+            if let Some(act_name) = args.get("action_type").and_then(Value::as_str).filter(|s| is_battle_action(s)) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("Battle moves can only be executed now: pass execute_at 'now'.".to_string());
+                }
+                let params = args.get("params").unwrap_or(&Value::Null);
+                return runtime.mcp_battle_action(&rec, act_name, params).await;
+            }
             if now_or_later.eq_ignore_ascii_case("now") {
                 if let Some(why) = runtime
                     .unit_of(&rec)
@@ -533,6 +540,7 @@ async fn dispatch_tool(
                 "town_time": town_time(),
                 "live_state": live,
                 "drinking": runtime.bar_brief(&rec).await,
+                "battle": runtime.battle_brief(&rec).await,
                 "routine_blocks": routine,
                 "pending_adhoc_tasks": pending_adhoc,
                 "your_players_quest": crate::sheet::active_quest_brief(&rec),
@@ -584,13 +592,14 @@ async fn dispatch_tool(
                 "your_players_quest": crate::sheet::active_quest_brief(&rec),
                 "live_state": live,
                 "drinking": runtime.bar_brief(&rec).await,
+                "battle": runtime.battle_brief(&rec).await,
                 "places_in_town": places,
                 "next": if lines.is_empty() && !crate::sheet::active_quest_brief(&rec).is_null() {
                     "No new messages. Your player is following the quest in your_players_quest: take a step towards it (respond with action_type MOVE_TO and params.target_poi set to its place, if it names one), then keep listening."
                 } else if lines.is_empty() {
                     "No new messages. Call wait_for_messages again to keep listening."
                 } else {
-                    "Do what your player asked and answer them in ONE call to respond (action_type + params to act at once, e.g. MOVE_TO with params.target_poi set to a place in places_in_town, or SAY with params.message; reply to tell them what you did). respond then listens for their next message and returns it, so just keep calling respond. Use set_routine for a standing daily plan."
+                    "Do what your player asked and answer them in ONE call to respond (action_type + params to act at once, e.g. MOVE_TO with params.target_poi set to a place in places_in_town, START_BATTLE with params.target, USE_ABILITY with params.ability from battle.your_secret_abilities, or SAY with params.message; reply to tell them what you did). respond then listens for their next message and returns it, so just keep calling respond. Use set_routine for a standing daily plan."
                 }
             }))
         }
@@ -616,6 +625,11 @@ async fn dispatch_tool(
                     match act {
                         Ok(v) if bar_action(action_type).is_some() => json!({
                             "text": v["text"], "coins_spent": v["cost"], "coins_left": v["gold"],
+                        }),
+                        Ok(v) if is_battle_action(action_type) => json!({
+                            "text": v["text"],
+                            "opponent_text": v.get("opponent_text").cloned().unwrap_or(Value::Null),
+                            "battle": v.get("battle").cloned().unwrap_or(Value::Null),
                         }),
                         Ok(v) if is_show_menu(action_type) => v["text"].clone(),
                         Ok(_) => json!(format!("{} started", action_type)),
@@ -655,6 +669,11 @@ async fn dispatch_tool(
             heard["done"] = Value::Object(done);
             Ok(heard)
         }
+        "battle_status" => {
+            let rec = talk_character(&args, user_id, store).await?;
+            let runtime = worlds.get_or_start(&rec.world_id, None).await?;
+            Ok(runtime.battle_brief(&rec).await)
+        }
         "bar_menu" => {
             let rec = talk_character(&args, user_id, store).await?;
             let runtime = worlds.get_or_start(&rec.world_id, None).await?;
@@ -689,6 +708,13 @@ async fn dispatch_tool(
         }
         other => Err(format!("Unknown MCP tool '{}'", other)),
     }
+}
+
+fn is_battle_action(action_type: &str) -> bool {
+    matches!(
+        action_type.trim().to_ascii_uppercase().as_str(),
+        "START_BATTLE" | "BATTLE" | "DUEL" | "FIGHT" | "USE_ABILITY" | "ATTACK" | "RECHARGE" | "FLEE_BATTLE" | "FLEE"
+    )
 }
 
 /// What an action at the bar is called there, if that's what it is.
@@ -858,7 +884,7 @@ pub fn tool_definitions() -> Value {
                     "character_id": { "type": "string" },
                     "execute_at": { "type": "string", "description": "RFC3339 UTC timestamp (e.g. 2026-12-08T16:30:00Z) or 'now'" },
                     "ttl_seconds": { "type": "integer", "default": 900 },
-                    "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "EXPLORE", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU"] },
+                    "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "EXPLORE", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU", "START_BATTLE", "USE_ABILITY", "RECHARGE", "FLEE_BATTLE"] },
                     "params": {
                         "type": "object",
                         "properties": {
@@ -913,11 +939,13 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "character_id": { "type": "string", "description": "Optional if you have only one character" },
-                    "action_type": { "type": "string", "enum": ["MOVE_TO", "SAY", "STOP", "CHILL", "EXPLORE", "FOLLOW", "CHOP_WOOD", "MINE_STONE", "BUILD_BOAT", "BUILD_HOME", "WORK", "SOCIALIZE", "REST", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU"], "description": "The last six are for the Loggers Bar. When your player asks for the menu (wherever you are), that's SHOW_MENU: it puts the menu board up on their screen, where they can click drinks to buy them for you. When they say to buy or get a drink, that's BUY_DRINK: it goes in your inventory, to drink there or anywhere, or not at all. DRINK drinks one from your inventory, and ORDER_DRINK buys one and drinks it at once, for when they say to have one and you aren't carrying any; see bar_menu" },
+                    "action_type": { "type": "string", "enum": ["MOVE_TO", "SAY", "STOP", "CHILL", "EXPLORE", "FOLLOW", "CHOP_WOOD", "MINE_STONE", "BUILD_BOAT", "BUILD_HOME", "WORK", "SOCIALIZE", "REST", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU", "START_BATTLE", "USE_ABILITY", "RECHARGE", "FLEE_BATTLE"], "description": "Bar actions: SHOW_MENU, BUY_DRINK, DRINK, ORDER_DRINK, SIT_AT_BAR, STAND_UP. Combat actions (Monster Legends-style 1v1): START_BATTLE (params.target = opponent name), USE_ABILITY (params.ability = 'light', 'heavy', 'tactical', 'ultimate', or natural phrase), RECHARGE (+40 stamina), FLEE_BATTLE (forfeit). See battle_status / battle.your_secret_abilities." },
                     "params": {
                         "type": "object",
                         "properties": {
                             "target_poi": { "type": "string", "description": "A place (e.g. square, home, or a building's name such as 'Loggers Bar') or, for FOLLOW and SAY, the name of whoever to follow or say it to" },
+                            "target": { "type": "string", "description": "Opponent character name for START_BATTLE" },
+                            "ability": { "type": "string", "description": "For USE_ABILITY: 'light', 'heavy', 'tactical', 'ultimate', or a natural phrase matching one of your 4 secret weapon abilities" },
                             "x": { "type": "integer" },
                             "y": { "type": "integer" },
                             "message": { "type": "string", "description": "What to say (SAY), heard in the town's World Chat" },
@@ -929,6 +957,16 @@ pub fn tool_definitions() -> Value {
                     "reply": { "type": "string", "description": "What to tell your player in the game's chat window" },
                     "then_wait": { "type": "boolean", "default": true, "description": "Listen for their next message after (default true)" },
                     "timeout_seconds": { "type": "integer", "default": 50 }
+                }
+            }
+        },
+        {
+            "name": "battle_status",
+            "description": "BACKEND/AI-ONLY: Returns your equipped weapon, its 4 secret core abilities (light, heavy, tactical, ultimate) with stamina costs, cooldowns, and readiness, your active 1v1 battle state if any, and eligible opponents. Never dump the raw 4-ability list to the frontend.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character_id": { "type": "string", "description": "Optional if you have only one character" }
                 }
             }
         },

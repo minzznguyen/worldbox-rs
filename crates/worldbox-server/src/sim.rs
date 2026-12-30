@@ -1205,6 +1205,364 @@ impl WorldRuntime {
         v
     }
 
+    async fn player_chars_in_world(&self) -> Vec<CharacterRecord> {
+        self.store
+            .list_characters_in_world(&self.world_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| crate::sheet::is_player(&c.user_id))
+            .collect()
+    }
+
+    async fn award_winner_if_player(&self, winner_name: Option<&str>) {
+        let Some(name) = winner_name else { return };
+        let players = self.player_chars_in_world().await;
+        if let Some(mut rec) = players.into_iter().find(|c| c.name.eq_ignore_ascii_case(name)) {
+            crate::sheet::reward_battle_win(&mut rec, 50, 25);
+            let _ = self.store.upsert_character(rec).await;
+        }
+    }
+
+    async fn broadcast_world_now(&self) {
+        let msg = self.world_state_message().await;
+        let _ = self.tx.send(msg);
+    }
+
+    /// Public list of active/recent battles and eligible fighters (NO weapon abilities leaked!).
+    pub async fn list_battles(&self) -> Value {
+        let players: Vec<String> = self
+            .player_chars_in_world()
+            .await
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        let world = self.world.read().await;
+        let battles: Vec<Value> = world
+            .battles
+            .iter()
+            .rev()
+            .map(crate::battle_view::public_battle_view)
+            .collect();
+        let fighters = crate::battle_view::fighters_list(&world, &players);
+        json!({
+            "world_id": self.world_id,
+            "battles": battles,
+            "fighters": fighters,
+        })
+    }
+
+    /// Starts a 1v1 Monster Legends-style battle between two named live characters.
+    pub async fn start_battle(&self, fighter_a: &str, fighter_b: &str) -> Result<Value, String> {
+        let players: Vec<String> = self
+            .player_chars_in_world()
+            .await
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        let (battle_view, text) = {
+            let mut world = self.world.write().await;
+            let (a_id, a_name) = crate::battle_view::resolve_unit_by_name(&world, fighter_a)
+                .ok_or_else(|| format!("Fighter '{}' not found in this world.", fighter_a))?;
+            let (b_id, b_name) = crate::battle_view::resolve_unit_by_name(&world, fighter_b)
+                .ok_or_else(|| format!("Fighter '{}' not found in this world.", fighter_b))?;
+            let a_npc = !players.iter().any(|p| p.eq_ignore_ascii_case(&a_name));
+            let b_npc = !players.iter().any(|p| p.eq_ignore_ascii_case(&b_name));
+            let bid = worldbox_core::combat::start_battle(
+                &mut world,
+                a_id,
+                b_id,
+                a_npc,
+                b_npc,
+                Utc::now().timestamp(),
+            )?;
+            let b = world
+                .battles
+                .iter()
+                .find(|b| b.id == bid)
+                .ok_or_else(|| "Battle failed to start.".to_string())?;
+            let msg = format!(
+                "{} challenges {} inside {}! Type a move like 'light attack', 'big slash', or 'big ultimate'.",
+                a_name, b_name, b.venue_name
+            );
+            (crate::battle_view::public_battle_view(b), msg)
+        };
+        *self.dirty.write().await = true;
+        self.broadcast_world_now().await;
+        Ok(json!({ "ok": true, "text": text, "battle": battle_view }))
+    }
+
+    /// Executes a natural-language or slot command on an active battle, optionally running 1 smart
+    /// NPC counter-turn immediately after so 1-player vs NPC fights feel snappy.
+    pub async fn command_battle(
+        &self,
+        battle_id: u32,
+        actor_name: Option<&str>,
+        command: &str,
+        auto_opponent: bool,
+    ) -> Result<Value, String> {
+        let now = Utc::now().timestamp();
+        let (text, opponent_text, winner_name, battle_view) = {
+            let mut world = self.world.write().await;
+            let b_pos = world
+                .battles
+                .iter()
+                .position(|b| b.id == battle_id)
+                .ok_or_else(|| "Battle not found.".to_string())?;
+            if world.battles[b_pos].finished {
+                return Err("This battle has already finished.".to_string());
+            }
+            let turn_idx = world.battles[b_pos].turn_idx.min(1);
+            let actor_id = if let Some(nm) = actor_name.map(str::trim).filter(|s| !s.is_empty()) {
+                world.battles[b_pos]
+                    .fighters
+                    .iter()
+                    .find(|f| f.name.eq_ignore_ascii_case(nm))
+                    .map(|f| f.unit_id)
+                    .ok_or_else(|| format!("{} isn't in this battle.", nm))?
+            } else {
+                world.battles[b_pos].fighters[turn_idx].unit_id
+            };
+            let actor_abilities = world.battles[b_pos]
+                .fighters
+                .iter()
+                .find(|f| f.unit_id == actor_id)
+                .map(|f| f.abilities.clone())
+                .ok_or_else(|| "Fighter missing.".to_string())?;
+            let intent = worldbox_core::combat::match_ability_intent(command, &actor_abilities)
+                .or_else(|| {
+                    worldbox_core::combat::parse_ability_arg(command, &actor_abilities)
+                        .map(worldbox_core::combat::CombatIntent::UseAbility)
+                })
+                .ok_or_else(|| {
+                    "Try a combat phrase like 'light attack', 'big slash', 'stun', 'big ultimate', 'recharge', or 'flee'.".to_string()
+                })?;
+
+            let out = worldbox_core::combat::execute_turn(&mut world, battle_id, actor_id, intent, now)?;
+            let mut opp_text: Option<String> = None;
+            let mut winner = out.winner_name.clone();
+
+            if !out.battle_finished && auto_opponent {
+                let b_pos2 = world.battles.iter().position(|b| b.id == battle_id);
+                if let Some(bp) = b_pos2 {
+                    let next_idx = world.battles[bp].turn_idx.min(1);
+                    let next_id = world.battles[bp].fighters[next_idx].unit_id;
+                    let ai_intent = worldbox_core::combat::choose_auto_intent(
+                        &world.battles[bp].fighters[next_idx],
+                        &world.battles[bp].fighters[1 - next_idx],
+                    );
+                    if let Ok(opp_out) =
+                        worldbox_core::combat::execute_turn(&mut world, battle_id, next_id, ai_intent, now)
+                    {
+                        opp_text = Some(opp_out.summary);
+                        if opp_out.battle_finished {
+                            winner = opp_out.winner_name;
+                        }
+                    }
+                }
+            }
+
+            let b = world
+                .battles
+                .iter()
+                .find(|b| b.id == battle_id)
+                .ok_or_else(|| "Battle missing.".to_string())?;
+            (
+                out.summary,
+                opp_text,
+                winner,
+                crate::battle_view::public_battle_view(b),
+            )
+        };
+        *self.dirty.write().await = true;
+        self.award_winner_if_player(winner_name.as_deref()).await;
+        self.broadcast_world_now().await;
+        Ok(json!({
+            "ok": true,
+            "text": text,
+            "opponent_text": opponent_text,
+            "battle": battle_view,
+        }))
+    }
+
+    /// Runs a single smart turn for whoever is currently up in the battle (great for NPC vs NPC).
+    pub async fn auto_step_battle(&self, battle_id: u32) -> Result<Value, String> {
+        let now = Utc::now().timestamp();
+        let (text, winner_name, battle_view) = {
+            let mut world = self.world.write().await;
+            let b_pos = world
+                .battles
+                .iter()
+                .position(|b| b.id == battle_id)
+                .ok_or_else(|| "Battle not found.".to_string())?;
+            if world.battles[b_pos].finished {
+                return Err("This battle has already finished.".to_string());
+            }
+            let turn_idx = world.battles[b_pos].turn_idx.min(1);
+            let actor_id = world.battles[b_pos].fighters[turn_idx].unit_id;
+            let intent = worldbox_core::combat::choose_auto_intent(
+                &world.battles[b_pos].fighters[turn_idx],
+                &world.battles[b_pos].fighters[1 - turn_idx],
+            );
+            let out = worldbox_core::combat::execute_turn(&mut world, battle_id, actor_id, intent, now)?;
+            let b = world
+                .battles
+                .iter()
+                .find(|b| b.id == battle_id)
+                .ok_or_else(|| "Battle missing.".to_string())?;
+            (
+                out.summary,
+                out.winner_name,
+                crate::battle_view::public_battle_view(b),
+            )
+        };
+        *self.dirty.write().await = true;
+        self.award_winner_if_player(winner_name.as_deref()).await;
+        self.broadcast_world_now().await;
+        Ok(json!({
+            "ok": true,
+            "text": text,
+            "battle": battle_view,
+        }))
+    }
+
+    /// MCP/backend-ONLY battle briefing containing the character's 4 secret core weapon abilities.
+    pub async fn battle_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        crate::battle_view::agent_battle_brief(&*self.world.read().await, &u)
+    }
+
+    /// Handles natural-language combat messages typed in `/talk` when no AI is connected.
+    pub async fn battle_answer(&self, char_id: Uuid, text: &str) -> Result<Option<Value>, String> {
+        let Some(rec) = self.store.get_character(char_id).await? else {
+            return Ok(None);
+        };
+        let Some(u) = self.unit_of(&rec).await else {
+            return Ok(None);
+        };
+        let active_info = {
+            let world = self.world.read().await;
+            worldbox_core::combat::active_battle_for_unit(&world, u.id).map(|b| {
+                let opp_is_npc = b
+                    .fighters
+                    .iter()
+                    .find(|f| f.unit_id != u.id)
+                    .map(|f| f.is_npc)
+                    .unwrap_or(true);
+                (b.id, opp_is_npc)
+            })
+        };
+
+        let Some(intent) = crate::battle_view::hear_combat(text, active_info.is_some()) else {
+            return Ok(None);
+        };
+        match (intent, active_info) {
+            (worldbox_core::combat::CombatIntent::StartBattle(target), None) => {
+                match self.start_battle(&rec.name, &target).await {
+                    Ok(v) => Ok(Some(v)),
+                    Err(e) => Ok(Some(json!({ "text": e }))),
+                }
+            }
+            (worldbox_core::combat::CombatIntent::StartBattle(_), Some((bid, _))) => {
+                let world = self.world.read().await;
+                let bv = world
+                    .battles
+                    .iter()
+                    .find(|b| b.id == bid)
+                    .map(crate::battle_view::public_battle_view);
+                Ok(Some(json!({
+                    "text": "You're already in a battle! Tell me a move like 'light attack', 'big slash', or 'big ultimate'.",
+                    "battle": bv,
+                })))
+            }
+            (_, Some((bid, opp_is_npc))) => {
+                match self
+                    .command_battle(bid, Some(&rec.name), text, opp_is_npc)
+                    .await
+                {
+                    Ok(mut v) => {
+                        if let Some(opp) = v.get("opponent_text").and_then(Value::as_str) {
+                            let mine = v.get("text").and_then(Value::as_str).unwrap_or("");
+                            v["text"] = json!(format!("{} {}", mine, opp));
+                        }
+                        Ok(Some(v))
+                    }
+                    Err(e) => {
+                        let world = self.world.read().await;
+                        let bv = world
+                            .battles
+                            .iter()
+                            .find(|b| b.id == bid)
+                            .map(crate::battle_view::public_battle_view);
+                        Ok(Some(json!({ "text": e, "battle": bv })))
+                    }
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Executes MCP combat actions (`START_BATTLE`, `USE_ABILITY`, `RECHARGE`, `FLEE_BATTLE`).
+    pub async fn mcp_battle_action(
+        &self,
+        rec: &CharacterRecord,
+        action_type: &str,
+        params: &Value,
+    ) -> Result<Value, String> {
+        let upper = action_type.trim().to_ascii_uppercase();
+        let u = self
+            .unit_of(rec)
+            .await
+            .ok_or_else(|| format!("{} isn't in the world right now.", rec.name))?;
+        match upper.as_str() {
+            "START_BATTLE" | "BATTLE" | "DUEL" | "FIGHT" => {
+                let target = params
+                    .get("target")
+                    .or_else(|| params.get("target_poi"))
+                    .or_else(|| params.get("opponent"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| "Missing params.target (opponent's name).".to_string())?;
+                self.start_battle(&rec.name, target).await
+            }
+            "USE_ABILITY" | "ATTACK" | "RECHARGE" | "FLEE_BATTLE" | "FLEE" => {
+                let (bid, opp_is_npc) = {
+                    let world = self.world.read().await;
+                    worldbox_core::combat::active_battle_for_unit(&world, u.id)
+                        .map(|b| {
+                            let opp_npc = b
+                                .fighters
+                                .iter()
+                                .find(|f| f.unit_id != u.id)
+                                .map(|f| f.is_npc)
+                                .unwrap_or(true);
+                            (b.id, opp_npc)
+                        })
+                        .ok_or_else(|| "You aren't in an active battle. Use START_BATTLE first.".to_string())?
+                };
+                let cmd = match upper.as_str() {
+                    "RECHARGE" => "recharge".to_string(),
+                    "FLEE_BATTLE" | "FLEE" => "flee".to_string(),
+                    _ => params
+                        .get("ability")
+                        .or_else(|| params.get("slot"))
+                        .or_else(|| params.get("move"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("light")
+                        .to_string(),
+                };
+                let auto_opp = params
+                    .get("auto_opponent")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(opp_is_npc);
+                self.command_battle(bid, Some(&rec.name), &cmd, auto_opp)
+                    .await
+            }
+            other => Err(format!("Unknown battle action '{}'", other)),
+        }
+    }
+
     async fn step_once(&self) {
         let step_num = self.step_counter.fetch_add(1, Ordering::Relaxed) + 1;
         let has_viewers = self.tx.receiver_count() > 0;

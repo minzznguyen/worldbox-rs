@@ -1,4 +1,5 @@
 mod bar_view;
+mod battle_view;
 mod db;
 mod icons;
 mod mcp;
@@ -205,6 +206,18 @@ fn build_router(state: AppState) -> Router {
         .route(
             "/api/worlds/:world_id/my-characters/:char_id/bar",
             post(drink_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/battles",
+            get(list_battles_handler).post(start_battle_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/battles/:battle_id/command",
+            post(command_battle_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/battles/:battle_id/auto-step",
+            post(auto_step_battle_handler),
         )
         .route(
             "/api/worlds/:world_id/my-characters/:char_id/talk",
@@ -3311,6 +3324,87 @@ struct TalkReq {
     text: String,
 }
 
+#[derive(Deserialize)]
+struct StartBattleReq {
+    fighter_a: String,
+    fighter_b: String,
+}
+
+#[derive(Deserialize)]
+struct CommandBattleReq {
+    #[serde(default)]
+    actor: Option<String>,
+    command: String,
+    #[serde(default = "default_true")]
+    auto_opponent: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+async fn list_battles_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start_passive(&world_id, None)
+        .await
+        .map_err(world_start_err_to_http)?;
+    Ok(Json(rt.list_battles().await))
+}
+
+async fn start_battle_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+    Json(body): Json<StartBattleReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let res = rt
+        .start_battle(&body.fighter_a, &body.fighter_b)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(res))
+}
+
+async fn command_battle_handler(
+    State(state): State<AppState>,
+    AxumPath((world_id, battle_id)): AxumPath<(String, u32)>,
+    Json(body): Json<CommandBattleReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let res = rt
+        .command_battle(battle_id, body.actor.as_deref(), &body.command, body.auto_opponent)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(res))
+}
+
+async fn auto_step_battle_handler(
+    State(state): State<AppState>,
+    AxumPath((world_id, battle_id)): AxumPath<(String, u32)>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let res = rt
+        .auto_step_battle(battle_id)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(res))
+}
+
 async fn post_talk_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3322,7 +3416,7 @@ async fn post_talk_handler(
     if text.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "Type something first".to_string()));
     }
-    // With no AI about, the game itself sees to anything that's about the bar.
+    // With no AI about, the game itself sees to anything that's about the bar or combat.
     let ai_about = match state.store.agent_presence(&rec.user_id).await {
         Some((at, _)) => (chrono::Utc::now() - at).num_seconds() < 120,
         None => false,
@@ -3337,6 +3431,17 @@ async fn post_talk_handler(
             .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
         rt.bar_answer(rec.id, &text).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
     };
+    let battle_done = if ai_about || done.is_some() {
+        None
+    } else {
+        let rt = state
+            .worlds
+            .get_or_start(&rec.world_id, None)
+            .await
+            .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+        rt.battle_answer(rec.id, &text).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    };
+    let handled = done.is_some() || battle_done.is_some();
     // (Seen already, so an AI that turns up later doesn't do it all again.)
     let add = |from: &'static str, text: String, seen: bool| {
         let store = state.store.clone();
@@ -3344,12 +3449,17 @@ async fn post_talk_handler(
             store.add_talk(rec.id, from, &text, seen).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
         }
     };
-    let msg = add("you", text.clone(), done.is_some()).await?;
+    let msg = add("you", text.clone(), handled).await?;
     let mut out = json!({ "message": msg, "show_menu": bar_view::hear(&text) == Some(bar_view::Heard::Menu) });
     if let Some(done) = done {
         out["bar"] = done["bar"].clone();
         out["gold"] = done["gold"].clone();
         out["reply"] = json!(add("agent", done["text"].as_str().unwrap_or_default().to_string(), false).await?);
+    } else if let Some(bdone) = battle_done {
+        if let Some(b) = bdone.get("battle").filter(|v| !v.is_null()) {
+            out["battle"] = b.clone();
+        }
+        out["reply"] = json!(add("agent", bdone["text"].as_str().unwrap_or_default().to_string(), false).await?);
     }
     Ok(Json(out))
 }
@@ -3776,6 +3886,190 @@ mod tests {
             assert_eq!((heard[0].speaker_name.as_str(), heard[0].target_name.to_lowercase().as_str()), ("Wilma", to));
             drop(world);
             tokio::time::sleep(Duration::from_millis(2700)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn battle_hides_abilities_from_frontend_but_exposes_to_mcp_agent() {
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
+        let user = format!("player:{}", Uuid::new_v4());
+        let call = |name: &'static str, args: Value| {
+            handle_mcp_request(
+                JsonRpcRequest {
+                    jsonrpc: Some("2.0".into()),
+                    id: Some(json!(1)),
+                    method: "tools/call".into(),
+                    params: json!({ "name": name, "arguments": args }),
+                },
+                user.clone(),
+                &store,
+                &worlds,
+            )
+        };
+        let made = call(
+            "create_character",
+            json!({ "world_id": "norcal-town", "name": "Kestrel", "race": "Human", "bio": "" }),
+        )
+        .await;
+        assert!(made.error.is_none(), "{:?}", made.error);
+        let char_id = Uuid::parse_str(
+            made.result.as_ref().unwrap()["content"][0]["text"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .unwrap()["character"]["id"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let rec = store.get_character(char_id).await.unwrap().unwrap();
+        let rt = worlds.get_or_start("norcal-town", None).await.unwrap();
+
+        // Give Kestrel a custom weapon (4 secret abilities generated on backend)
+        let sword_art = "16x16|#1a1c24,#ffdd55,#ff6622,#8b4513|\
+0*13 1*2 0/0*12 1 2 1 0/0*11 1 2 2 1/0*10 1 2 2 1 0/0*9 1 2 2 1 0*2/0*8 1 2 2 1 0*3/\
+0*7 1 2 2 1 0*4/0*6 1 2 2 1 0*5/0*5 1 2 2 1 0*6/0*3 1*2 1 2 1 0*7/0*3 1 4 4 1 1 0*7/\
+0*3 1 1 4 4 1 0*7/0*2 1 3 1 1*2 0*8/0 1 3 1 0*11/0 1 4 1 0*11/0 1*2 0*12";
+        {
+            let mut world = rt.world.write().await;
+            let ui = world
+                .units
+                .iter()
+                .position(|u| u.name == "Kestrel")
+                .expect("Kestrel unit should exist");
+            world
+                .give_custom_item_with_rarity(
+                    ui,
+                    "Solar Blade".into(),
+                    "weapon".into(),
+                    "Sun blade".into(),
+                    1,
+                    sword_art.into(),
+                    "sword".into(),
+                    true,
+                    Vec::new(),
+                    0,
+                    "none".into(),
+                    Some(worldbox_core::ItemRarity::Epic),
+                )
+                .unwrap();
+        }
+
+        // 1. Verify frontend sheet_view NEVER leaks abilities or cooldowns
+        let u = rt.unit_of(&rec).await.unwrap();
+        let sheet_str = sheet::sheet_view(&rec, Some(&u), false, &[]).to_string();
+        assert!(!sheet_str.contains("your_secret_abilities"));
+        assert!(!sheet_str.contains("cooldown"));
+        assert!(!sheet_str.contains("Supernova Slash"));
+
+        // 2. Verify MCP battle_status & wait_for_messages DO expose all 4 secret abilities
+        let bstat = call("battle_status", json!({})).await;
+        assert!(bstat.error.is_none());
+        let bstat_json: Value = serde_json::from_str(
+            bstat.result.as_ref().unwrap()["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bstat_json["your_secret_abilities"].as_array().unwrap().len(), 4);
+
+        let waited = call("wait_for_messages", json!({ "timeout_seconds": 1 })).await;
+        assert!(waited.error.is_none());
+        let waited_json: Value = serde_json::from_str(
+            waited.result.as_ref().unwrap()["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(waited_json["battle"]["your_secret_abilities"].as_array().unwrap().len(), 4);
+
+        // 3. Start battle via MCP START_BATTLE and verify public list_battles hides abilities
+        let start_r = call(
+            "respond",
+            json!({
+                "action_type": "START_BATTLE",
+                "params": { "target": "Larry" },
+                "then_wait": false
+            }),
+        )
+        .await;
+        assert!(start_r.error.is_none(), "{:?}", start_r.error);
+        let pub_list = rt.list_battles().await.to_string();
+        assert!(!pub_list.contains("abilities"));
+        assert!(!pub_list.contains("cooldowns"));
+        assert!(!pub_list.contains("your_secret_abilities"));
+        assert!(!pub_list.contains("Supernova Slash"));
+
+        // 4. Execute secret ability via MCP USE_ABILITY ("big slash" -> heavy)
+        let atk_r = call(
+            "respond",
+            json!({
+                "action_type": "USE_ABILITY",
+                "params": { "ability": "big slash" },
+                "then_wait": false
+            }),
+        )
+        .await;
+        assert!(atk_r.error.is_none(), "{:?}", atk_r.error);
+        let atk_json: Value = serde_json::from_str(
+            atk_r.result.as_ref().unwrap()["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert!(!atk_json["done"]["action"]["battle"].is_null());
+        assert!(!atk_json["done"]["action"]["battle"].to_string().contains("abilities"));
+    }
+
+    #[tokio::test]
+    async fn talk_combat_phrases_run_battle_without_ai() {
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
+        let user = format!("player:{}", Uuid::new_v4());
+        let rec = crate::db::CharacterRecord {
+            id: Uuid::new_v4(),
+            world_id: "norcal-town".into(),
+            user_id: user.clone(),
+            unit_id: None,
+            name: "Brawler".into(),
+            race: "Human".into(),
+            bio: String::new(),
+            personality: String::new(),
+            appearance: json!({ "sheet": sheet::new_sheet(Uuid::nil(), worldbox_core::Race::Human) }),
+            home_x: 120,
+            home_y: 75,
+            created_at: chrono::Utc::now(),
+        };
+        store.upsert_character(rec.clone()).await.unwrap();
+        let rt = worlds.get_or_start("norcal-town", None).await.unwrap();
+        {
+            let mut world = rt.world.write().await;
+            let uid = world.spawn_unit(worldbox_core::Race::Human, 120.0, 75.0, worldbox_core::Traits::default()).unwrap();
+            let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+            world.units[ui].name = "Brawler".into();
+        }
+
+        // Start battle via plain chat
+        let started = rt.battle_answer(rec.id, "fight Larry").await.unwrap().expect("should start battle");
+        assert!(!started["battle"].is_null());
+        assert!(!started.to_string().contains("abilities"));
+
+        // Execute Big ultimate, Hey please do big slash, Hey do a light attack
+        let u1 = rt.battle_answer(rec.id, "Big ultimate").await.unwrap().expect("should run ult");
+        let u1_str = u1.to_string();
+        assert!(!u1_str.contains("abilities"));
+        assert!(!u1_str.contains("cooldowns"));
+        let larry_hp_1 = u1["battle"]["fighters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "Larry")
+            .unwrap()["hp"]
+            .as_f64()
+            .unwrap();
+        assert!(larry_hp_1 < 100.0);
+
+        if u1["battle"]["finished"] != json!(true) {
+            let u2 = rt.battle_answer(rec.id, "Hey, please do big slash").await.unwrap().unwrap();
+            assert!(!u2["battle"].is_null());
+        }
+        if rt.list_battles().await["battles"][0]["finished"] != json!(true) {
+            let u3 = rt.battle_answer(rec.id, "Hey, do a light attack").await.unwrap().unwrap();
+            assert!(!u3["battle"].is_null());
         }
     }
 }

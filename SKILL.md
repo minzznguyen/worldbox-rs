@@ -696,5 +696,21 @@ curl -sS -X POST "https://worldbox-server-h2hh.onrender.com/api/worlds/<SERVER_I
 2. **Right Motion & Placement:** Do `anim` (`lunge_x`, `amp_y`, `tilt_deg`, `speed`) and `fx.placement` (`between` for close contact vs `throw_to_target` for across-courtyard tosses) match the physical gesture?
 3. **Valid Compact VFX:** If attaching `fx`, is it `8x8`–`12x12` with `>=2` colors, transparent `0` margins, distinct animated `frames`, and `duration_secs` between `1` and `15`?
 
+---
 
+## Monster Legends-Style 1v1 Combat & Hidden Weapon Abilities
 
+Every weapon in the game is assigned **4 secret core abilities** on the backend (`light`, `heavy`, `tactical`, `ultimate`), themed automatically from the weapon name (Fire/Solar, Frost/Ice, Shadow/Blood, Storm/Lightning, Venom/Nature, or Steel) and scaled by rarity (`Common 1.0x`, `Uncommon 1.15x`, `Epic 1.32x`, `Legendary 1.55x`).
+
+- **Strict Secrecy Rule:** Public REST endpoints (`/battles`, `/my-characters/:id`) and the UI **never** expose weapon `abilities` or `cooldowns`. Only the authenticated character's MCP AI agent sees them via `battle_status`, `wait_for_messages` (`battle.your_secret_abilities`), and `get_character_status`. **Never dump the raw 4-ability list to the user's frontend.**
+- **Natural-Language Combat:** When the player says things like `"fight Larry"`, `"Hey, please do big slash"`, `"Big ultimate"`, `"Hey, do a light attack"`, `"stun them"`, `"recharge"`, or `"flee"`, pick the matching action:
+  - **MCP `battle_status`**: Read your equipped weapon's 4 secret abilities, cooldowns, stamina, active battle state, and eligible opponents.
+  - **MCP `respond` with `action_type: "START_BATTLE"`**, `params: { "target": "<OpponentName>" }`: Stages both characters face-to-face inside the arena building.
+  - **MCP `respond` with `action_type: "USE_ABILITY"`**, `params: { "ability": "light" | "heavy" | "tactical" | "ultimate" }`: Executes the matching core ability (also accepts natural phrases).
+  - **MCP `respond` with `action_type: "RECHARGE"`**: Restores `+40` stamina and ticks cooldowns.
+  - **MCP `respond` with `action_type: "FLEE_BATTLE"`**: Forfeits the current duel.
+- **Direct Arena API (for UI / Character A vs Character B):**
+  - `GET /api/worlds/<SERVER_ID>/battles` — Active/recent public battles & fighter roster (no abilities/cooldowns).
+  - `POST /api/worlds/<SERVER_ID>/battles` — `{ "fighter_a": "...", "fighter_b": "..." }`
+  - `POST /api/worlds/<SERVER_ID>/battles/<BATTLE_ID>/command` — `{ "actor": "...", "command": "big slash", "auto_opponent": true }`
+  - `POST /api/worlds/<SERVER_ID>/battles/<BATTLE_ID>/auto-step` — Executes 1 smart turn for whichever fighter is currently up.

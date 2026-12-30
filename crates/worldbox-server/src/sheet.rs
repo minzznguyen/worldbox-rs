@@ -135,6 +135,17 @@ pub fn spend(rec: &mut CharacterRecord, coins: i64) {
     rec.appearance["sheet"] = sheet;
 }
 
+/// Awards XP and coins on a character's sheet after winning a battle.
+pub fn reward_battle_win(rec: &mut CharacterRecord, xp: i64, coins: i64) {
+    let (mut sheet, _) = sheet_of(rec);
+    sheet["experience"] = json!(int(&sheet, "experience").saturating_add(xp.max(0)));
+    sheet["gold"] = json!(int(&sheet, "gold").saturating_add(coins.max(0)));
+    if !rec.appearance.is_object() {
+        rec.appearance = json!({});
+    }
+    rec.appearance["sheet"] = sheet;
+}
+
 fn done_ids(sheet: &Value) -> Vec<String> {
     sheet
         .get("quests_done")
