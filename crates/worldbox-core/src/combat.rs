@@ -626,6 +626,11 @@ pub fn match_ability_intent(phrase: &str, abilities: &[WeaponAbility; 4]) -> Opt
         "catch breath",
         "catch your breath",
         "stamina",
+        "energy",
+        "mana",
+        "charge",
+        "tired",
+        "heal up",
         "pass turn",
         "skip turn",
         "wait a turn",
@@ -648,6 +653,7 @@ pub fn match_ability_intent(phrase: &str, abilities: &[WeaponAbility; 4]) -> Opt
         "ult",
         "finisher",
         "super",
+        "super attack",
         "super move",
         "special move",
         "final blow",
@@ -655,8 +661,15 @@ pub fn match_ability_intent(phrase: &str, abilities: &[WeaponAbility; 4]) -> Opt
         "finish him",
         "finish them",
         "finish her",
+        "finish",
+        "mega",
+        "nuke",
+        "destroy",
+        "obliterate",
+        "boom",
         "cataclysm",
         "max power",
+        "max",
         "all out",
         "full power",
         "strongest",
@@ -687,6 +700,15 @@ pub fn match_ability_intent(phrase: &str, abilities: &[WeaponAbility; 4]) -> Opt
         "defend",
         "parry",
         "protect",
+        "dodge",
+        "buff",
+        "effect",
+        "status",
+        "fireball",
+        "zap",
+        "shock",
+        "ice",
+        "fire",
         "heal",
         "drain",
         "lifesteal",
@@ -715,6 +737,9 @@ pub fn match_ability_intent(phrase: &str, abilities: &[WeaponAbility; 4]) -> Opt
         "big attack",
         "big blow",
         "big swing",
+        "big",
+        "huge",
+        "giant",
         "heavy",
         "power strike",
         "power attack",
@@ -722,6 +747,11 @@ pub fn match_ability_intent(phrase: &str, abilities: &[WeaponAbility; 4]) -> Opt
         "strong",
         "hard hit",
         "hit hard",
+        "smack hard",
+        "hard",
+        "wham",
+        "crit",
+        "critical",
         "cleave",
         "smash",
         "slam",
@@ -760,6 +790,17 @@ pub fn match_ability_intent(phrase: &str, abilities: &[WeaponAbility; 4]) -> Opt
         "punch",
         "stab",
         "cut",
+        "go",
+        "do it",
+        "fight",
+        "bonk",
+        "smack",
+        "whack",
+        "kick",
+        "bop",
+        "chop",
+        "shoot",
+        "slap",
         "slot 1",
         "ability 1",
         "move 1",
@@ -1318,14 +1359,14 @@ pub fn execute_turn(
     };
     if cd_left > 0 {
         return Err(format!(
-            "That move is still recovering ({} turn{} left). Try a lighter move or Recharge!",
+            "That move is still recovering ({} turn{} left) — try Light attack (free + restores energy!) or Recharge.",
             cd_left,
             if cd_left == 1 { "" } else { "s" }
         ));
     }
     if stamina_now < ability.stamina_cost {
         return Err(format!(
-            "Not enough stamina ({}/{}). Use a light attack (+{} stamina) or Recharge (+{})!",
+            "Low stamina ({}/{}) — tap Light attack (+{} stamina) or Recharge (+{} stamina)!",
             stamina_now, ability.stamina_cost, LIGHT_STAMINA_RESTORE, RECHARGE_STAMINA_RESTORE
         ));
     }
@@ -1651,5 +1692,16 @@ mod tests {
                 art
             );
         }
+    }
+
+    #[test]
+    fn beginner_casual_phrases_map_smoothly() {
+        let ab = build_four_abilities("Solar Blade", ItemRarity::Common, 1);
+        assert_eq!(match_ability_intent("bonk", &ab), Some(CombatIntent::UseAbility(AbilitySlot::Light)));
+        assert_eq!(match_ability_intent("go", &ab), Some(CombatIntent::UseAbility(AbilitySlot::Light)));
+        assert_eq!(match_ability_intent("super attack", &ab), Some(CombatIntent::UseAbility(AbilitySlot::Ultimate)));
+        assert_eq!(match_ability_intent("zap them", &ab), Some(CombatIntent::UseAbility(AbilitySlot::Tactical)));
+        assert_eq!(match_ability_intent("hit hard", &ab), Some(CombatIntent::UseAbility(AbilitySlot::Heavy)));
+        assert_eq!(match_ability_intent("i'm tired, need energy", &ab), Some(CombatIntent::Recharge));
     }
 }
