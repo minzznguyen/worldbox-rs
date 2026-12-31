@@ -43,15 +43,19 @@
           worldId = cleanSlug(seg);
         }
       }
-      // Keep ?api= (a local or other game server) or ?standalone (none at all) through the redirect.
+      // Keep ?api= (a local or other game server) or ?standalone (none at all) through the redirect,
+      // and stamp the deployed build SHA so browsers don't reuse a 10-minute-cached index.html.
       const asked = new URLSearchParams(window.location.search);
       const api = asked.get("api");
-      const apiQs = api ? `api=${encodeURIComponent(api)}` : asked.has("standalone") ? "standalone" : "";
-      if (worldId) {
-        window.location.replace(`${basePrefix}?world=${encodeURIComponent(worldId)}${apiQs ? "&" + apiQs : ""}`);
-      } else {
-        window.location.replace(`${basePrefix}${apiQs ? "?" + apiQs : ""}`);
-      }
+      const buildSha = "__BUILD_SHA__";
+      const v = asked.get("v") || (buildSha && !/^__.*__$/.test(buildSha) ? buildSha : "");
+      const qs = new URLSearchParams();
+      if (worldId) qs.set("world", worldId);
+      if (api) qs.set("api", api);
+      else if (asked.has("standalone")) qs.set("standalone", "");
+      if (v) qs.set("v", v);
+      const q = qs.toString();
+      window.location.replace(`${basePrefix}${q ? "?" + q : ""}`);
     })();
   </script>
 </body>
