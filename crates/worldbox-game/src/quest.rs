@@ -26,6 +26,13 @@ export function wb_pop_face() {
 export function wb_put_face(name, url) {
   if (typeof window !== 'undefined' && typeof window.__wbFaceGot === 'function') window.__wbFaceGot(name, url);
 }
+export function wb_pop_sprite() {
+  const q = (typeof window !== 'undefined') && window.__wbSpriteAsk;
+  return Array.isArray(q) && q.length ? String(q.shift() || '') : '';
+}
+export function wb_put_sprite(name, url) {
+  if (typeof window !== 'undefined' && typeof window.__wbSpriteGot === 'function') window.__wbSpriteGot(name, url);
+}
 "#)]
 extern "C" {
     /// How many steps of the main quest whoever's being played has done, or -1.
@@ -33,6 +40,9 @@ extern "C" {
     /// Somebody the page wants a picture of, to go beside what they say.
     fn wb_pop_face() -> String;
     fn wb_put_face(name: &str, url: &str);
+    /// Somebody the page wants a transparent full-body battlefield sprite of.
+    fn wb_pop_sprite() -> String;
+    fn wb_put_sprite(name: &str, url: &str);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,6 +55,12 @@ fn wb_pop_face() -> String {
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn wb_put_face(_name: &str, _url: &str) {}
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_sprite() -> String {
+    String::new()
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_put_sprite(_name: &str, _url: &str) {}
 
 /// Something of the main quest's lying on the ground, or a print on the way to it.
 #[derive(Component)]
@@ -100,6 +116,12 @@ pub fn sync_quest_signs(
     if !who.is_empty() {
         if let Ok(Some(png)) = crate::local::selfie::render_portrait_png(&sandbox.world, &who) {
             wb_put_face(&who, &crate::local::data_url(&png));
+        }
+    }
+    let who_sprite = wb_pop_sprite();
+    if !who_sprite.is_empty() {
+        if let Ok(Some(png)) = crate::local::selfie::render_fighter_sprite_png(&sandbox.world, &who_sprite) {
+            wb_put_sprite(&who_sprite, &crate::local::data_url(&png));
         }
     }
     let step = wb_quest_step();

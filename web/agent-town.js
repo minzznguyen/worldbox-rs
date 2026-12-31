@@ -3094,10 +3094,17 @@
   let scene = null, sceneAt = 0, sceneSince = 0;
   let sceneSeen = null; // { id, n }: how many of theirs have been seen
   const faces = {};
+  const battleSprites = {};
+  const battleSpriteRequested = {};
   window.__wbFaceGot = (name, url) => {
     faces[name] = url;
     if (scene) paintScene();
     if (typeof window.__wbBattleFaceUpdate === "function") window.__wbBattleFaceUpdate(name, url);
+  };
+  window.__wbSpriteGot = (name, url) => {
+    if (!name || !url) return;
+    battleSprites[name] = url;
+    if (typeof window.__wbBattleSpriteUpdate === "function") window.__wbBattleSpriteUpdate(name, url);
   };
 
   function openScene(s) {
@@ -3653,16 +3660,44 @@
     #pc-battle-hud .bh-help-pop ul { margin: 5px 0 0; padding-left: 16px; }
     #pc-battle-hud .bh-help-pop li { margin: 2px 0; }
 
-    /* ── Full-Screen Scenic Arena Stage ── */
-    #pc-battle-hud .bh-stage { position: relative; flex: 1 1 auto; min-height: 0;
+    /* ── Full-Screen Perspective Battle Field Stage ── */
+    #pc-battle-hud .bh-stage {
+      --ground-top: #d6b174; --ground-mid: #b3894e; --ground-bot: #78552e;
+      --ring-col: rgba(255, 240, 192, 0.56); --wall-col: #6f6659; --wall-dark: #494138;
+      --grass-col: #568545; --torch-a: #ffe46b; --torch-b: #ff6a1a;
+      position: relative; flex: 1 1 auto; min-height: 0;
       overflow: hidden; user-select: none;
-      background: linear-gradient(180deg, #2b7bb9 0%, #6cbbe8 42%, #cbeeff 68%, #2e7da6 72%, #1d577a 100%); }
-    #pc-battle-hud .bh-stage.theme-coast { background: linear-gradient(180deg, #1b87b8 0%, #5cc4e4 46%, #fbe5b2 68%, #2088a8 72%, #14546e 100%); }
-    #pc-battle-hud .bh-stage.theme-forest { background: linear-gradient(180deg, #1d4a3d 0%, #3c7d63 44%, #a6d5a3 68%, #2a634b 72%, #193b2e 100%); }
-    #pc-battle-hud .bh-stage.theme-frost { background: linear-gradient(180deg, #324f7c 0%, #6d98cc 46%, #d9eefb 68%, #5f86b3 72%, #39557a 100%); }
-    #pc-battle-hud .bh-stage.theme-casino { background: linear-gradient(180deg, #331942 0%, #7d2c68 44%, #e8865f 68%, #472059 72%, #24102e 100%); }
-    #pc-battle-hud .bh-stage.theme-ghost { background: linear-gradient(180deg, #1a202c 0%, #343c4d 48%, #6d7382 68%, #2c3342 72%, #151921 100%); }
-    #pc-battle-hud .bh-stage.theme-sunset { background: linear-gradient(180deg, #382c6e 0%, #b5545c 45%, #f5b164 68%, #5b334f 72%, #2e1d36 100%); }
+      background: linear-gradient(180deg, #2b7bb9 0%, #6cbbe8 32%, #cbeeff 54%, #6a6354 55%, var(--ground-top) 60%, var(--ground-bot) 100%); }
+    #pc-battle-hud .bh-stage.theme-coast {
+      --ground-top: #edd29d; --ground-mid: #d3b278; --ground-bot: #9d7f4e;
+      --ring-col: rgba(255, 250, 230, 0.68); --wall-col: #7d6d5a; --wall-dark: #54473a;
+      --grass-col: #5fa06d; --torch-a: #fff2a8; --torch-b: #ff9c2e;
+      background: linear-gradient(180deg, #1b87b8 0%, #5cc4e4 34%, #fbe5b2 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
+    #pc-battle-hud .bh-stage.theme-forest {
+      --ground-top: #8f9e5a; --ground-mid: #6e7d43; --ground-bot: #47522a;
+      --ring-col: rgba(235, 245, 200, 0.52); --wall-col: #5b6352; --wall-dark: #384032;
+      --grass-col: #3f7a3c; --torch-a: #ffeb8a; --torch-b: #ff7e29;
+      background: linear-gradient(180deg, #1d4a3d 0%, #3c7d63 32%, #a6d5a3 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
+    #pc-battle-hud .bh-stage.theme-frost {
+      --ground-top: #d7e6f5; --ground-mid: #adc6e0; --ground-bot: #6d89a8;
+      --ring-col: rgba(255, 255, 255, 0.72); --wall-col: #6c8099; --wall-dark: #425266;
+      --grass-col: #8cb2cf; --torch-a: #c2f4ff; --torch-b: #3ea6ff;
+      background: linear-gradient(180deg, #324f7c 0%, #6d98cc 34%, #d9eefb 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
+    #pc-battle-hud .bh-stage.theme-casino {
+      --ground-top: #4b435c; --ground-mid: #322c40; --ground-bot: #1d1828;
+      --ring-col: rgba(255, 214, 102, 0.68); --wall-col: #3d334c; --wall-dark: #221b2e;
+      --grass-col: #753864; --torch-a: #ffd966; --torch-b: #ff4fa3;
+      background: linear-gradient(180deg, #331942 0%, #7d2c68 32%, #e8865f 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
+    #pc-battle-hud .bh-stage.theme-ghost {
+      --ground-top: #555c6b; --ground-mid: #3d4350; --ground-bot: #22262f;
+      --ring-col: rgba(176, 224, 255, 0.45); --wall-col: #464b57; --wall-dark: #2a2e38;
+      --grass-col: #3f4f4c; --torch-a: #9cf6ff; --torch-b: #3a86ff;
+      background: linear-gradient(180deg, #1a202c 0%, #343c4d 34%, #6d7382 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
+    #pc-battle-hud .bh-stage.theme-sunset {
+      --ground-top: #c98659; --ground-mid: #9c5f3b; --ground-bot: #5c331e;
+      --ring-col: rgba(255, 226, 173, 0.56); --wall-col: #7d523c; --wall-dark: #4d2f20;
+      --grass-col: #787338; --torch-a: #ffe680; --torch-b: #ff5719;
+      background: linear-gradient(180deg, #382c6e 0%, #b5545c 32%, #f5b164 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
 
     #pc-battle-hud .bh-stage.shake-med { animation: wbShakeMed 0.34s ease; }
     #pc-battle-hud .bh-stage.shake-big { animation: wbShakeBig 0.56s ease; }
@@ -3683,145 +3718,192 @@
       82% { transform: translate(3px, -2px); }
     }
 
-    #pc-battle-hud .bh-sky-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    #pc-battle-hud .bh-cloud { position: absolute; height: 26px; border-radius: 99px; background: rgba(255,255,255,0.44);
-      filter: blur(1px); pointer-events: none; animation: wbCloudDrift linear infinite; }
+    #pc-battle-hud .bh-field-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+    #pc-battle-hud .bh-torch-flame { transform-box: fill-box; transform-origin: center bottom;
+      animation: wbTorchFlicker 0.62s ease-in-out infinite alternate; }
+    #pc-battle-hud .bh-torch-flame.f2 { animation-delay: -0.21s; animation-duration: 0.74s; }
+    #pc-battle-hud .bh-torch-flame.f3 { animation-delay: -0.44s; animation-duration: 0.55s; }
+    #pc-battle-hud .bh-torch-flame.f4 { animation-delay: -0.11s; animation-duration: 0.68s; }
+    @keyframes wbTorchFlicker {
+      0% { transform: scaleY(0.88) scaleX(1.06) skewX(-2deg); opacity: 0.9; }
+      50% { transform: scaleY(1.12) scaleX(0.92) skewX(3deg); opacity: 1; }
+      100% { transform: scaleY(0.96) scaleX(1.03) skewX(-1deg); opacity: 0.94; }
+    }
+    #pc-battle-hud .bh-banner { transform-box: fill-box; transform-origin: center top;
+      animation: wbBannerSway 2.8s ease-in-out infinite; }
+    #pc-battle-hud .bh-banner.b2 { animation-delay: -1.4s; }
+    @keyframes wbBannerSway {
+      0%,100% { transform: skewX(0deg); }
+      50% { transform: skewX(3.5deg); }
+    }
+
+    #pc-battle-hud .bh-cloud { position: absolute; height: 24px; border-radius: 99px; background: rgba(255,255,255,0.42);
+      filter: blur(1px); pointer-events: none; z-index: 1; animation: wbCloudDrift linear infinite; }
     #pc-battle-hud .bh-cloud::before, #pc-battle-hud .bh-cloud::after { content: ""; position: absolute; border-radius: 50%; background: inherit; }
-    #pc-battle-hud .bh-cloud.c1 { width: 140px; top: 12%; left: -160px; animation-duration: 44s; }
-    #pc-battle-hud .bh-cloud.c1::before { width: 58px; height: 50px; top: -22px; left: 22px; }
-    #pc-battle-hud .bh-cloud.c1::after { width: 42px; height: 36px; top: -15px; left: 72px; }
-    #pc-battle-hud .bh-cloud.c2 { width: 106px; top: 26%; left: -130px; opacity: 0.72; animation-duration: 58s; animation-delay: -20s; }
-    #pc-battle-hud .bh-cloud.c2::before { width: 46px; height: 38px; top: -17px; left: 18px; }
-    #pc-battle-hud .bh-cloud.c2::after { width: 32px; height: 28px; top: -10px; left: 54px; }
-    #pc-battle-hud .bh-cloud.c3 { width: 120px; top: 40%; left: -140px; opacity: 0.48; animation-duration: 66s; animation-delay: -42s; }
-    #pc-battle-hud .bh-cloud.c3::before { width: 48px; height: 42px; top: -18px; left: 24px; }
-    #pc-battle-hud .bh-cloud.c3::after { width: 36px; height: 30px; top: -11px; left: 62px; }
+    #pc-battle-hud .bh-cloud.c1 { width: 136px; top: 9%; left: -160px; animation-duration: 46s; }
+    #pc-battle-hud .bh-cloud.c1::before { width: 56px; height: 48px; top: -20px; left: 20px; }
+    #pc-battle-hud .bh-cloud.c1::after { width: 40px; height: 34px; top: -14px; left: 70px; }
+    #pc-battle-hud .bh-cloud.c2 { width: 104px; top: 20%; left: -130px; opacity: 0.7; animation-duration: 60s; animation-delay: -22s; }
+    #pc-battle-hud .bh-cloud.c2::before { width: 44px; height: 36px; top: -16px; left: 16px; }
+    #pc-battle-hud .bh-cloud.c2::after { width: 30px; height: 26px; top: -9px; left: 52px; }
+    #pc-battle-hud .bh-cloud.c3 { width: 118px; top: 30%; left: -140px; opacity: 0.45; animation-duration: 68s; animation-delay: -44s; }
+    #pc-battle-hud .bh-cloud.c3::before { width: 46px; height: 40px; top: -17px; left: 22px; }
+    #pc-battle-hud .bh-cloud.c3::after { width: 34px; height: 28px; top: -10px; left: 60px; }
     @keyframes wbCloudDrift { from { transform: translateX(0); } to { transform: translateX(120vw); } }
 
-    #pc-battle-hud .bh-motes { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-    #pc-battle-hud .bh-mote { position: absolute; width: 5px; height: 5px; border-radius: 50%;
-      background: rgba(255, 246, 200, 0.78); box-shadow: 0 0 8px rgba(255,240,170,0.95);
+    #pc-battle-hud .bh-motes { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+    #pc-battle-hud .bh-mote { position: absolute; width: 4px; height: 4px; border-radius: 50%;
+      background: rgba(255, 224, 130, 0.85); box-shadow: 0 0 8px rgba(255, 160, 60, 0.95);
       animation: wbMoteFloat ease-in-out infinite; }
-    @keyframes wbMoteFloat { 0%,100% { transform: translateY(0) scale(0.8); opacity: 0.25; } 50% { transform: translateY(-28px) scale(1.25); opacity: 0.92; } }
+    @keyframes wbMoteFloat { 0%,100% { transform: translateY(0) scale(0.75); opacity: 0.2; } 50% { transform: translateY(-34px) scale(1.2); opacity: 0.92; } }
 
-    #pc-battle-hud .bh-spotlight { position: absolute; top: -8%; width: 44%; height: 120%; pointer-events: none;
+    #pc-battle-hud .bh-spotlight { position: absolute; top: -8%; width: 42%; height: 115%; pointer-events: none; z-index: 2;
       opacity: 0; transition: left 0.45s cubic-bezier(.22,.68,0,1.2), opacity 0.3s ease;
-      background: radial-gradient(ellipse at top, rgba(255,245,180,0.44) 0%, rgba(255,236,145,0.14) 48%, rgba(255,236,145,0) 76%);
+      background: radial-gradient(ellipse at top, rgba(255,245,180,0.34) 0%, rgba(255,236,145,0.12) 48%, rgba(255,236,145,0) 76%);
       clip-path: polygon(35% 0%, 65% 0%, 100% 100%, 0% 100%); }
-    #pc-battle-hud .bh-spotlight.left { left: 4%; opacity: 0.92; }
-    #pc-battle-hud .bh-spotlight.right { left: 52%; opacity: 0.92; }
+    #pc-battle-hud .bh-spotlight.left { left: 5%; opacity: 0.88; }
+    #pc-battle-hud .bh-spotlight.right { left: 53%; opacity: 0.88; }
 
     #pc-battle-hud .bh-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 9; }
     #pc-battle-hud .bh-flash.go { animation: wbFlashBang 0.48s ease-out; }
     @keyframes wbFlashBang { 0% { opacity: 0.82; } 100% { opacity: 0; } }
 
-    /* Center VS crest subtle */
-    #pc-battle-hud .bh-center-vs { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%);
-      font-weight: 900; font-size: clamp(1.8rem, 4vw, 3rem); letter-spacing: 0.1em; pointer-events: none;
-      color: rgba(255, 234, 160, 0.32); text-shadow: 0 3px 14px rgba(0,0,0,0.48); }
+    /* Subtle battlefield VS watermark over the arena wall */
+    #pc-battle-hud .bh-center-vs { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); z-index: 2;
+      font-weight: 900; font-size: clamp(1.8rem, 3.8vw, 2.8rem); letter-spacing: 0.14em; pointer-events: none;
+      color: rgba(255, 236, 170, 0.36); text-shadow: 0 3px 14px rgba(0,0,0,0.55); }
 
-    /* Fighter Stage Columns — heroically centered on ultrawide, edge-to-edge sky behind */
-    #pc-battle-hud .bh-arena-grid { position: relative; z-index: 4; width: 100%; max-width: 1280px; margin: 0 auto; height: 100%;
-      display: grid; grid-template-columns: 1fr 1fr; align-items: end;
-      padding: clamp(28px, 6vh, 64px) clamp(16px, 5vw, 64px) clamp(20px, 4.5vh, 48px);
-      box-sizing: border-box; gap: clamp(12px, 3vw, 36px); }
+    /* ── Standing Fighters Directly ON the Battle Field Floor ── */
+    #pc-battle-hud .bh-field-actors { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+    #pc-battle-hud .bh-side { position: absolute; bottom: clamp(16px, 3vh, 32px); width: min(320px, 44vw);
+      transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+    #pc-battle-hud .bh-side.left { left: 26%; }
+    #pc-battle-hud .bh-side.right { left: 74%; }
 
-    #pc-battle-hud .bh-side { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
     #pc-battle-hud .bh-actor-wrap { position: relative; display: flex; flex-direction: column; align-items: center;
-      margin-bottom: -24px; z-index: 3; transition: filter 0.2s ease; }
-    #pc-battle-hud .bh-actor-wrap.bob { animation: wbIdleBob 2.4s ease-in-out infinite; }
-    #pc-battle-hud .bh-side.right .bh-actor-wrap.bob { animation-delay: -1.1s; }
-    @keyframes wbIdleBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-9px); } }
+      margin-bottom: clamp(14px, 3.2vh, 34px); z-index: 3; transition: filter 0.25s ease, transform 0.28s ease; }
+    #pc-battle-hud .bh-actor-wrap.bob .bh-sprite { animation: wbIdleHop 1.55s ease-in-out infinite; }
+    #pc-battle-hud .bh-side.right .bh-actor-wrap.bob .bh-sprite { animation-delay: -0.78s; }
+    @keyframes wbIdleHop { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 
-    #pc-battle-hud .bh-actor-wrap.lunge-r { animation: wbLungeR 0.44s cubic-bezier(.22,.8,.28,1) forwards !important; z-index: 6; }
-    #pc-battle-hud .bh-actor-wrap.lunge-l { animation: wbLungeL 0.44s cubic-bezier(.22,.8,.28,1) forwards !important; z-index: 6; }
-    @keyframes wbLungeR { 0% { transform: translateX(0) scale(1); } 36% { transform: translateX(clamp(90px, 16vw, 220px)) translateY(-18px) scale(1.16) rotate(6deg); } 100% { transform: translateX(0) scale(1); } }
-    @keyframes wbLungeL { 0% { transform: translateX(0) scale(1); } 36% { transform: translateX(calc(-1 * clamp(90px, 16vw, 220px))) translateY(-18px) scale(1.16) rotate(-6deg); } 100% { transform: translateX(0) scale(1); } }
-
-    #pc-battle-hud .bh-actor-wrap.hit-recoil { animation: wbHitRecoil 0.38s ease !important; }
-    @keyframes wbHitRecoil {
-      0% { transform: translateX(0); filter: brightness(2.6) drop-shadow(0 0 22px #fff); }
-      25% { transform: translateX(-16px) rotate(-7deg); filter: brightness(1.8) saturate(0.2); }
-      55% { transform: translateX(9px) rotate(4deg); filter: brightness(1.1); }
-      100% { transform: translateX(0); filter: none; }
+    #pc-battle-hud .bh-actor-wrap.lunge-r { animation: wbDashR 0.48s cubic-bezier(.22,.82,.26,1) forwards !important; z-index: 6; }
+    #pc-battle-hud .bh-actor-wrap.lunge-l { animation: wbDashL 0.48s cubic-bezier(.22,.82,.26,1) forwards !important; z-index: 6; }
+    @keyframes wbDashR {
+      0% { transform: translateX(0) translateY(0) scale(1); }
+      32% { transform: translateX(var(--dash-x, 220px)) translateY(-16px) scale(1.1); }
+      46% { transform: translateX(var(--dash-x, 220px)) translateY(0) scale(1.12); }
+      100% { transform: translateX(0) translateY(0) scale(1); }
     }
-    #pc-battle-hud .bh-side.right .bh-actor-wrap.hit-recoil { animation-name: wbHitRecoilR !important; }
-    @keyframes wbHitRecoilR {
-      0% { transform: translateX(0); filter: brightness(2.6) drop-shadow(0 0 22px #fff); }
-      25% { transform: translateX(16px) rotate(7deg); filter: brightness(1.8) saturate(0.2); }
-      55% { transform: translateX(-9px) rotate(-4deg); filter: brightness(1.1); }
-      100% { transform: translateX(0); filter: none; }
+    @keyframes wbDashL {
+      0% { transform: translateX(0) translateY(0) scale(1); }
+      32% { transform: translateX(var(--dash-x, -220px)) translateY(-16px) scale(1.1); }
+      46% { transform: translateX(var(--dash-x, -220px)) translateY(0) scale(1.12); }
+      100% { transform: translateX(0) translateY(0) scale(1); }
     }
 
-    #pc-battle-hud .bh-actor-wrap.ko { filter: grayscale(1) brightness(0.55); transform: rotate(-16deg) translateY(12px); animation: none !important; }
-    #pc-battle-hud .bh-side.right .bh-actor-wrap.ko { transform: rotate(16deg) translateY(12px); }
-    #pc-battle-hud .bh-ko-stamp { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%) rotate(-12deg);
-      font: 900 1.8rem Inter, sans-serif; color: #ff4747; letter-spacing: 0.12em;
-      padding: 3px 14px; border: 3.5px solid #ff4747; border-radius: 8px; background: rgba(18,6,6,0.84);
+    #pc-battle-hud .bh-actor-wrap.hit-recoil { animation: wbHitSkidL 0.38s ease !important; }
+    #pc-battle-hud .bh-side.right .bh-actor-wrap.hit-recoil { animation: wbHitSkidR 0.38s ease !important; }
+    @keyframes wbHitSkidL {
+      0% { transform: translateX(0); filter: brightness(2.5) drop-shadow(0 0 18px #fff); }
+      24% { transform: translateX(-28px) rotate(-6deg); filter: brightness(1.8) saturate(0.25); }
+      60% { transform: translateX(8px) rotate(2deg); filter: brightness(1.1); }
+      100% { transform: translateX(0); filter: none; }
+    }
+    @keyframes wbHitSkidR {
+      0% { transform: translateX(0); filter: brightness(2.5) drop-shadow(0 0 18px #fff); }
+      24% { transform: translateX(28px) rotate(6deg); filter: brightness(1.8) saturate(0.25); }
+      60% { transform: translateX(-8px) rotate(-2deg); filter: brightness(1.1); }
+      100% { transform: translateX(0); filter: none; }
+    }
+
+    /* Defeated fighter falls sideways onto the battlefield dirt */
+    #pc-battle-hud .bh-actor-wrap.ko { filter: grayscale(0.95) brightness(0.6); transform: translateY(22px) rotate(-78deg); animation: none !important; }
+    #pc-battle-hud .bh-side.right .bh-actor-wrap.ko { transform: translateY(22px) rotate(78deg); }
+    #pc-battle-hud .bh-actor-wrap.ko .bh-aura-ring,
+    #pc-battle-hud .bh-actor-wrap.ko .bh-ground-shadow { opacity: 0.28; }
+    #pc-battle-hud .bh-ko-stamp { display: none; position: absolute; top: 38%; left: 50%; transform: translate(-50%,-50%) rotate(66deg);
+      font: 900 1.85rem Inter, sans-serif; color: #ff4747; letter-spacing: 0.12em;
+      padding: 3px 14px; border: 3.5px solid #ff4747; border-radius: 8px; background: rgba(18,6,6,0.86);
       text-shadow: 0 2px 8px rgba(0,0,0,0.9); z-index: 6; }
+    #pc-battle-hud .bh-side.right .bh-ko-stamp { transform: translate(-50%,-50%) rotate(-66deg); }
     #pc-battle-hud .bh-actor-wrap.ko .bh-ko-stamp { display: block; }
 
-    #pc-battle-hud .bh-actor-wrap.winner { animation: wbWinBounce 0.9s ease-in-out infinite !important; }
-    @keyframes wbWinBounce { 0%,100% { transform: translateY(0) scale(1.06); } 50% { transform: translateY(-16px) scale(1.1); } }
-    #pc-battle-hud .bh-win-rays { display: none; position: absolute; width: 280px; height: 280px; top: 50%; left: 50%;
+    #pc-battle-hud .bh-actor-wrap.winner .bh-sprite { animation: wbWinHop 0.85s ease-in-out infinite !important; }
+    @keyframes wbWinHop { 0%,100% { transform: translateY(0) scale(1.06); } 50% { transform: translateY(-20px) scale(1.1); } }
+    #pc-battle-hud .bh-win-rays { display: none; position: absolute; width: 320px; height: 320px; top: 45%; left: 50%;
       transform: translate(-50%,-50%); border-radius: 50%; pointer-events: none; z-index: 0;
       background: repeating-conic-gradient(rgba(255,228,110,0.44) 0deg 14deg, transparent 14deg 30deg);
-      animation: wbSpinSlow 8s linear infinite; -webkit-mask-image: radial-gradient(circle, #000 20%, transparent 72%); mask-image: radial-gradient(circle, #000 20%, transparent 72%); }
+      animation: wbSpinSlow 8s linear infinite; -webkit-mask-image: radial-gradient(circle, #000 18%, transparent 72%); mask-image: radial-gradient(circle, #000 18%, transparent 72%); }
     #pc-battle-hud .bh-actor-wrap.winner .bh-win-rays { display: block; }
     @keyframes wbSpinSlow { from { transform: translate(-50%,-50%) rotate(0deg); } to { transform: translate(-50%,-50%) rotate(360deg); } }
 
     #pc-battle-hud .bh-turn-arrow { position: absolute; top: -30px; left: 50%; transform: translateX(-50%);
-      font-size: 1.35rem; color: #ffe46e; opacity: 0; pointer-events: none;
+      font-size: 1.4rem; color: #ffe46e; opacity: 0; pointer-events: none;
       text-shadow: 0 2px 8px rgba(0,0,0,0.85), 0 0 12px rgba(255,228,110,0.95);
-      animation: wbArrowBob 0.75s ease-in-out infinite; z-index: 5; }
+      animation: wbArrowBob 0.75s ease-in-out infinite; z-index: 6; }
     #pc-battle-hud .bh-side.turn .bh-turn-arrow { opacity: 1; }
-    @keyframes wbArrowBob { 0%,100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-6px); } }
+    @keyframes wbArrowBob { 0%,100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-7px); } }
 
-    #pc-battle-hud .bh-portrait { position: relative; z-index: 2;
-      width: clamp(112px, 16vh, 164px); height: clamp(112px, 16vh, 164px); border-radius: 22px;
-      overflow: hidden; display: flex; align-items: center; justify-content: center;
-      font-weight: 900; font-size: clamp(2.4rem, 5vh, 3.6rem); color: #fff; text-shadow: 0 3px 10px rgba(0,0,0,0.78);
-      background: linear-gradient(145deg, #2c354c 0%, #151924 100%);
-      border: 4px solid var(--aura, #68b4ff);
-      box-shadow: 0 0 0 2.5px rgba(0,0,0,0.65), 0 0 28px var(--aura-glow, rgba(104,180,255,0.5)), 0 14px 28px rgba(0,0,0,0.55); }
-    #pc-battle-hud .bh-portrait img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
-    #pc-battle-hud .bh-side.right .bh-portrait img { transform: scaleX(-1); }
-
-    /* Active status aura rings on portrait */
-    #pc-battle-hud .bh-portrait.st-burn { box-shadow: 0 0 0 2.5px #ff8426, 0 0 30px rgba(255,102,20,0.95), 0 14px 28px rgba(0,0,0,0.55); }
-    #pc-battle-hud .bh-portrait.st-stun { animation: wbStunJitter 0.28s linear infinite; box-shadow: 0 0 0 2.5px #ffe84d, 0 0 28px rgba(255,232,77,0.92), 0 14px 28px rgba(0,0,0,0.55); }
-    #pc-battle-hud .bh-portrait.st-shield::after { content: ""; position: absolute; inset: 0; border-radius: 18px;
-      border: 3.5px solid rgba(110,224,255,0.92); background: radial-gradient(circle, rgba(96,210,255,0.14), rgba(45,155,255,0.3)); pointer-events: none; }
-    #pc-battle-hud .bh-portrait.st-bleed { box-shadow: 0 0 0 2.5px #d92646, 0 0 26px rgba(217,38,70,0.88), 0 14px 28px rgba(0,0,0,0.55); }
-    #pc-battle-hud .bh-portrait.st-weaken { filter: saturate(0.72) hue-rotate(25deg); }
-    @keyframes wbStunJitter { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-2.5px); } 75% { transform: translateX(2.5px); } }
-
-    #pc-battle-hud .bh-aura-ring { position: absolute; bottom: -14px; left: 50%; transform: translateX(-50%) scaleY(0.32);
-      width: clamp(156px, 22vh, 228px); height: clamp(156px, 22vh, 228px); border-radius: 50%; pointer-events: none; z-index: 1;
-      border: 4.5px solid var(--aura, #68b4ff); opacity: 0.58;
-      box-shadow: 0 0 24px var(--aura, #68b4ff), inset 0 0 24px var(--aura, #68b4ff);
+    /* Ground contact shadow + flat weapon rarity ring painted right on the dirt */
+    #pc-battle-hud .bh-ground-shadow { position: absolute; bottom: -2px; left: 50%; transform: translateX(-50%);
+      width: clamp(92px, 14vh, 146px); height: clamp(18px, 3vh, 26px); border-radius: 50%;
+      background: radial-gradient(ellipse at center, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.22) 55%, rgba(0,0,0,0) 78%);
+      pointer-events: none; z-index: 1; }
+    #pc-battle-hud .bh-aura-ring { position: absolute; bottom: -10px; left: 50%; transform: translateX(-50%);
+      width: clamp(128px, 20vh, 198px); height: clamp(32px, 5.2vh, 48px); border-radius: 50%;
+      pointer-events: none; z-index: 0; opacity: 0.56;
+      border: 3.5px solid var(--aura, #68b4ff);
+      box-shadow: 0 0 20px var(--aura, #68b4ff), inset 0 0 14px var(--aura, #68b4ff);
       transition: opacity 0.25s ease; }
-    #pc-battle-hud .bh-side.turn .bh-aura-ring { opacity: 0.98; animation: wbAuraPulse 1.3s ease-in-out infinite; }
-    @keyframes wbAuraPulse { 0%,100% { transform: translateX(-50%) scaleY(0.32) scale(1); } 50% { transform: translateX(-50%) scaleY(0.32) scale(1.12); } }
+    #pc-battle-hud .bh-side.turn .bh-aura-ring { opacity: 0.96; animation: wbAuraRingPulse 1.3s ease-in-out infinite; }
+    @keyframes wbAuraRingPulse { 0%,100% { transform: translateX(-50%) scale(1); } 50% { transform: translateX(-50%) scale(1.1); } }
 
-    /* Rocky Cliff Pedestal */
-    #pc-battle-hud .bh-island { width: min(340px, 90%); height: clamp(64px, 10vh, 96px); position: relative; z-index: 2; pointer-events: none; }
-    #pc-battle-hud .bh-island svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 16px 20px rgba(0,0,0,0.48)); }
+    /* Full-body transparent pixel-art fighter — NO card frame, NO background! */
+    #pc-battle-hud .bh-sprite { position: relative; z-index: 3;
+      width: clamp(132px, 22vh, 212px); height: clamp(148px, 24.8vh, 238px);
+      display: flex; align-items: flex-end; justify-content: center;
+      background: transparent; border: 0; border-radius: 0; box-shadow: none;
+      transition: filter 0.2s ease; }
+    #pc-battle-hud .bh-sprite-img { width: 100%; height: 100%; object-fit: contain; object-position: bottom center;
+      image-rendering: pixelated; filter: drop-shadow(0 6px 10px rgba(0,0,0,0.42)); pointer-events: none; }
+    #pc-battle-hud .bh-side.right .bh-sprite-img { transform: scaleX(-1); }
+    #pc-battle-hud .bh-sprite-loading { width: 46%; height: 76%; border-radius: 40% 40% 18% 18%;
+      background: rgba(255, 244, 214, 0.2); filter: blur(4px); animation: wbSpritePulse 0.9s ease-in-out infinite alternate; }
+    @keyframes wbSpritePulse { from { opacity: 0.25; } to { opacity: 0.55; } }
 
-    /* Monster Legends Floating Nameplate & Bars */
-    #pc-battle-hud .bh-plate { position: relative; z-index: 5; width: min(310px, 94%); margin-top: -12px;
-      display: flex; flex-direction: column; align-items: center; gap: 4px; }
-    #pc-battle-hud .bh-name { font-size: 1.08rem; font-weight: 900; color: #fff; letter-spacing: 0.01em;
+    /* Active status visuals applied directly onto the standing fighter */
+    #pc-battle-hud .bh-sprite.st-burn .bh-sprite-img { filter: drop-shadow(0 0 12px #ff6614) drop-shadow(0 0 22px rgba(255,140,30,0.85)); }
+    #pc-battle-hud .bh-sprite.st-stun { animation: wbStunJitter 0.26s linear infinite !important; }
+    #pc-battle-hud .bh-sprite.st-stun .bh-sprite-img { filter: drop-shadow(0 0 12px #ffe84d) drop-shadow(0 6px 10px rgba(0,0,0,0.42)); }
+    #pc-battle-hud .bh-sprite.st-bleed .bh-sprite-img { filter: drop-shadow(0 0 12px #e62646) drop-shadow(0 6px 10px rgba(0,0,0,0.42)); }
+    #pc-battle-hud .bh-sprite.st-weaken .bh-sprite-img { filter: saturate(0.65) hue-rotate(25deg) drop-shadow(0 0 10px rgba(155,70,255,0.7)); }
+    #pc-battle-hud .bh-shield-dome { display: none; position: absolute; inset: 4% 6% 2%; border-radius: 50%;
+      border: 3px solid rgba(125,232,255,0.92);
+      background: radial-gradient(circle at 38% 30%, rgba(200,248,255,0.34) 0%, rgba(64,180,255,0.12) 55%, rgba(24,110,235,0.28) 100%);
+      box-shadow: 0 0 18px rgba(78,204,255,0.7), inset 0 0 18px rgba(120,232,255,0.45);
+      pointer-events: none; z-index: 4; }
+    #pc-battle-hud .bh-sprite.st-shield .bh-shield-dome { display: block; }
+    @keyframes wbStunJitter { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+
+    /* Compact floating HUD nameplate & bars anchored beneath the fighter on the dirt */
+    #pc-battle-hud .bh-plate { position: relative; z-index: 5; width: min(296px, 96%); pointer-events: auto;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      padding: 6px 10px 7px; border-radius: 12px;
+      background: rgba(14, 16, 24, 0.72); backdrop-filter: blur(4px);
+      border: 1.5px solid rgba(255, 224, 150, 0.34); box-shadow: 0 6px 18px rgba(0,0,0,0.48); }
+    #pc-battle-hud .bh-side.turn .bh-plate { border-color: var(--aura, #ffd97d);
+      box-shadow: 0 0 0 1px rgba(255,236,160,0.45), 0 0 18px var(--aura-glow, rgba(255,217,125,0.45)), 0 6px 18px rgba(0,0,0,0.48); }
+    #pc-battle-hud .bh-name { font-size: 0.98rem; font-weight: 900; color: #fff; letter-spacing: 0.01em;
       text-shadow: 0 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-    #pc-battle-hud .bh-wp { font-size: 0.69rem; font-weight: 800; padding: 2px 9px; border-radius: 99px;
-      background: rgba(12,15,24,0.88); border: 1.5px solid var(--aura, #68b4ff); color: var(--aura, #68b4ff);
+    #pc-battle-hud .bh-wp { font-size: 0.66rem; font-weight: 800; padding: 1px 8px; border-radius: 99px;
+      background: rgba(10,12,20,0.9); border: 1.5px solid var(--aura, #68b4ff); color: var(--aura, #68b4ff);
       max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
 
-    #pc-battle-hud .bh-bar-wrap { position: relative; width: 100%; height: 20px; border-radius: 99px;
+    #pc-battle-hud .bh-bar-wrap { position: relative; width: 100%; height: 18px; border-radius: 99px;
       background: #140f10; border: 2px solid #2b231d; overflow: hidden;
-      box-shadow: 0 0 0 1px rgba(255,235,190,0.35), 0 3px 6px rgba(0,0,0,0.55), inset 0 2px 4px rgba(0,0,0,0.65); }
+      box-shadow: 0 0 0 1px rgba(255,235,190,0.3), 0 2px 5px rgba(0,0,0,0.5), inset 0 2px 4px rgba(0,0,0,0.65); }
     #pc-battle-hud .bh-hp-trail { position: absolute; left: 0; top: 0; bottom: 0;
       background: linear-gradient(180deg, #fff6cc 0%, #f5b942 100%);
       transition: width 0.6s ease 0.22s; }
@@ -3833,34 +3915,34 @@
     #pc-battle-hud .bh-bar-wrap::after { content: ""; position: absolute; left: 4px; right: 4px; top: 2px; height: 4px;
       border-radius: 99px; background: rgba(255,255,255,0.28); pointer-events: none; }
     #pc-battle-hud .bh-bar-txt { position: relative; z-index: 2; width: 100%; height: 100%; display: flex;
-      align-items: center; justify-content: center; font-size: 0.66rem; font-weight: 900; color: #fff;
+      align-items: center; justify-content: center; font-size: 0.64rem; font-weight: 900; color: #fff;
       text-shadow: 0 1px 2px #000, 0 0 3px #000; }
 
-    #pc-battle-hud .bh-st-wrap { position: relative; width: 86%; height: 11px; border-radius: 99px;
+    #pc-battle-hud .bh-st-wrap { position: relative; width: 88%; height: 10px; border-radius: 99px;
       background: #0d1624; border: 1.5px solid #1e2d45; overflow: hidden;
       box-shadow: 0 2px 4px rgba(0,0,0,0.45), inset 0 1px 3px rgba(0,0,0,0.65); }
     #pc-battle-hud .bh-st-fill { position: absolute; left: 0; top: 0; bottom: 0;
       background: linear-gradient(180deg, #7ce0ff 0%, #1c85e8 100%); transition: width 0.28s ease; }
     #pc-battle-hud .bh-st-txt { position: relative; z-index: 2; width: 100%; height: 100%; display: flex;
-      align-items: center; justify-content: center; font-size: 0.56rem; font-weight: 900; color: #fff;
+      align-items: center; justify-content: center; font-size: 0.54rem; font-weight: 900; color: #fff;
       text-shadow: 0 1px 2px #000; }
 
-    #pc-battle-hud .bh-statuses { display: flex; gap: 5px; justify-content: center; flex-wrap: wrap; min-height: 24px; margin-top: 2px; }
-    #pc-battle-hud .bh-st-badge { position: relative; width: 24px; height: 24px; border-radius: 6px;
-      display: inline-flex; align-items: center; justify-content: center; font-size: 0.78rem;
+    #pc-battle-hud .bh-statuses { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; min-height: 20px; margin-top: 1px; }
+    #pc-battle-hud .bh-st-badge { position: relative; width: 22px; height: 22px; border-radius: 6px;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 0.72rem;
       border: 1.5px solid rgba(255,255,255,0.65); box-shadow: 0 2px 5px rgba(0,0,0,0.6); }
     #pc-battle-hud .bh-st-badge.burn { background: linear-gradient(180deg, #ff7b29, #b52b0e); }
     #pc-battle-hud .bh-st-badge.stun { background: linear-gradient(180deg, #ffe24d, #bf8c00); }
     #pc-battle-hud .bh-st-badge.shield { background: linear-gradient(180deg, #4ec6ff, #1760b8); }
     #pc-battle-hud .bh-st-badge.bleed { background: linear-gradient(180deg, #f04867, #8a1126); }
     #pc-battle-hud .bh-st-badge.weaken { background: linear-gradient(180deg, #b866ff, #5b1d96); }
-    #pc-battle-hud .bh-st-badge i { position: absolute; bottom: -4px; right: -4px; min-width: 13px; height: 13px;
+    #pc-battle-hud .bh-st-badge i { position: absolute; bottom: -4px; right: -4px; min-width: 12px; height: 12px;
       padding: 0 2px; border-radius: 99px; background: #141418; border: 1px solid #fff; color: #ffe78a;
-      font: 900 0.54rem Inter, sans-serif; display: flex; align-items: center; justify-content: center; }
+      font: 900 0.52rem Inter, sans-serif; display: flex; align-items: center; justify-content: center; }
 
     /* ── Transient VFX Layer ── */
     #pc-battle-hud .bh-vfx-layer { position: absolute; inset: 0; pointer-events: none; z-index: 12; overflow: hidden; }
-    #pc-battle-hud .bh-callout { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+    #pc-battle-hud .bh-callout { position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
       padding: 6px 20px; border-radius: 10px; border: 2px solid #ffd97d; white-space: nowrap;
       background: linear-gradient(180deg, #2b7ad4 0%, #164488 100%); color: #fff8de;
       font: 900 0.9rem Inter, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
@@ -3876,7 +3958,7 @@
     #pc-battle-hud .bh-callout.recharge { background: linear-gradient(180deg, #28a6cc 0%, #12567d 100%); border-color: #a8f0ff; }
     #pc-battle-hud .bh-callout.tactical { background: linear-gradient(180deg, #7d36c7 0%, #3d186e 100%); border-color: #e4b8ff; }
     @keyframes wbCalloutPop {
-      0% { opacity: 0; transform: translateX(-50%) translateY(16px) scale(0.75); }
+      0% { opacity: 0; transform: translateX(-50%) translateY(-12px) scale(0.75); }
       14% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1.06); }
       24% { transform: translateX(-50%) translateY(0) scale(1); }
       82% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
@@ -3895,10 +3977,26 @@
       0% { opacity: 1; transform: translate(0,0) scale(1.2); }
       100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2); }
     }
-    #pc-battle-hud .bh-fx-beam { position: absolute; width: 118px; height: 180px; transform: translate(-50%,-62%);
+    #pc-battle-hud .bh-fx-beam { position: absolute; width: 118px; height: 210px; transform: translate(-50%,-62%);
       border-radius: 99px; background: linear-gradient(180deg, rgba(120,235,255,0) 0%, rgba(120,235,255,0.58) 55%, rgba(255,255,255,0.88) 100%);
       animation: wbBeamUp 0.72s ease-out forwards; }
     @keyframes wbBeamUp { 0% { opacity: 0; transform: translate(-50%,-40%) scaleX(0.4); } 28% { opacity: 1; transform: translate(-50%,-64%) scaleX(1.05); } 100% { opacity: 0; transform: translate(-50%,-82%) scaleX(0.7); } }
+
+    /* Ground dust puffs kicked up on dash, hit & KO */
+    #pc-battle-hud .bh-fx-dust { position: absolute; width: 24px; height: 14px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(242, 224, 186, 0.85) 0%, rgba(186, 152, 102, 0.45) 65%, transparent 100%);
+      transform: translate(-50%,-50%); pointer-events: none; animation: wbDustPuff 0.54s ease-out forwards; }
+    @keyframes wbDustPuff {
+      0% { opacity: 0.9; transform: translate(-50%,-50%) scale(0.5); }
+      100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% - 16px)) scale(2.1); }
+    }
+
+    /* Elemental projectile traveling across the battlefield */
+    #pc-battle-hud .bh-fx-proj { position: absolute; width: 30px; height: 30px; border-radius: 50%;
+      transform: translate(-50%,-50%); pointer-events: none; z-index: 14;
+      background: radial-gradient(circle, #fff 0%, var(--pc1, #ffe84d) 45%, var(--pc2, #ff5522) 85%, transparent 100%);
+      box-shadow: 0 0 22px var(--pc1, #ffe84d), 0 0 36px var(--pc2, #ff5522);
+      transition: left 0.24s cubic-bezier(.35,.08,.75,.55), top 0.24s cubic-bezier(.35,.08,.75,.55); }
 
     #pc-battle-hud .bh-popup { position: absolute; transform: translate(-50%,-50%); pointer-events: none; z-index: 15;
       font: 900 1.45rem Inter, sans-serif; color: #fff; white-space: nowrap;
@@ -3968,18 +4066,20 @@
     @media (max-width: 640px) {
       #pc-battle-hud .bh-topbar { grid-template-columns: 1fr auto; gap: 6px; padding: 8px 10px; }
       #pc-battle-hud .bh-order { display: none; }
-      #pc-battle-hud .bh-arena-grid { padding: 26px 10px 18px; gap: 8px; }
-      #pc-battle-hud .bh-portrait { width: 84px; height: 84px; border-radius: 16px; font-size: 2rem; }
-      #pc-battle-hud .bh-aura-ring { width: 118px; height: 118px; }
-      #pc-battle-hud .bh-island { height: 48px; }
-      #pc-battle-hud .bh-name { font-size: 0.88rem; }
-      #pc-battle-hud .bh-bar-wrap { height: 17px; }
+      #pc-battle-hud .bh-side { width: 47vw; bottom: 12px; }
+      #pc-battle-hud .bh-side.left { left: 25%; }
+      #pc-battle-hud .bh-side.right { left: 75%; }
+      #pc-battle-hud .bh-actor-wrap { margin-bottom: 12px; }
+      #pc-battle-hud .bh-sprite { width: 108px; height: 122px; }
+      #pc-battle-hud .bh-ground-shadow { width: 76px; height: 15px; }
+      #pc-battle-hud .bh-aura-ring { width: 104px; height: 26px; bottom: -7px; }
+      #pc-battle-hud .bh-plate { width: 168px; padding: 5px 7px 6px; }
+      #pc-battle-hud .bh-name { font-size: 0.82rem; }
+      #pc-battle-hud .bh-bar-wrap { height: 15px; }
       #pc-battle-hud .bh-bottom { padding: 8px 10px 10px; }
       #pc-battle-hud .bh-util { width: 100%; justify-content: space-between; }
       #pc-battle-hud .bh-util .bh-btn { flex: 1 1 0; text-align: center; padding: 8px 6px; font-size: 0.74rem; }
-      #pc-battle-hud .bh-callout { font-size: 0.78rem; padding: 5px 12px; }
-      @keyframes wbLungeR { 0% { transform: translateX(0) scale(1); } 36% { transform: translateX(68px) translateY(-10px) scale(1.12) rotate(5deg); } 100% { transform: translateX(0) scale(1); } }
-      @keyframes wbLungeL { 0% { transform: translateX(0) scale(1); } 36% { transform: translateX(-68px) translateY(-10px) scale(1.12) rotate(-5deg); } 100% { transform: translateX(0) scale(1); } }
+      #pc-battle-hud .bh-callout { font-size: 0.76rem; padding: 5px 12px; }
     }
   `;
   document.head.appendChild(bStyle);
@@ -4084,6 +4184,32 @@
     if (!name || faces[name]) return;
     const q = (window.__wbFaceAsk = window.__wbFaceAsk || []);
     if (!q.includes(name)) q.push(name);
+  }
+
+  function requestBattleSprite(name, forceRefresh) {
+    if (!name) return;
+    if (forceRefresh) delete battleSpriteRequested[name];
+    const prevUrl = battleSprites[name] || "";
+    const q = (window.__wbSpriteAsk = window.__wbSpriteAsk || []);
+    if (!q.includes(name)) q.push(name);
+
+    if (!STANDALONE && !battleSpriteRequested[name]) {
+      battleSpriteRequested[name] = true;
+      const wid = window.__wbCurrentServerId || getCurrentServerId() || "";
+      setTimeout(async () => {
+        if (battleSprites[name] && (battleSprites[name] !== prevUrl || !forceRefresh)) return;
+        try {
+          const res = await fetch(`${apiBase}/api/worlds/${encodeURIComponent(wid)}/sprite.png?character=${encodeURIComponent(name)}&t=${Date.now()}`);
+          if (!res.ok) return;
+          const ct = res.headers.get("content-type") || "";
+          if (!ct.includes("image/png")) return;
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          battleSprites[name] = url;
+          if (typeof window.__wbBattleSpriteUpdate === "function") window.__wbBattleSpriteUpdate(name, url);
+        } catch {}
+      }, 280);
+    }
   }
 
   // Synthesized Web Audio SFX — zero external audio files required.
@@ -4224,51 +4350,181 @@
         </div>
 
         <div class="bh-stage" id="bh-stage">
-          <svg class="bh-sky-svg" viewBox="0 0 1280 540" preserveAspectRatio="none" aria-hidden="true">
+          <svg class="bh-field-svg" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
             <defs>
-              <radialGradient id="wbSunGlow" cx="50%" cy="22%" r="46%">
-                <stop offset="0%" stop-color="#fff8d6" stop-opacity="0.76"/>
+              <radialGradient id="wbSunGlow" cx="50%" cy="18%" r="44%">
+                <stop offset="0%" stop-color="#fff8d6" stop-opacity="0.78"/>
                 <stop offset="100%" stop-color="#fff8d6" stop-opacity="0"/>
               </radialGradient>
-              <linearGradient id="wbWaterSheen" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="rgba(255,255,255,0.28)"/>
-                <stop offset="35%" stop-color="rgba(160,235,255,0.08)"/>
-                <stop offset="100%" stop-color="rgba(0,0,0,0.25)"/>
+              <linearGradient id="wbArenaFloor" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--ground-top, #d6b174)"/>
+                <stop offset="52%" stop-color="var(--ground-mid, #b3894e)"/>
+                <stop offset="100%" stop-color="var(--ground-bot, #78552e)"/>
               </linearGradient>
+              <radialGradient id="wbFloorLight" cx="50%" cy="56%" r="52%">
+                <stop offset="0%" stop-color="rgba(255,248,220,0.22)"/>
+                <stop offset="100%" stop-color="rgba(0,0,0,0.34)"/>
+              </radialGradient>
+              <radialGradient id="wbTorchHalo" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="var(--torch-a, #ffe46b)" stop-opacity="0.7"/>
+                <stop offset="45%" stop-color="var(--torch-b, #ff6a1a)" stop-opacity="0.28"/>
+                <stop offset="100%" stop-color="var(--torch-b, #ff6a1a)" stop-opacity="0"/>
+              </radialGradient>
             </defs>
-            <rect width="1280" height="540" fill="url(#wbSunGlow)"/>
-            <path d="M0,368 L135,258 L260,322 L410,205 L560,308 L645,232 L765,310 L935,198 L1100,295 L1280,238 L1280,382 L0,382 Z" fill="rgba(22,38,62,0.24)"/>
-            <path d="M0,384 L195,296 L350,352 L525,274 L695,342 L880,268 L1070,340 L1280,282 L1280,396 L0,396 Z" fill="rgba(16,28,48,0.34)"/>
-            <rect x="0" y="380" width="1280" height="160" fill="url(#wbWaterSheen)"/>
-            <path d="M80,412 H240 M460,402 H790 M960,420 H1160 M280,446 H510 M740,456 H980" stroke="rgba(255,255,255,0.22)" stroke-width="3" stroke-linecap="round"/>
-            <path d="M0,448 L95,436 L142,540 L0,540 Z" fill="rgba(34,24,18,0.38)"/>
-            <path d="M1280,442 L1178,434 L1132,540 L1280,540 Z" fill="rgba(34,24,18,0.38)"/>
+
+            <!-- Sky glow & distant mountain peaks -->
+            <rect width="1280" height="410" fill="url(#wbSunGlow)"/>
+            <path d="M0,332 L120,210 L248,282 L390,178 L545,274 L650,208 L770,278 L935,172 L1115,264 L1280,204 L1280,350 L0,350 Z" fill="rgba(22,38,62,0.22)"/>
+            <path d="M0,348 L190,260 L345,316 L510,236 L685,308 L875,232 L1065,304 L1280,248 L1280,362 L0,362 Z" fill="rgba(16,28,48,0.3)"/>
+
+            <!-- Pine / woodland silhouette beyond arena wall -->
+            <g fill="var(--grass-col, #568545)" opacity="0.62">
+              <polygon points="35,346 58,282 81,346"/>
+              <polygon points="72,346 92,294 112,346"/>
+              <polygon points="196,346 218,286 240,346"/>
+              <polygon points="234,346 254,300 274,346"/>
+              <polygon points="300,346 320,288 340,346"/>
+              <polygon points="480,346 502,292 524,346"/>
+              <polygon points="520,346 538,304 556,346"/>
+              <polygon points="726,346 746,296 766,346"/>
+              <polygon points="762,346 786,282 810,346"/>
+              <polygon points="940,346 962,290 984,346"/>
+              <polygon points="1032,346 1054,284 1076,346"/>
+              <polygon points="1186,346 1210,278 1234,346"/>
+              <polygon points="1224,346 1246,296 1268,346"/>
+            </g>
+
+            <!-- Curved Stone Arena Perimeter Wall -->
+            <path d="M0,336 Q640,308 1280,336 L1280,404 L0,404 Z" fill="var(--wall-col, #6f6659)"/>
+            <path d="M0,336 Q640,308 1280,336 L1280,346 Q640,318 0,346 Z" fill="rgba(255,244,218,0.28)"/>
+            <path d="M0,390 Q640,378 1280,390 L1280,408 L0,408 Z" fill="var(--wall-dark, #494138)"/>
+            <!-- Masonry courses -->
+            <g stroke="rgba(0,0,0,0.22)" stroke-width="2">
+              <path d="M0,362 Q640,338 1280,362"/>
+              <path d="M0,382 Q640,362 1280,382"/>
+              <line x1="90" y1="336" x2="90" y2="362"/><line x1="210" y1="332" x2="210" y2="360"/>
+              <line x1="330" y1="326" x2="330" y2="356"/><line x1="470" y1="320" x2="470" y2="352"/>
+              <line x1="640" y1="316" x2="640" y2="348"/><line x1="810" y1="320" x2="810" y2="352"/>
+              <line x1="950" y1="326" x2="950" y2="356"/><line x1="1070" y1="332" x2="1070" y2="360"/>
+              <line x1="1190" y1="336" x2="1190" y2="362"/>
+            </g>
+            <!-- Arched alcoves & wooden spectator rail -->
+            <g fill="rgba(20,16,14,0.42)">
+              <path d="M262,390 L262,356 Q286,336 310,356 L310,390 Z"/>
+              <path d="M518,386 L518,350 Q542,330 566,350 L566,386 Z"/>
+              <path d="M714,386 L714,350 Q738,330 762,350 L762,386 Z"/>
+              <path d="M970,390 L970,356 Q994,336 1018,356 L1018,390 Z"/>
+            </g>
+            <path d="M0,334 Q640,306 1280,334" stroke="#423020" stroke-width="5" fill="none" opacity="0.65"/>
+
+            <!-- Waving Arena Pennant Banners -->
+            <g class="bh-banner">
+              <line x1="68" y1="264" x2="68" y2="394" stroke="#3c2a1e" stroke-width="5"/>
+              <polygon points="68,266 118,280 68,296" fill="#c8372d"/>
+              <polygon points="68,274 102,280 68,288" fill="#f5ca5c" opacity="0.72"/>
+            </g>
+            <g class="bh-banner b2">
+              <line x1="1212" y1="264" x2="1212" y2="394" stroke="#3c2a1e" stroke-width="5"/>
+              <polygon points="1212,266 1162,280 1212,296" fill="#2c6eb8"/>
+              <polygon points="1212,274 1178,280 1212,288" fill="#d9e8ff" opacity="0.72"/>
+            </g>
+            <g class="bh-banner b2">
+              <line x1="640" y1="242" x2="640" y2="378" stroke="#3c2a1e" stroke-width="4"/>
+              <polygon points="640,244 684,256 640,268" fill="#d49e2a"/>
+            </g>
+
+            <!-- 4 Stone Torch Pillars with animated fire -->
+            <g>
+              <!-- Pillar 1 (x=150) -->
+              <rect x="134" y="316" width="32" height="92" rx="3" fill="var(--wall-col, #6f6659)" stroke="rgba(0,0,0,0.35)" stroke-width="2"/>
+              <rect x="128" y="308" width="44" height="10" rx="2" fill="var(--wall-dark, #494138)"/>
+              <circle cx="150" cy="292" r="46" fill="url(#wbTorchHalo)"/>
+              <path d="M138,308 L162,308 L158,318 L142,318 Z" fill="#2b2624"/>
+              <path class="bh-torch-flame" d="M150,276 Q162,294 156,308 L144,308 Q138,294 150,276 Z" fill="var(--torch-b, #ff6a1a)"/>
+              <path class="bh-torch-flame f2" d="M150,285 Q156,296 153,306 L147,306 Q144,296 150,285 Z" fill="var(--torch-a, #ffe46b)"/>
+              <!-- Pillar 2 (x=410) -->
+              <rect x="396" y="310" width="28" height="84" rx="3" fill="var(--wall-col, #6f6659)" stroke="rgba(0,0,0,0.35)" stroke-width="2"/>
+              <rect x="391" y="302" width="38" height="10" rx="2" fill="var(--wall-dark, #494138)"/>
+              <circle cx="410" cy="288" r="42" fill="url(#wbTorchHalo)"/>
+              <path d="M399,302 L421,302 L417,312 L403,312 Z" fill="#2b2624"/>
+              <path class="bh-torch-flame f3" d="M410,272 Q421,288 415,302 L405,302 Q399,288 410,272 Z" fill="var(--torch-b, #ff6a1a)"/>
+              <path class="bh-torch-flame" d="M410,281 Q416,291 413,300 L407,300 Q404,291 410,281 Z" fill="var(--torch-a, #ffe46b)"/>
+              <!-- Pillar 3 (x=870) -->
+              <rect x="856" y="310" width="28" height="84" rx="3" fill="var(--wall-col, #6f6659)" stroke="rgba(0,0,0,0.35)" stroke-width="2"/>
+              <rect x="851" y="302" width="38" height="10" rx="2" fill="var(--wall-dark, #494138)"/>
+              <circle cx="870" cy="288" r="42" fill="url(#wbTorchHalo)"/>
+              <path d="M859,302 L881,302 L877,312 L863,312 Z" fill="#2b2624"/>
+              <path class="bh-torch-flame f4" d="M870,272 Q881,288 875,302 L865,302 Q859,288 870,272 Z" fill="var(--torch-b, #ff6a1a)"/>
+              <path class="bh-torch-flame f2" d="M870,281 Q876,291 873,300 L867,300 Q864,291 870,281 Z" fill="var(--torch-a, #ffe46b)"/>
+              <!-- Pillar 4 (x=1130) -->
+              <rect x="1114" y="316" width="32" height="92" rx="3" fill="var(--wall-col, #6f6659)" stroke="rgba(0,0,0,0.35)" stroke-width="2"/>
+              <rect x="1108" y="308" width="44" height="10" rx="2" fill="var(--wall-dark, #494138)"/>
+              <circle cx="1130" cy="292" r="46" fill="url(#wbTorchHalo)"/>
+              <path d="M1118,308 L1142,308 L1138,318 L1122,318 Z" fill="#2b2624"/>
+              <path class="bh-torch-flame f2" d="M1130,276 Q1142,294 1136,308 L1124,308 Q1118,294 1130,276 Z" fill="var(--torch-b, #ff6a1a)"/>
+              <path class="bh-torch-flame f3" d="M1130,285 Q1136,296 1133,306 L1127,306 Q1124,296 1130,285 Z" fill="var(--torch-a, #ffe46b)"/>
+            </g>
+
+            <!-- Full Perspective Battle Field Ground -->
+            <rect x="0" y="394" width="1280" height="326" fill="url(#wbArenaFloor)"/>
+            <rect x="0" y="394" width="1280" height="326" fill="url(#wbFloorLight)"/>
+            <!-- Grass & rubble trim along perimeter wall base -->
+            <g fill="var(--grass-col, #568545)">
+              <path d="M0,406 Q28,390 54,406 Q80,394 108,408 L108,414 L0,414 Z"/>
+              <path d="M196,406 Q226,392 258,406 Q284,394 316,408 L316,412 L196,412 Z"/>
+              <path d="M960,406 Q990,392 1022,406 Q1048,394 1082,408 L1082,412 L960,412 Z"/>
+              <path d="M1168,406 Q1204,390 1240,406 Q1260,394 1280,404 L1280,414 L1168,414 Z"/>
+            </g>
+
+            <!-- Inscribed Perspective Duel Arena Circle -->
+            <ellipse cx="640" cy="540" rx="458" ry="118" fill="rgba(255,244,210,0.08)" stroke="var(--ring-col, rgba(255,240,192,0.56))" stroke-width="6"/>
+            <ellipse cx="640" cy="540" rx="420" ry="102" fill="none" stroke="rgba(0,0,0,0.22)" stroke-width="3" stroke-dasharray="18 12"/>
+            <ellipse cx="640" cy="540" rx="112" ry="30" fill="none" stroke="var(--ring-col, rgba(255,240,192,0.5))" stroke-width="4"/>
+            <line x1="640" y1="422" x2="640" y2="658" stroke="var(--ring-col, rgba(255,240,192,0.44))" stroke-width="4" stroke-dasharray="14 10"/>
+            <!-- Subtle crossed-swords crest painted on the center dirt -->
+            <g stroke="var(--ring-col, rgba(255,240,192,0.34))" stroke-width="5" stroke-linecap="round" opacity="0.72">
+              <line x1="612" y1="528" x2="668" y2="552"/>
+              <line x1="668" y1="528" x2="612" y2="552"/>
+            </g>
+
+            <!-- Scattered stones / dirt scuff marks for grounded depth -->
+            <g fill="rgba(0,0,0,0.18)">
+              <ellipse cx="148" cy="510" rx="16" ry="5"/>
+              <ellipse cx="212" cy="602" rx="22" ry="6"/>
+              <ellipse cx="384" cy="466" rx="14" ry="4"/>
+              <ellipse cx="486" cy="628" rx="19" ry="5"/>
+              <ellipse cx="792" cy="468" rx="16" ry="4"/>
+              <ellipse cx="904" cy="622" rx="21" ry="6"/>
+              <ellipse cx="1090" cy="524" rx="18" ry="5"/>
+              <ellipse cx="1146" cy="598" rx="14" ry="4"/>
+            </g>
+            <!-- Soft foreground corner framing -->
+            <path d="M0,620 L118,684 L0,720 Z" fill="rgba(22,16,12,0.38)"/>
+            <path d="M1280,618 L1162,684 L1280,720 Z" fill="rgba(22,16,12,0.38)"/>
           </svg>
           <div class="bh-cloud c1"></div>
           <div class="bh-cloud c2"></div>
           <div class="bh-cloud c3"></div>
           <div class="bh-motes">
-            <span class="bh-mote" style="left:10%;top:30%;animation-duration:4.1s"></span>
-            <span class="bh-mote" style="left:28%;top:20%;animation-duration:5.2s;animation-delay:-1.2s"></span>
-            <span class="bh-mote" style="left:48%;top:26%;animation-duration:4.7s;animation-delay:-2.1s"></span>
-            <span class="bh-mote" style="left:66%;top:18%;animation-duration:3.8s;animation-delay:-0.7s"></span>
-            <span class="bh-mote" style="left:82%;top:34%;animation-duration:4.9s;animation-delay:-1.8s"></span>
-            <span class="bh-mote" style="left:38%;top:62%;animation-duration:4.4s;animation-delay:-2.6s"></span>
-            <span class="bh-mote" style="left:72%;top:58%;animation-duration:4.6s;animation-delay:-0.9s"></span>
+            <span class="bh-mote" style="left:12%;top:36%;animation-duration:4.1s"></span>
+            <span class="bh-mote" style="left:32%;top:28%;animation-duration:5.2s;animation-delay:-1.2s"></span>
+            <span class="bh-mote" style="left:50%;top:32%;animation-duration:4.7s;animation-delay:-2.1s"></span>
+            <span class="bh-mote" style="left:68%;top:26%;animation-duration:3.8s;animation-delay:-0.7s"></span>
+            <span class="bh-mote" style="left:86%;top:38%;animation-duration:4.9s;animation-delay:-1.8s"></span>
           </div>
           <div class="bh-spotlight" id="bh-spotlight"></div>
           <div class="bh-center-vs">VS</div>
 
-          <div class="bh-arena-grid">
+          <div class="bh-field-actors">
             <div class="bh-side left" id="bh-side-0">
               <div class="bh-actor-wrap bob" id="bh-actor-0">
                 <div class="bh-win-rays"></div>
                 <div class="bh-turn-arrow">▼</div>
-                <div class="bh-portrait" id="bh-port-0"></div>
+                <div class="bh-sprite" id="bh-sprite-0"><span class="bh-sprite-loading"></span><div class="bh-shield-dome"></div></div>
                 <div class="bh-ko-stamp">KO</div>
+                <div class="bh-ground-shadow"></div>
                 <div class="bh-aura-ring"></div>
               </div>
-              <div class="bh-island" id="bh-island-0">${islandSvg("#6ca652")}</div>
               <div class="bh-plate">
                 <div class="bh-name" id="bh-name-0"></div>
                 <div class="bh-wp" id="bh-wp-0"></div>
@@ -4289,11 +4545,11 @@
               <div class="bh-actor-wrap bob" id="bh-actor-1">
                 <div class="bh-win-rays"></div>
                 <div class="bh-turn-arrow">▼</div>
-                <div class="bh-portrait" id="bh-port-1"></div>
+                <div class="bh-sprite" id="bh-sprite-1"><span class="bh-sprite-loading"></span><div class="bh-shield-dome"></div></div>
                 <div class="bh-ko-stamp">KO</div>
+                <div class="bh-ground-shadow"></div>
                 <div class="bh-aura-ring"></div>
               </div>
-              <div class="bh-island" id="bh-island-1">${islandSvg("#6ca652")}</div>
               <div class="bh-plate">
                 <div class="bh-name" id="bh-name-1"></div>
                 <div class="bh-wp" id="bh-wp-1"></div>
@@ -4363,7 +4619,7 @@
       vfx: battleHud.querySelector("#bh-vfx"),
       sides: [battleHud.querySelector("#bh-side-0"), battleHud.querySelector("#bh-side-1")],
       actors: [battleHud.querySelector("#bh-actor-0"), battleHud.querySelector("#bh-actor-1")],
-      ports: [battleHud.querySelector("#bh-port-0"), battleHud.querySelector("#bh-port-1")],
+      sprites: [battleHud.querySelector("#bh-sprite-0"), battleHud.querySelector("#bh-sprite-1")],
       names: [battleHud.querySelector("#bh-name-0"), battleHud.querySelector("#bh-name-1")],
       wps: [battleHud.querySelector("#bh-wp-0"), battleHud.querySelector("#bh-wp-1")],
       hpt: [battleHud.querySelector("#bh-hpt-0"), battleHud.querySelector("#bh-hpt-1")],
@@ -4461,24 +4717,29 @@
     }, true);
   }
 
-  function paintPortraitEl(el, name) {
+  function paintSpriteEl(el, name) {
     if (!el) return;
-    const url = faces[name] || "";
-    const curImg = el.querySelector("img");
+    const url = battleSprites[name] || "";
+    const curImg = el.querySelector(".bh-sprite-img");
     if (url) {
       if (!curImg || curImg.getAttribute("src") !== url) {
-        el.innerHTML = `<img src="${escapeHtml(url)}" alt="${escapeHtml(name || "")}">`;
+        el.innerHTML = `<img class="bh-sprite-img" src="${escapeHtml(url)}" alt="${escapeHtml(name || "")}"><div class="bh-shield-dome"></div>`;
       }
-    } else if (!curImg) {
-      el.textContent = (name || "?").charAt(0).toUpperCase();
+    } else if (!curImg && !el.querySelector(".bh-sprite-loading")) {
+      el.innerHTML = `<span class="bh-sprite-loading"></span><div class="bh-shield-dome"></div>`;
     }
   }
 
-  window.__wbBattleFaceUpdate = (name, url) => {
+  window.__wbBattleSpriteUpdate = (name, url) => {
     if (!battleDomReady || !curBattle || !url) return;
     curBattle.fighters.forEach((f, idx) => {
-      if (f.name === name) paintPortraitEl(battleUi.ports[idx], name);
+      if (f.name === name) paintSpriteEl(battleUi.sprites[idx], name);
     });
+    renderTurnOrder(curBattle);
+  };
+
+  window.__wbBattleFaceUpdate = (name, url) => {
+    if (!battleDomReady || !curBattle || !url) return;
     renderTurnOrder(curBattle);
   };
 
@@ -4490,8 +4751,11 @@
     const parts = [];
     for (let i = 0; i < 6; i++) {
       const f = i % 2 === 0 ? b.fighters[startIdx] : b.fighters[1 - startIdx];
-      const url = faces[f.name] || "";
-      const inner = url ? `<img src="${escapeHtml(url)}" alt="">` : escapeHtml((f.name || "?").charAt(0).toUpperCase());
+      const spUrl = battleSprites[f.name] || "";
+      const fcUrl = faces[f.name] || "";
+      const url = spUrl || fcUrl;
+      const fit = spUrl ? "contain" : "cover";
+      const inner = url ? `<img src="${escapeHtml(url)}" alt="" style="object-fit:${fit}">` : escapeHtml((f.name || "?").charAt(0).toUpperCase());
       const cls = !b.finished && i === 0 ? "bh-ord-slot active" : "bh-ord-slot";
       parts.push(`<span class="${cls}" title="${escapeHtml(f.name)}" style="border-color:${i === 0 && !b.finished ? "#93ff6e" : safeAura(f.aura_color)}">${inner}</span>`);
       if (i < 5) parts.push(`<span class="bh-ord-arrow">›</span>`);
@@ -4518,17 +4782,18 @@
   }
 
   function actorCenterPercent(sideIdx) {
-    if (battleUi && battleUi.stage && battleUi.ports && battleUi.ports[sideIdx]) {
+    if (battleUi && battleUi.stage && battleUi.sprites && battleUi.sprites[sideIdx]) {
       const sr = battleUi.stage.getBoundingClientRect();
-      const pr = battleUi.ports[sideIdx].getBoundingClientRect();
+      const pr = battleUi.sprites[sideIdx].getBoundingClientRect();
       if (sr.width > 0 && sr.height > 0 && pr.width > 0 && pr.height > 0) {
         return {
           x: ((pr.left + pr.width / 2 - sr.left) / sr.width) * 100,
-          y: ((pr.top + pr.height / 2 - sr.top) / sr.height) * 100,
+          y: ((pr.top + pr.height * 0.48 - sr.top) / sr.height) * 100,
+          feetY: ((pr.bottom - sr.top) / sr.height) * 100,
         };
       }
     }
-    return { x: sideIdx === 0 ? 27 : 73, y: 42 };
+    return { x: sideIdx === 0 ? 26 : 74, y: 52, feetY: 70 };
   }
 
   function clearAnimClass(el, cls, delay) {
@@ -4646,6 +4911,51 @@
     }
   }
 
+  function spawnGroundDust(xPct, feetYPct, count) {
+    if (!battleUi) return;
+    const n = count || 5;
+    for (let i = 0; i < n; i++) {
+      const d = document.createElement("span");
+      d.className = "bh-fx-dust";
+      d.style.left = `${xPct + (Math.random() - 0.5) * 6}%`;
+      d.style.top = `${feetYPct + (Math.random() - 0.5) * 2}%`;
+      d.style.setProperty("--dx", `${Math.round((Math.random() - 0.5) * 76)}px`);
+      battleUi.vfx.appendChild(d);
+      setTimeout(() => d.remove(), 580);
+    }
+  }
+
+  function spawnProjectileFx(fromIdx, toIdx, statusLabel, onHit) {
+    if (!battleUi) { if (onHit) onHit(); return; }
+    const from = actorCenterPercent(fromIdx);
+    const to = actorCenterPercent(toIdx);
+    const st = String(statusLabel || "").toLowerCase();
+    let c1 = "#ffe866", c2 = "#ff6a22";
+    if (st.includes("stun")) { c1 = "#fff880"; c2 = "#29c7ff"; }
+    else if (st.includes("burn")) { c1 = "#ffcf40"; c2 = "#ff2e00"; }
+    else if (st.includes("bleed")) { c1 = "#ff6688"; c2 = "#9e0a24"; }
+    else if (st.includes("weaken")) { c1 = "#e3a6ff"; c2 = "#6d18cc"; }
+    else if (!st) { c1 = "#a6ffcf"; c2 = "#1bb87e"; }
+
+    const orb = document.createElement("div");
+    orb.className = "bh-fx-proj";
+    orb.style.setProperty("--pc1", c1);
+    orb.style.setProperty("--pc2", c2);
+    orb.style.left = `${from.x}%`;
+    orb.style.top = `${from.y}%`;
+    battleUi.vfx.appendChild(orb);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        orb.style.left = `${to.x}%`;
+        orb.style.top = `${to.y}%`;
+      });
+    });
+    setTimeout(() => {
+      orb.remove();
+      if (typeof onHit === "function") onHit();
+    }, 240);
+  }
+
   function playLogEntryVfx(entry, battle) {
     if (!battleUi || !entry || !battle) return;
     const kind = String(entry.kind || "").toLowerCase();
@@ -4671,32 +4981,27 @@
       playBattleSfx(kind);
       const atkEl = battleUi.actors[atkIdx];
       const defEl = battleUi.actors[defIdx];
-      atkEl.classList.remove("lunge-r", "lunge-l");
-      void atkEl.offsetWidth;
-      atkEl.classList.add(atkIdx === 0 ? "lunge-r" : "lunge-l");
-      clearAnimClass(atkEl, atkIdx === 0 ? "lunge-r" : "lunge-l", 460);
-
       const isSelfShield = kind === "tactical" && String(stApplied).toLowerCase().includes("shield") && dmg <= 0;
       const fxSide = isSelfShield ? atkIdx : defIdx;
 
-      setTimeout(() => {
+      const applyImpact = () => {
         if (!battleUi) return;
         spawnBurstFx(fxSide, kind, stApplied);
+        const dp = actorCenterPercent(fxSide);
         if (dmg > 0) {
+          spawnGroundDust(dp.x, dp.feetY, kind === "ultimate" ? 9 : kind === "heavy" ? 6 : 4);
           defEl.classList.remove("hit-recoil");
           void defEl.offsetWidth;
           defEl.classList.add("hit-recoil");
           clearAnimClass(defEl, "hit-recoil", 400);
-          const p = actorCenterPercent(defIdx);
-          spawnPopup(p.x, p.y - 10, `-${fmt(dmg)}${kind === "ultimate" || kind === "heavy" ? "!" : ""}`, kind === "ultimate" ? "ultimate" : kind === "heavy" ? "heavy" : "");
+          spawnPopup(dp.x, dp.y - 12, `-${fmt(dmg)}${kind === "ultimate" || kind === "heavy" ? "!" : ""}`, kind === "ultimate" ? "ultimate" : kind === "heavy" ? "heavy" : "");
         }
         if (heal > 0) {
           const ap = actorCenterPercent(atkIdx);
-          spawnPopup(ap.x, ap.y - 12, `+${fmt(heal)} HP`, "heal");
+          spawnPopup(ap.x, ap.y - 14, `+${fmt(heal)} HP`, "heal");
         }
         if (stApplied) {
-          const sp = actorCenterPercent(isSelfShield ? atkIdx : defIdx);
-          spawnPopup(sp.x, sp.y + 8, `${STATUS_ICONS[stApplied.toLowerCase()] || "✨"} ${String(stApplied).toUpperCase()}!`, "status");
+          spawnPopup(dp.x, dp.y + 8, `${STATUS_ICONS[stApplied.toLowerCase()] || "✨"} ${String(stApplied).toUpperCase()}!`, "status");
         }
         if (kind === "heavy" || kind === "tactical") {
           battleUi.stage.classList.remove("shake-med", "shake-big");
@@ -4713,12 +5018,35 @@
           void battleUi.flash.offsetWidth;
           battleUi.flash.classList.add("go");
         }
-      }, 150);
+      };
+
+      if (kind === "tactical" && !isSelfShield) {
+        // Launch elemental projectile across the battlefield dirt
+        const ap = actorCenterPercent(atkIdx);
+        spawnGroundDust(ap.x, ap.feetY, 3);
+        spawnProjectileFx(atkIdx, defIdx, stApplied, applyImpact);
+      } else if (isSelfShield) {
+        applyImpact();
+      } else {
+        // Physically sprint across the battlefield to meet the opponent
+        const ar = atkEl.getBoundingClientRect();
+        const dr = defEl.getBoundingClientRect();
+        const dashDx = Math.round(((dr.left + dr.width / 2) - (ar.left + ar.width / 2)) * 0.72);
+        atkEl.style.setProperty("--dash-x", `${dashDx}px`);
+        const ap = actorCenterPercent(atkIdx);
+        spawnGroundDust(ap.x, ap.feetY, 5);
+        atkEl.classList.remove("lunge-r", "lunge-l");
+        void atkEl.offsetWidth;
+        atkEl.classList.add(atkIdx === 0 ? "lunge-r" : "lunge-l");
+        clearAnimClass(atkEl, atkIdx === 0 ? "lunge-r" : "lunge-l", 500);
+        setTimeout(applyImpact, 160);
+      }
     } else if (kind === "recharge") {
       playBattleSfx("recharge");
       spawnBurstFx(atkIdx, "recharge", "");
       const ap = actorCenterPercent(atkIdx);
-      spawnPopup(ap.x, ap.y - 10, "+40 ST", "stamina");
+      spawnGroundDust(ap.x, ap.feetY, 4);
+      spawnPopup(ap.x, ap.y - 12, "+40 ST", "stamina");
     } else if (kind === "status") {
       playBattleSfx("status");
       const p = actorCenterPercent(atkIdx);
@@ -4727,9 +5055,10 @@
         void battleUi.actors[atkIdx].offsetWidth;
         battleUi.actors[atkIdx].classList.add("hit-recoil");
         clearAnimClass(battleUi.actors[atkIdx], "hit-recoil", 400);
-        spawnPopup(p.x, p.y - 10, `-${fmt(dmg)}`, "");
+        spawnGroundDust(p.x, p.feetY, 3);
+        spawnPopup(p.x, p.y - 12, `-${fmt(dmg)}`, "");
       } else {
-        spawnPopup(p.x, p.y - 10, "STUNNED!", "status");
+        spawnPopup(p.x, p.y - 12, "STUNNED!", "status");
       }
     }
   }
@@ -4739,6 +5068,11 @@
       battleQueuePlaying = false;
       if (gen === battleAnimGen && curBattle && curBattle.finished) {
         playBattleSfx("victory");
+        const koIdx = curBattle.winner_name ? curBattle.fighters.findIndex((f) => f.name !== curBattle.winner_name) : -1;
+        if (koIdx >= 0) {
+          const kp = actorCenterPercent(koIdx);
+          spawnGroundDust(kp.x, kp.feetY, 8);
+        }
         spawnVictoryConfetti();
       }
       return;
@@ -4898,6 +5232,7 @@
         void battleUi.hpt[idx].offsetWidth;
         battleUi.hpt[idx].style.transition = "";
       }
+      requestBattleSprite(f.name, true);
       requestBattleFace(f.name);
     });
     battleMsg = "";
@@ -4977,8 +5312,8 @@
       if (!battleQueuePlaying) drainBattleQueue(battleAnimGen);
     }
 
-    // Update topbar & scenic backdrop
-    battleUi.venue.textContent = b.venue_name || "Arena";
+    // Update topbar & scenic battlefield
+    battleUi.venue.textContent = `Battle Field · ${b.venue_name || "Arena"}`;
     battleUi.turnPill.textContent = b.finished ? `Finished · ${b.winner_name || "Draw"} wins` : `Turn ${fmt(b.turn_number || 1)} · ${turnName}`;
     battleUi.stage.className = `bh-stage ${venueThemeClass(b.venue_name)}`;
     renderTurnOrder(b);
@@ -4990,7 +5325,7 @@
       battleUi.spotlight.className = `bh-spotlight ${b.turn_unit_id === fa.unit_id ? "left" : "right"}`;
     }
 
-    // Update both fighters in-place (preserves idle bob, HP drain trails & VFX!)
+    // Update both fighters in-place (preserves idle hop, HP drain trails & VFX!)
     b.fighters.forEach((f, idx) => {
       const aura = safeAura(f.aura_color);
       const isTurn = !b.finished && b.turn_unit_id === f.unit_id;
@@ -4998,7 +5333,7 @@
       const isWin = b.finished && b.winner_name && b.winner_name === f.name;
       const sideEl = battleUi.sides[idx];
       const actorEl = battleUi.actors[idx];
-      const portEl = battleUi.ports[idx];
+      const spriteEl = battleUi.sprites[idx];
 
       sideEl.classList.toggle("turn", isTurn);
       sideEl.style.setProperty("--aura", aura);
@@ -5007,10 +5342,10 @@
       actorEl.classList.toggle("winner", !!isWin);
       actorEl.classList.toggle("bob", !isKo && !isWin);
 
-      // Status aura classes on portrait
+      // Status visuals applied directly onto standing character
       const stKinds = (f.statuses || []).map((s) => String(s.kind || "").toLowerCase());
-      portEl.className = `bh-portrait${stKinds.map((k) => ` st-${k}`).join("")}`;
-      paintPortraitEl(portEl, f.name);
+      spriteEl.className = `bh-sprite${stKinds.map((k) => ` st-${k}`).join("")}`;
+      paintSpriteEl(spriteEl, f.name);
 
       const hpPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.hp) || 0)) / Math.max(1, Number(f.max_hp) || 100))));
       const stPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.stamina) || 0)) / Math.max(1, Number(f.max_stamina) || 100))));
@@ -5110,7 +5445,7 @@
         <div><label for="bp-a">Character A (goes first)</label><select id="bp-a">${opts(defA)}</select></div>
         <div class="bp-vs-row"><span class="bp-vs">VS</span><button class="bp-swap" id="bp-swap" type="button" title="Swap Character A and B">Swap A ⇄ B</button></div>
         <div><label for="bp-b">Character B</label><select id="bp-b">${opts(defB)}</select></div>
-        <div style="font-size:0.74rem;color:#9ea4b2;text-align:center">Each weapon hides 4 secret moves — tap quick buttons or type naturally during the fight!</div>
+        <div style="font-size:0.74rem;color:#9ea4b2;text-align:center">Each weapon hides 4 secret moves — type naturally during the fight!</div>
         <div class="bp-err" id="bp-err"></div>
         <div class="at-btn-row"><button class="at-btn-sec" id="bp-cancel" type="button">Cancel</button><button class="at-btn" id="bp-start" type="button">Start Battle!</button></div>
         ${activeHtml}

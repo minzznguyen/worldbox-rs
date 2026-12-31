@@ -292,6 +292,7 @@ fn build_router(state: AppState) -> Router {
             get(list_creations_handler).post(create_creation_handler),
         )
         .route("/api/worlds/:world_id/selfie.png", get(selfie_png_handler))
+        .route("/api/worlds/:world_id/sprite.png", get(sprite_png_handler))
         .route("/api/worlds/:world_id/map.png", get(world_map_png_handler))
         .route("/api/ways", get(ways_handler))
         .route("/api/time", get(time_handler))
@@ -947,6 +948,37 @@ async fn selfie_png_handler(
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("public, max-age=2"),
+    );
+    Ok((StatusCode::OK, headers, png_bytes).into_response())
+}
+
+async fn sprite_png_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+    Query(q): Query<SocialQuery>,
+) -> Result<Response, (StatusCode, String)> {
+    let character = q.character.as_deref().map(str::trim).unwrap_or("");
+    if character.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Missing character parameter".to_string()));
+    }
+    let rt = state
+        .worlds
+        .get_or_start_passive(&world_id, None)
+        .await
+        .map_err(world_start_err_to_http)?;
+    let maybe_png = {
+        let world = rt.world.read().await;
+        selfie::render_fighter_sprite_png(&world, character)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    };
+    let Some(png_bytes) = maybe_png else {
+        return Err((StatusCode::NOT_FOUND, "Character not found".to_string()));
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3"),
     );
     Ok((StatusCode::OK, headers, png_bytes).into_response())
 }

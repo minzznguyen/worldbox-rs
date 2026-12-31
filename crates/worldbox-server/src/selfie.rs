@@ -80,6 +80,92 @@ impl Canvas {
         }
     }
 
+    #[inline]
+    fn blend_px_alpha(&mut self, x: i32, y: i32, c: [u8; 4]) {
+        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h || c[3] == 0 {
+            return;
+        }
+        let idx = (y as usize * self.w + x as usize) * 4;
+        if c[3] == 255 {
+            self.rgba[idx] = c[0];
+            self.rgba[idx + 1] = c[1];
+            self.rgba[idx + 2] = c[2];
+            self.rgba[idx + 3] = 255;
+            return;
+        }
+        let src_a = c[3] as f32 / 255.0;
+        let dst_a = self.rgba[idx + 3] as f32 / 255.0;
+        let out_a = src_a + dst_a * (1.0 - src_a);
+        if out_a <= 0.0 {
+            return;
+        }
+        let inv = 1.0 - src_a;
+        self.rgba[idx] =
+            ((c[0] as f32 * src_a + self.rgba[idx] as f32 * dst_a * inv) / out_a).round() as u8;
+        self.rgba[idx + 1] =
+            ((c[1] as f32 * src_a + self.rgba[idx + 1] as f32 * dst_a * inv) / out_a).round() as u8;
+        self.rgba[idx + 2] =
+            ((c[2] as f32 * src_a + self.rgba[idx + 2] as f32 * dst_a * inv) / out_a).round() as u8;
+        self.rgba[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+
+    fn blit_nearest_alpha(
+        &mut self,
+        src: &[[u8; 4]],
+        sw: usize,
+        sh: usize,
+        dst_x: i32,
+        dst_y: i32,
+        dst_w: i32,
+        dst_h: i32,
+    ) {
+        if sw == 0 || sh == 0 || dst_w <= 0 || dst_h <= 0 {
+            return;
+        }
+        let x_start = dst_x.max(0);
+        let y_start = dst_y.max(0);
+        let x_end = (dst_x + dst_w).min(self.w as i32);
+        let y_end = (dst_y + dst_h).min(self.h as i32);
+        for y in y_start..y_end {
+            let sy = (((y - dst_y) as usize) * sh / dst_h as usize).min(sh - 1);
+            for x in x_start..x_end {
+                let sx = (((x - dst_x) as usize) * sw / dst_w as usize).min(sw - 1);
+                let col = src[sy * sw + sx];
+                if col[3] > 0 {
+                    self.blend_px_alpha(x, y, col);
+                }
+            }
+        }
+    }
+
+    fn draw_rarity_aura_alpha(&mut self, cx: i32, cy: i32, radius: i32, rarity: worldbox_core::ItemRarity) {
+        let [r, g, b] = rarity.aura_rgb();
+        let rad = radius.max(4) as f32;
+        let max_a = match rarity {
+            worldbox_core::ItemRarity::Legendary => 130.0,
+            worldbox_core::ItemRarity::Epic => 115.0,
+            worldbox_core::ItemRarity::Uncommon => 100.0,
+            worldbox_core::ItemRarity::Common => 90.0,
+        };
+        let x0 = (cx - radius).max(0);
+        let y0 = (cy - radius).max(0);
+        let x1 = (cx + radius).min(self.w as i32 - 1);
+        let y1 = (cy + radius).min(self.h as i32 - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = (x - cx) as f32 / rad;
+                let dy = (y - cy) as f32 / rad;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d < 1.0 {
+                    let a = ((1.0 - d).powf(1.8) * max_a).round() as u8;
+                    if a > 0 {
+                        self.blend_px_alpha(x, y, [r, g, b, a]);
+                    }
+                }
+            }
+        }
+    }
+
     fn fill_rect(&mut self, x0: i32, y0: i32, rw: i32, rh: i32, c: [u8; 4]) {
         let x_start = x0.max(0);
         let y_start = y0.max(0);
@@ -640,6 +726,71 @@ pub fn render_portrait_png(world: &World, character_name: &str) -> Result<Option
         out.rgba[to..to + size * 4].copy_from_slice(&canvas.rgba[from..from + size * 4]);
     }
     out.encode_png().map(Some)
+}
+
+fn render_fighter_sprite_canvas(world: &World, character_name: &str) -> Option<Canvas> {
+    let target = character_name.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let u = world
+        .units
+        .iter()
+        .find(|u| u.name.eq_ignore_ascii_case(target))?;
+
+    let mut canvas = Canvas::new(64, 72);
+    let feet_y: i32 = 68;
+    let cx: i32 = 28;
+
+    let (dst_x, dst_y, dst_w, dst_h) = if let Some(ref av_expr) = u.avatar_art {
+        if let Ok(art) = parse_pixel_art(av_expr, worldbox_core::MAX_AVATAR_ART_DIM) {
+            let aspect = art.width as f32 / art.height.max(1) as f32;
+            let h_px = 60i32;
+            let w_px = (h_px as f32 * aspect).round().clamp(24.0, 52.0) as i32;
+            let dx = cx - w_px / 2;
+            let dy = feet_y - h_px;
+            canvas.blit_nearest_alpha(&art.pixels, art.width, art.height, dx, dy, w_px, h_px);
+            (dx, dy, w_px, h_px)
+        } else {
+            let u_px = build_unit_24x32(world, u);
+            let (dx, dy, w_px, h_px) = (cx - 24, feet_y - 64, 48, 64);
+            canvas.blit_nearest_alpha(&u_px, 24, 32, dx, dy, w_px, h_px);
+            (dx, dy, w_px, h_px)
+        }
+    } else {
+        let u_px = build_unit_24x32(world, u);
+        let (dx, dy, w_px, h_px) = (cx - 24, feet_y - 64, 48, 64);
+        canvas.blit_nearest_alpha(&u_px, 24, 32, dx, dy, w_px, h_px);
+        (dx, dy, w_px, h_px)
+    };
+
+    if let Some(arm_art) = gun_shop::worn_art(gun_shop::worn(u)) {
+        if let Ok(art) = parse_pixel_art(&arm_art, worldbox_core::MAX_AVATAR_ART_DIM) {
+            canvas.blit_nearest_alpha(&art.pixels, art.width, art.height, dst_x, dst_y, dst_w, dst_h);
+        }
+    }
+
+    if let Some(hid) = u.held_item_id {
+        if let Some(it) = u.custom_items.iter().find(|it| it.id == hid) {
+            if let Ok(art) = parse_pixel_art(&it.art, MAX_ITEM_ART_DIM) {
+                let ix = (cx + dst_w / 4).min(64 - 24);
+                let iy = (feet_y - dst_h * 5 / 8).clamp(0, 72 - 24);
+                canvas.draw_rarity_aura_alpha(ix + 12, iy + 12, 16, it.rarity);
+                canvas.blit_nearest_alpha(&art.pixels, art.width, art.height, ix, iy, 24, 24);
+            }
+        }
+    }
+
+    Some(canvas)
+}
+
+/// Renders a crisp transparent 64x72 full-body PNG of a character (body, armor, held weapon, and
+/// rarity glow) so they can stand directly on the Battle Field ground with no card background.
+pub fn render_fighter_sprite_png(world: &World, character_name: &str) -> Result<Option<Vec<u8>>, String> {
+    match render_fighter_sprite_canvas(world, character_name) {
+        Some(canvas) => canvas.encode_png().map(Some),
+        None => Ok(None),
+    }
 }
 
 /// The armour a character has on, over them where they've been drawn `w` x `h`, standing at
@@ -1385,6 +1536,35 @@ mod tests {
         assert_eq!(info.width, info.height, "square");
         assert!(info.width >= 32 && info.width < 120, "a close-up, not the whole scene: {}", info.width);
         assert!(render_portrait_png(&world, "Nobody").expect("render").is_none());
+    }
+
+    #[test]
+    fn renders_transparent_fighter_sprite_png() {
+        let mut world = World::generate_with_config(42, &WorldGenConfig::classic());
+        let uid = world
+            .spawn_unit(Race::Human, 50.5, 50.5, Traits::default())
+            .expect("spawned unit");
+        let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+        world.units[ui].name = "Bob".to_string();
+
+        let canvas = render_fighter_sprite_canvas(&world, "bob").expect("canvas");
+        assert_eq!(canvas.w, 64);
+        assert_eq!(canvas.h, 72);
+        // Corner pixel must remain fully transparent
+        assert_eq!(canvas.rgba[3], 0, "top-left corner must be transparent");
+        // Center body pixel must be opaque
+        let center_a = canvas.rgba[(40 * canvas.w + 28) * 4 + 3];
+        assert_eq!(center_a, 255, "fighter body center must be opaque");
+
+        let png = render_fighter_sprite_png(&world, "bob")
+            .expect("render")
+            .expect("Bob sprite");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"), "valid PNG header");
+        let dec = png::Decoder::new(std::io::Cursor::new(png));
+        let info = dec.read_info().expect("valid png info").info().clone();
+        assert_eq!(info.width, 64);
+        assert_eq!(info.height, 72);
+        assert!(render_fighter_sprite_png(&world, "Nobody").expect("render").is_none());
     }
 
     #[test]
