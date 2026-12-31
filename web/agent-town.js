@@ -3094,7 +3094,11 @@
   let scene = null, sceneAt = 0, sceneSince = 0;
   let sceneSeen = null; // { id, n }: how many of theirs have been seen
   const faces = {};
-  window.__wbFaceGot = (name, url) => { faces[name] = url; if (scene) paintScene(); };
+  window.__wbFaceGot = (name, url) => {
+    faces[name] = url;
+    if (scene) paintScene();
+    if (typeof window.__wbBattleFaceUpdate === "function") window.__wbBattleFaceUpdate(name, url);
+  };
 
   function openScene(s) {
     if (!s || !s.lines || !s.lines.length) return;
@@ -3540,64 +3544,383 @@
     #pc-battle-pick .bp-err { color: #ff8a8a; font-size: 0.8rem; min-height: 16px; }
     #pc-battle-pick .bp-active { border-top: 1px solid #393d47; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; max-height: 140px; overflow-y: auto; }
     #pc-battle-pick .bp-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #1a1c22; padding: 7px 10px; border-radius: 8px; font-size: 0.82rem; }
-    #pc-battle-hud { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 62;
-      width: min(700px, calc(100vw - 16px)); display: none; flex-direction: column; gap: 8px;
-      background: rgba(23, 24, 30, 0.95); border: 1.5px solid #6b583d; border-radius: 14px; padding: 12px 14px;
-      box-shadow: 0 12px 38px rgba(0,0,0,0.68); color: #f6f1e3; font-family: Inter, system-ui, sans-serif; }
-    #pc-battle-hud.open { display: flex; }
-    #pc-battle-hud .bh-top { display: flex; justify-content: space-between; align-items: center; font-size: 0.74rem; color: #c7bfa8; gap: 8px; }
-    #pc-battle-hud .bh-top b { color: #f2d27a; }
-    #pc-battle-hud .bh-top-r { display: inline-flex; align-items: center; gap: 8px; }
-    #pc-battle-hud .bh-link { background: rgba(255,255,255,0.06); border: 1px solid #494d59; color: #dedbd2; font: 700 0.7rem Inter, sans-serif; border-radius: 6px; padding: 2px 8px; cursor: pointer; }
-    #pc-battle-hud .bh-link:hover { background: rgba(255,255,255,0.12); }
-    #pc-battle-hud .bh-x { background: none; border: 0; color: #b6bac5; font-size: 1.25rem; cursor: pointer; line-height: 1; padding: 0 4px; }
-    #pc-battle-hud .bh-fighters { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: stretch; }
-    #pc-battle-hud .bh-f { background: rgba(255,255,255,0.04); border: 1px solid #3c404b; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
-    #pc-battle-hud .bh-f.turn { border-color: #f2d27a; box-shadow: 0 0 12px rgba(242,210,122,0.32); }
-    #pc-battle-hud .bh-f.r { text-align: right; }
-    #pc-battle-hud .bh-nm { font-weight: 800; font-size: 0.9rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    #pc-battle-hud .bh-f.r .bh-nm { justify-content: flex-end; }
-    #pc-battle-hud .bh-turn { font-size: 0.62rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; padding: 1px 6px; border-radius: 99px; background: #f2d27a; color: #1d1912; }
-    #pc-battle-hud .bh-wp { font-size: 0.71rem; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; border: 1px solid currentColor; width: fit-content; }
-    #pc-battle-hud .bh-f.r .bh-wp { margin-left: auto; }
-    #pc-battle-hud .bh-bar { height: 9px; border-radius: 5px; background: #121318; overflow: hidden; border: 1px solid #2e313a; }
-    #pc-battle-hud .bh-bar i { display: block; height: 100%; transition: width 0.25s ease; }
-    #pc-battle-hud .bh-bar.hp i { background: linear-gradient(90deg, #e04848, #ff7a59); }
-    #pc-battle-hud .bh-bar.st { height: 6px; }
-    #pc-battle-hud .bh-bar.st i { background: linear-gradient(90deg, #3ea6ff, #68d4ff); }
-    #pc-battle-hud .bh-num { font-size: 0.68rem; color: #c4c7d0; }
-    #pc-battle-hud .bh-st { display: flex; gap: 4px; flex-wrap: wrap; min-height: 16px; }
-    #pc-battle-hud .bh-f.r .bh-st { justify-content: flex-end; }
-    #pc-battle-hud .bh-chip { font-size: 0.64rem; font-weight: 700; padding: 1px 6px; border-radius: 99px; background: #2d313d; color: #e9ecf4; }
-    #pc-battle-hud .bh-vs { display: flex; align-items: center; justify-content: center; font-weight: 900; color: #f2c94c; font-size: 0.85rem; }
-    #pc-battle-hud .bh-log { background: #14161b; border: 1px solid #2f333e; border-radius: 8px; padding: 6px 9px; font-size: 0.74rem; color: #bab6aa; max-height: 76px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
-    #pc-battle-hud .bh-log div:last-child { color: #fff6dc; font-weight: 600; }
-    #pc-battle-hud .bh-tip { font-size: 0.71rem; color: #d8c89e; background: rgba(242,210,122,0.09); border: 1px solid rgba(242,210,122,0.22); border-radius: 7px; padding: 4px 8px; }
-    #pc-battle-hud .bh-quick { display: flex; gap: 6px; flex-wrap: wrap; }
-    #pc-battle-hud .bh-q { flex: 1 1 auto; min-width: 92px; padding: 7px 10px; border-radius: 9px;
-      border: 1px solid #4d5363; background: #262934; color: #f6f1e3; font: 700 0.75rem Inter, sans-serif;
-      cursor: pointer; transition: transform 0.08s ease, background 0.15s ease; }
-    #pc-battle-hud .bh-q:hover:not(:disabled) { background: #333847; border-color: #d8b56c; transform: translateY(-1px); }
-    #pc-battle-hud .bh-q.ult { border-color: #e8b85a; background: rgba(232,184,90,0.14); color: #ffe39a; }
-    #pc-battle-hud .bh-q:disabled { opacity: 0.5; cursor: default; }
-    #pc-battle-hud .bh-cmd { display: flex; gap: 6px; flex-wrap: wrap; }
-    #pc-battle-hud .bh-cmd input { flex: 1 1 190px; padding: 8px 10px; border-radius: 8px; border: 1px solid #4c515f; background: #15171d; color: #f6f1e3; font: inherit; font-size: 0.82rem; }
-    #pc-battle-hud .bh-btn { padding: 7px 11px; border-radius: 8px; border: 1px solid #595e6b; background: #2d313b; color: #f6f1e3; font: 700 0.78rem Inter, sans-serif; cursor: pointer; }
-    #pc-battle-hud .bh-btn.pri { background: #e8b85a; border-color: #e8b85a; color: #1d180e; }
-    #pc-battle-hud .bh-btn.auto-on { background: #2d6a4f; border-color: #52b788; color: #eafff2; }
-    #pc-battle-hud .bh-btn.warn { background: #4a2323; border-color: #8f3e3e; color: #ffd4d4; }
-    #pc-battle-hud .bh-btn:disabled { opacity: 0.5; cursor: default; }
-    #pc-battle-hud .bh-msg { font-size: 0.74rem; min-height: 14px; color: #ff9c9c; }
-    #pc-battle-hud .bh-msg.hint { color: #ffd27a; }
-    #pc-battle-hud .bh-msg.info { color: #9ce6b8; }
-    #pc-battle-hud .bh-win { background: rgba(242, 210, 122, 0.14); border: 1px solid #f2d27a; border-radius: 9px; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.82rem; }
-    @media (max-width: 560px) {
-      #pc-battle-hud .bh-fighters { grid-template-columns: 1fr; gap: 6px; }
-      #pc-battle-hud .bh-vs { display: none; }
-      #pc-battle-hud .bh-f.r { text-align: left; }
-      #pc-battle-hud .bh-f.r .bh-nm, #pc-battle-hud .bh-f.r .bh-st { justify-content: flex-start; }
-      #pc-battle-hud .bh-f.r .bh-wp { margin-left: 0; }
-      #pc-battle-hud .bh-q { min-width: calc(50% - 4px); }
+    #pc-battle-hud { position: fixed; inset: 0; z-index: 64; display: none; align-items: center; justify-content: center;
+      padding: 10px; background: rgba(6, 9, 16, 0.72); backdrop-filter: blur(4px);
+      font-family: Inter, system-ui, sans-serif; color: #f8f3e4; }
+    #pc-battle-hud.open { display: flex; animation: wbHudFadeIn 0.2s ease-out; }
+    @keyframes wbHudFadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+    #pc-battle-hud .bh-frame { width: min(860px, calc(100vw - 16px)); max-height: calc(100dvh - 20px);
+      display: flex; flex-direction: column; overflow: hidden; border-radius: 18px;
+      background: linear-gradient(180deg, #1b2232 0%, #141824 100%);
+      border: 2.5px solid #c99b44;
+      box-shadow: 0 0 0 2px #3b2810, 0 20px 56px rgba(0,0,0,0.78), inset 0 1px 0 rgba(255,232,165,0.45);
+      position: relative; }
+
+    /* ── Top Turn-Order & Controls Bar ── */
+    #pc-battle-hud .bh-topbar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
+      padding: 8px 12px; position: relative; z-index: 8;
+      background: linear-gradient(180deg, #32241a 0%, #1f1713 100%);
+      border-bottom: 2px solid #9d7632; }
+    #pc-battle-hud .bh-venue-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    #pc-battle-hud .bh-venue { font-size: 0.78rem; font-weight: 900; color: #ffe18f; letter-spacing: 0.02em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.85); }
+    #pc-battle-hud .bh-turn-pill { font-size: 0.64rem; font-weight: 800; color: #d6cbb3; text-transform: uppercase; letter-spacing: 0.07em; }
+
+    #pc-battle-hud .bh-order { display: flex; align-items: center; justify-content: center; gap: 6px; overflow: hidden; padding: 2px 4px; }
+    #pc-battle-hud .bh-ord-slot { width: 30px; height: 30px; border-radius: 7px; overflow: hidden; flex: 0 0 auto;
+      display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 0.75rem;
+      background: linear-gradient(180deg, #2b3244, #1a1f2b); color: #e8e2d2;
+      border: 2px solid #6b6352; box-shadow: 0 2px 5px rgba(0,0,0,0.55); opacity: 0.82; position: relative;
+      transition: transform 0.2s ease, opacity 0.2s ease; }
+    #pc-battle-hud .bh-ord-slot img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+    #pc-battle-hud .bh-ord-slot.active { width: 38px; height: 38px; opacity: 1; border-color: #93ff6e;
+      box-shadow: 0 0 0 2px #f6c959, 0 0 12px rgba(147,255,110,0.55); transform: translateY(-1px); }
+    #pc-battle-hud .bh-ord-slot.active::after { content: "▼"; position: absolute; top: -1px; left: 50%; transform: translateX(-50%);
+      font-size: 0.48rem; color: #ffe88a; text-shadow: 0 1px 2px #000; line-height: 1; }
+    #pc-battle-hud .bh-ord-arrow { font-size: 0.65rem; color: #c7a662; font-weight: 900; }
+
+    #pc-battle-hud .bh-ctrl { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+    #pc-battle-hud .bh-ico { width: 30px; height: 30px; border-radius: 8px; border: 1.5px solid #9d7d3f;
+      background: linear-gradient(180deg, #3c4252 0%, #242936 100%); color: #fff2cf; font: 800 0.82rem Inter, sans-serif;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 2px 5px rgba(0,0,0,0.45); }
+    #pc-battle-hud .bh-ico:hover { filter: brightness(1.12); }
+    #pc-battle-hud .bh-ico.help { border-radius: 50%; background: linear-gradient(180deg, #f3bd49 0%, #be7e18 100%);
+      border-color: #ffe99e; color: #241404; }
+    #pc-battle-hud .bh-leave { padding: 6px 13px; border-radius: 9px; border: 1.5px solid #9be2ff;
+      background: linear-gradient(180deg, #4cb4ef 0%, #1c6da6 100%); color: #fff; font: 900 0.72rem Inter, sans-serif;
+      letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.6); box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 3px 8px rgba(0,0,0,0.45); }
+    #pc-battle-hud .bh-leave:hover { filter: brightness(1.1); }
+
+    #pc-battle-hud .bh-help-pop { position: absolute; top: 38px; right: 0; width: 256px; z-index: 30;
+      display: none; background: #1c202c; border: 1.5px solid #d4a64a; border-radius: 10px; padding: 10px 12px;
+      font-size: 0.73rem; line-height: 1.45; color: #ede5d0; box-shadow: 0 12px 28px rgba(0,0,0,0.72); }
+    #pc-battle-hud .bh-help-pop.open { display: block; }
+    #pc-battle-hud .bh-help-pop b { color: #ffd97d; }
+    #pc-battle-hud .bh-help-pop ul { margin: 5px 0 0; padding-left: 16px; }
+    #pc-battle-hud .bh-help-pop li { margin: 2px 0; }
+
+    /* ── Centerpiece Scenic Arena Stage ── */
+    #pc-battle-hud .bh-stage { position: relative; flex: 1 1 auto; min-height: 315px; max-height: 410px;
+      overflow: hidden; user-select: none;
+      background: linear-gradient(180deg, #2b7bb9 0%, #6cbbe8 42%, #cbeeff 70%, #3d759a 100%); }
+    #pc-battle-hud .bh-stage.theme-coast { background: linear-gradient(180deg, #1b87b8 0%, #5cc4e4 46%, #fbe5b2 74%, #206b8d 100%); }
+    #pc-battle-hud .bh-stage.theme-forest { background: linear-gradient(180deg, #1d4a3d 0%, #3c7d63 44%, #a6d5a3 72%, #23473a 100%); }
+    #pc-battle-hud .bh-stage.theme-frost { background: linear-gradient(180deg, #324f7c 0%, #6d98cc 46%, #d9eefb 74%, #4f6f96 100%); }
+    #pc-battle-hud .bh-stage.theme-casino { background: linear-gradient(180deg, #331942 0%, #7d2c68 44%, #e8865f 74%, #24132e 100%); }
+    #pc-battle-hud .bh-stage.theme-ghost { background: linear-gradient(180deg, #1a202c 0%, #343c4d 48%, #6d7382 76%, #181c24 100%); }
+    #pc-battle-hud .bh-stage.theme-sunset { background: linear-gradient(180deg, #382c6e 0%, #b5545c 45%, #f5b164 74%, #3c2942 100%); }
+
+    #pc-battle-hud .bh-stage.shake-med { animation: wbShakeMed 0.34s ease; }
+    #pc-battle-hud .bh-stage.shake-big { animation: wbShakeBig 0.56s ease; }
+    @keyframes wbShakeMed {
+      0%,100% { transform: translate(0,0); }
+      20% { transform: translate(-6px, 3px); }
+      40% { transform: translate(6px, -4px); }
+      60% { transform: translate(-4px, 2px); }
+      80% { transform: translate(3px, -2px); }
+    }
+    @keyframes wbShakeBig {
+      0%,100% { transform: translate(0,0) scale(1); }
+      12% { transform: translate(-11px, 6px) scale(1.015); }
+      25% { transform: translate(11px, -7px) scale(1.01); }
+      38% { transform: translate(-8px, 5px); }
+      52% { transform: translate(7px, -4px); }
+      66% { transform: translate(-5px, 3px); }
+      82% { transform: translate(3px, -2px); }
+    }
+
+    #pc-battle-hud .bh-sky-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #pc-battle-hud .bh-cloud { position: absolute; height: 22px; border-radius: 99px; background: rgba(255,255,255,0.42);
+      filter: blur(1px); pointer-events: none; animation: wbCloudDrift linear infinite; }
+    #pc-battle-hud .bh-cloud::before, #pc-battle-hud .bh-cloud::after { content: ""; position: absolute; border-radius: 50%; background: inherit; }
+    #pc-battle-hud .bh-cloud.c1 { width: 110px; top: 14%; left: -120px; animation-duration: 38s; }
+    #pc-battle-hud .bh-cloud.c1::before { width: 46px; height: 40px; top: -18px; left: 18px; }
+    #pc-battle-hud .bh-cloud.c1::after { width: 34px; height: 30px; top: -12px; left: 56px; }
+    #pc-battle-hud .bh-cloud.c2 { width: 82px; top: 28%; left: -90px; opacity: 0.72; animation-duration: 50s; animation-delay: -18s; }
+    #pc-battle-hud .bh-cloud.c2::before { width: 36px; height: 30px; top: -14px; left: 14px; }
+    #pc-battle-hud .bh-cloud.c2::after { width: 26px; height: 24px; top: -8px; left: 42px; }
+    @keyframes wbCloudDrift { from { transform: translateX(0); } to { transform: translateX(1020px); } }
+
+    #pc-battle-hud .bh-motes { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+    #pc-battle-hud .bh-mote { position: absolute; width: 4px; height: 4px; border-radius: 50%;
+      background: rgba(255, 246, 200, 0.75); box-shadow: 0 0 6px rgba(255,240,170,0.9);
+      animation: wbMoteFloat ease-in-out infinite; }
+    @keyframes wbMoteFloat { 0%,100% { transform: translateY(0) scale(0.8); opacity: 0.25; } 50% { transform: translateY(-24px) scale(1.2); opacity: 0.9; } }
+
+    #pc-battle-hud .bh-spotlight { position: absolute; top: -10%; width: 46%; height: 125%; pointer-events: none;
+      opacity: 0; transition: left 0.45s cubic-bezier(.22,.68,0,1.2), opacity 0.3s ease;
+      background: radial-gradient(ellipse at top, rgba(255,245,180,0.42) 0%, rgba(255,236,145,0.12) 48%, rgba(255,236,145,0) 76%);
+      clip-path: polygon(35% 0%, 65% 0%, 100% 100%, 0% 100%); }
+    #pc-battle-hud .bh-spotlight.left { left: 2%; opacity: 0.9; }
+    #pc-battle-hud .bh-spotlight.right { left: 52%; opacity: 0.9; }
+
+    #pc-battle-hud .bh-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 9; }
+    #pc-battle-hud .bh-flash.go { animation: wbFlashBang 0.48s ease-out; }
+    @keyframes wbFlashBang { 0% { opacity: 0.82; } 100% { opacity: 0; } }
+
+    /* Center VS crest subtle */
+    #pc-battle-hud .bh-center-vs { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%);
+      font-weight: 900; font-size: 1.55rem; letter-spacing: 0.08em; pointer-events: none;
+      color: rgba(255, 234, 160, 0.35); text-shadow: 0 2px 10px rgba(0,0,0,0.45); }
+
+    /* Fighter Stage Columns */
+    #pc-battle-hud .bh-arena-grid { position: relative; z-index: 4; width: 100%; height: 100%;
+      display: grid; grid-template-columns: 1fr 1fr; align-items: end; padding: 36px 26px 22px; box-sizing: border-box; gap: 18px; }
+
+    #pc-battle-hud .bh-side { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; }
+    #pc-battle-hud .bh-actor-wrap { position: relative; display: flex; flex-direction: column; align-items: center;
+      margin-bottom: -18px; z-index: 3; transition: filter 0.2s ease; }
+    #pc-battle-hud .bh-actor-wrap.bob { animation: wbIdleBob 2.4s ease-in-out infinite; }
+    #pc-battle-hud .bh-side.right .bh-actor-wrap.bob { animation-delay: -1.1s; }
+    @keyframes wbIdleBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+
+    #pc-battle-hud .bh-actor-wrap.lunge-r { animation: wbLungeR 0.44s cubic-bezier(.22,.8,.28,1) forwards !important; z-index: 6; }
+    #pc-battle-hud .bh-actor-wrap.lunge-l { animation: wbLungeL 0.44s cubic-bezier(.22,.8,.28,1) forwards !important; z-index: 6; }
+    @keyframes wbLungeR { 0% { transform: translateX(0) scale(1); } 36% { transform: translateX(118px) translateY(-14px) scale(1.14) rotate(6deg); } 100% { transform: translateX(0) scale(1); } }
+    @keyframes wbLungeL { 0% { transform: translateX(0) scale(1); } 36% { transform: translateX(-118px) translateY(-14px) scale(1.14) rotate(-6deg); } 100% { transform: translateX(0) scale(1); } }
+
+    #pc-battle-hud .bh-actor-wrap.hit-recoil { animation: wbHitRecoil 0.38s ease !important; }
+    @keyframes wbHitRecoil {
+      0% { transform: translateX(0); filter: brightness(2.6) drop-shadow(0 0 18px #fff); }
+      25% { transform: translateX(-14px) rotate(-7deg); filter: brightness(1.8) saturate(0.2); }
+      55% { transform: translateX(8px) rotate(4deg); filter: brightness(1.1); }
+      100% { transform: translateX(0); filter: none; }
+    }
+    #pc-battle-hud .bh-side.right .bh-actor-wrap.hit-recoil { animation-name: wbHitRecoilR !important; }
+    @keyframes wbHitRecoilR {
+      0% { transform: translateX(0); filter: brightness(2.6) drop-shadow(0 0 18px #fff); }
+      25% { transform: translateX(14px) rotate(7deg); filter: brightness(1.8) saturate(0.2); }
+      55% { transform: translateX(-8px) rotate(-4deg); filter: brightness(1.1); }
+      100% { transform: translateX(0); filter: none; }
+    }
+
+    #pc-battle-hud .bh-actor-wrap.ko { filter: grayscale(1) brightness(0.55); transform: rotate(-16deg) translateY(10px); animation: none !important; }
+    #pc-battle-hud .bh-side.right .bh-actor-wrap.ko { transform: rotate(16deg) translateY(10px); }
+    #pc-battle-hud .bh-ko-stamp { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%) rotate(-12deg);
+      font: 900 1.45rem Inter, sans-serif; color: #ff4747; letter-spacing: 0.1em;
+      padding: 2px 10px; border: 3px solid #ff4747; border-radius: 7px; background: rgba(18,6,6,0.82);
+      text-shadow: 0 2px 6px rgba(0,0,0,0.9); z-index: 6; }
+    #pc-battle-hud .bh-actor-wrap.ko .bh-ko-stamp { display: block; }
+
+    #pc-battle-hud .bh-actor-wrap.winner { animation: wbWinBounce 0.9s ease-in-out infinite !important; }
+    @keyframes wbWinBounce { 0%,100% { transform: translateY(0) scale(1.06); } 50% { transform: translateY(-13px) scale(1.1); } }
+    #pc-battle-hud .bh-win-rays { display: none; position: absolute; width: 190px; height: 190px; top: 50%; left: 50%;
+      transform: translate(-50%,-50%); border-radius: 50%; pointer-events: none; z-index: 0;
+      background: repeating-conic-gradient(rgba(255,228,110,0.42) 0deg 14deg, transparent 14deg 30deg);
+      animation: wbSpinSlow 8s linear infinite; -webkit-mask-image: radial-gradient(circle, #000 20%, transparent 72%); mask-image: radial-gradient(circle, #000 20%, transparent 72%); }
+    #pc-battle-hud .bh-actor-wrap.winner .bh-win-rays { display: block; }
+    @keyframes wbSpinSlow { from { transform: translate(-50%,-50%) rotate(0deg); } to { transform: translate(-50%,-50%) rotate(360deg); } }
+
+    #pc-battle-hud .bh-turn-arrow { position: absolute; top: -24px; left: 50%; transform: translateX(-50%);
+      font-size: 1.05rem; color: #ffe46e; opacity: 0; pointer-events: none;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.85), 0 0 10px rgba(255,228,110,0.9);
+      animation: wbArrowBob 0.75s ease-in-out infinite; z-index: 5; }
+    #pc-battle-hud .bh-side.turn .bh-turn-arrow { opacity: 1; }
+    @keyframes wbArrowBob { 0%,100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-5px); } }
+
+    #pc-battle-hud .bh-portrait { position: relative; z-index: 2; width: 96px; height: 96px; border-radius: 18px;
+      overflow: hidden; display: flex; align-items: center; justify-content: center;
+      font-weight: 900; font-size: 2.3rem; color: #fff; text-shadow: 0 3px 8px rgba(0,0,0,0.75);
+      background: linear-gradient(145deg, #2c354c 0%, #151924 100%);
+      border: 3.5px solid var(--aura, #68b4ff);
+      box-shadow: 0 0 0 2px rgba(0,0,0,0.65), 0 0 22px var(--aura-glow, rgba(104,180,255,0.45)), 0 10px 22px rgba(0,0,0,0.5); }
+    #pc-battle-hud .bh-portrait img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+    #pc-battle-hud .bh-side.right .bh-portrait img { transform: scaleX(-1); }
+
+    /* Active status aura rings on portrait */
+    #pc-battle-hud .bh-portrait.st-burn { box-shadow: 0 0 0 2px #ff8426, 0 0 26px rgba(255,102,20,0.95), 0 10px 22px rgba(0,0,0,0.5); }
+    #pc-battle-hud .bh-portrait.st-stun { animation: wbStunJitter 0.28s linear infinite; box-shadow: 0 0 0 2px #ffe84d, 0 0 24px rgba(255,232,77,0.9), 0 10px 22px rgba(0,0,0,0.5); }
+    #pc-battle-hud .bh-portrait.st-shield::after { content: ""; position: absolute; inset: 0; border-radius: 14px;
+      border: 3px solid rgba(110,224,255,0.9); background: radial-gradient(circle, rgba(96,210,255,0.14), rgba(45,155,255,0.28)); pointer-events: none; }
+    #pc-battle-hud .bh-portrait.st-bleed { box-shadow: 0 0 0 2px #d92646, 0 0 22px rgba(217,38,70,0.85), 0 10px 22px rgba(0,0,0,0.5); }
+    #pc-battle-hud .bh-portrait.st-weaken { filter: saturate(0.72) hue-rotate(25deg); }
+    @keyframes wbStunJitter { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+
+    #pc-battle-hud .bh-aura-ring { position: absolute; bottom: -10px; left: 50%; transform: translateX(-50%) scaleY(0.32);
+      width: 142px; height: 142px; border-radius: 50%; pointer-events: none; z-index: 1;
+      border: 4px solid var(--aura, #68b4ff); opacity: 0.55;
+      box-shadow: 0 0 20px var(--aura, #68b4ff), inset 0 0 20px var(--aura, #68b4ff);
+      transition: opacity 0.25s ease; }
+    #pc-battle-hud .bh-side.turn .bh-aura-ring { opacity: 0.96; animation: wbAuraPulse 1.3s ease-in-out infinite; }
+    @keyframes wbAuraPulse { 0%,100% { transform: translateX(-50%) scaleY(0.32) scale(1); } 50% { transform: translateX(-50%) scaleY(0.32) scale(1.12); } }
+
+    /* Rocky Cliff Pedestal */
+    #pc-battle-hud .bh-island { width: min(230px, 94%); height: 54px; position: relative; z-index: 2; pointer-events: none; }
+    #pc-battle-hud .bh-island svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 12px 14px rgba(0,0,0,0.45)); }
+
+    /* Monster Legends Floating Nameplate & Bars */
+    #pc-battle-hud .bh-plate { position: relative; z-index: 5; width: min(244px, 96%); margin-top: -10px;
+      display: flex; flex-direction: column; align-items: center; gap: 3px; }
+    #pc-battle-hud .bh-name { font-size: 0.95rem; font-weight: 900; color: #fff; letter-spacing: 0.01em;
+      text-shadow: 0 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    #pc-battle-hud .bh-wp { font-size: 0.64rem; font-weight: 800; padding: 1px 7px; border-radius: 99px;
+      background: rgba(12,15,24,0.86); border: 1.5px solid var(--aura, #68b4ff); color: var(--aura, #68b4ff);
+      max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.9); }
+
+    #pc-battle-hud .bh-bar-wrap { position: relative; width: 100%; height: 17px; border-radius: 99px;
+      background: #140f10; border: 2px solid #2b231d; overflow: hidden;
+      box-shadow: 0 0 0 1px rgba(255,235,190,0.35), 0 3px 6px rgba(0,0,0,0.55), inset 0 2px 4px rgba(0,0,0,0.65); }
+    #pc-battle-hud .bh-hp-trail { position: absolute; left: 0; top: 0; bottom: 0;
+      background: linear-gradient(180deg, #fff6cc 0%, #f5b942 100%);
+      transition: width 0.6s ease 0.22s; }
+    #pc-battle-hud .bh-hp-fill { position: absolute; left: 0; top: 0; bottom: 0;
+      background: linear-gradient(180deg, #74f05d 0%, #24a82a 100%);
+      transition: width 0.22s ease, background 0.3s ease; }
+    #pc-battle-hud .bh-hp-fill.mid { background: linear-gradient(180deg, #ffe35a 0%, #e09119 100%); }
+    #pc-battle-hud .bh-hp-fill.low { background: linear-gradient(180deg, #ff705c 0%, #c82121 100%); }
+    #pc-battle-hud .bh-bar-wrap::after { content: ""; position: absolute; left: 4px; right: 4px; top: 2px; height: 4px;
+      border-radius: 99px; background: rgba(255,255,255,0.28); pointer-events: none; }
+    #pc-battle-hud .bh-bar-txt { position: relative; z-index: 2; width: 100%; height: 100%; display: flex;
+      align-items: center; justify-content: center; font-size: 0.66rem; font-weight: 900; color: #fff;
+      text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+
+    #pc-battle-hud .bh-st-wrap { position: relative; width: 86%; height: 11px; border-radius: 99px;
+      background: #0d1624; border: 1.5px solid #1e2d45; overflow: hidden;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.45), inset 0 1px 3px rgba(0,0,0,0.65); }
+    #pc-battle-hud .bh-st-fill { position: absolute; left: 0; top: 0; bottom: 0;
+      background: linear-gradient(180deg, #7ce0ff 0%, #1c85e8 100%); transition: width 0.28s ease; }
+    #pc-battle-hud .bh-st-txt { position: relative; z-index: 2; width: 100%; height: 100%; display: flex;
+      align-items: center; justify-content: center; font-size: 0.56rem; font-weight: 900; color: #fff;
+      text-shadow: 0 1px 2px #000; }
+
+    #pc-battle-hud .bh-statuses { display: flex; gap: 5px; justify-content: center; flex-wrap: wrap; min-height: 24px; margin-top: 2px; }
+    #pc-battle-hud .bh-st-badge { position: relative; width: 24px; height: 24px; border-radius: 6px;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 0.78rem;
+      border: 1.5px solid rgba(255,255,255,0.65); box-shadow: 0 2px 5px rgba(0,0,0,0.6); }
+    #pc-battle-hud .bh-st-badge.burn { background: linear-gradient(180deg, #ff7b29, #b52b0e); }
+    #pc-battle-hud .bh-st-badge.stun { background: linear-gradient(180deg, #ffe24d, #bf8c00); }
+    #pc-battle-hud .bh-st-badge.shield { background: linear-gradient(180deg, #4ec6ff, #1760b8); }
+    #pc-battle-hud .bh-st-badge.bleed { background: linear-gradient(180deg, #f04867, #8a1126); }
+    #pc-battle-hud .bh-st-badge.weaken { background: linear-gradient(180deg, #b866ff, #5b1d96); }
+    #pc-battle-hud .bh-st-badge i { position: absolute; bottom: -4px; right: -4px; min-width: 13px; height: 13px;
+      padding: 0 2px; border-radius: 99px; background: #141418; border: 1px solid #fff; color: #ffe78a;
+      font: 900 0.54rem Inter, sans-serif; display: flex; align-items: center; justify-content: center; }
+
+    /* ── Transient VFX Layer ── */
+    #pc-battle-hud .bh-vfx-layer { position: absolute; inset: 0; pointer-events: none; z-index: 12; overflow: hidden; }
+    #pc-battle-hud .bh-callout { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+      padding: 6px 20px; border-radius: 10px; border: 2px solid #ffd97d; white-space: nowrap;
+      background: linear-gradient(180deg, #2b7ad4 0%, #164488 100%); color: #fff8de;
+      font: 900 0.9rem Inter, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
+      text-shadow: 0 2px 3px rgba(0,0,0,0.85);
+      box-shadow: 0 0 0 2px #1d2a4a, 0 8px 24px rgba(0,0,0,0.65);
+      animation: wbCalloutPop 1.2s cubic-bezier(.18,.9,.3,1) forwards; }
+    #pc-battle-hud .bh-callout::before { content: ""; position: absolute; left: 50%; top: 50%; width: 220px; height: 220px;
+      transform: translate(-50%,-50%); z-index: -1; border-radius: 50%;
+      background: repeating-conic-gradient(rgba(255,244,180,0.34) 0deg 10deg, transparent 10deg 22deg);
+      -webkit-mask-image: radial-gradient(circle, #000 10%, transparent 68%); mask-image: radial-gradient(circle, #000 10%, transparent 68%);
+      animation: wbSpinSlow 3.5s linear infinite; }
+    #pc-battle-hud .bh-callout.ultimate { background: linear-gradient(180deg, #e07b16 0%, #8f1a1a 100%); border-color: #fff2a8; font-size: 1.04rem; }
+    #pc-battle-hud .bh-callout.recharge { background: linear-gradient(180deg, #28a6cc 0%, #12567d 100%); border-color: #a8f0ff; }
+    #pc-battle-hud .bh-callout.tactical { background: linear-gradient(180deg, #7d36c7 0%, #3d186e 100%); border-color: #e4b8ff; }
+    @keyframes wbCalloutPop {
+      0% { opacity: 0; transform: translateX(-50%) translateY(16px) scale(0.75); }
+      14% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1.06); }
+      24% { transform: translateX(-50%) translateY(0) scale(1); }
+      82% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+      100% { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(0.95); }
+    }
+
+    #pc-battle-hud .bh-fx-burst { position: absolute; width: 170px; height: 170px; transform: translate(-50%,-50%); pointer-events: none; }
+    #pc-battle-hud .bh-fx-burst svg { width: 100%; height: 100%; overflow: visible; }
+    #pc-battle-hud .bh-fx-slash { stroke-dasharray: 220; stroke-dashoffset: 220; animation: wbSlashDraw 0.42s ease-out forwards; }
+    @keyframes wbSlashDraw { 0% { stroke-dashoffset: 220; opacity: 1; } 60% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: -120; opacity: 0; } }
+    #pc-battle-hud .bh-fx-ring { transform-origin: 85px 85px; animation: wbRingExpand 0.56s ease-out forwards; }
+    @keyframes wbRingExpand { 0% { transform: scale(0.2); opacity: 0.95; } 100% { transform: scale(1.55); opacity: 0; } }
+    #pc-battle-hud .bh-fx-spark { position: absolute; width: 7px; height: 7px; border-radius: 50%;
+      animation: wbSparkFly 0.58s ease-out forwards; }
+    @keyframes wbSparkFly {
+      0% { opacity: 1; transform: translate(0,0) scale(1.2); }
+      100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.2); }
+    }
+    #pc-battle-hud .bh-fx-beam { position: absolute; width: 118px; height: 180px; transform: translate(-50%,-62%);
+      border-radius: 99px; background: linear-gradient(180deg, rgba(120,235,255,0) 0%, rgba(120,235,255,0.58) 55%, rgba(255,255,255,0.88) 100%);
+      animation: wbBeamUp 0.72s ease-out forwards; }
+    @keyframes wbBeamUp { 0% { opacity: 0; transform: translate(-50%,-40%) scaleX(0.4); } 28% { opacity: 1; transform: translate(-50%,-64%) scaleX(1.05); } 100% { opacity: 0; transform: translate(-50%,-82%) scaleX(0.7); } }
+
+    #pc-battle-hud .bh-popup { position: absolute; transform: translate(-50%,-50%); pointer-events: none; z-index: 15;
+      font: 900 1.45rem Inter, sans-serif; color: #fff; white-space: nowrap;
+      text-shadow: 0 3px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000;
+      animation: wbDmgPop 1.08s cubic-bezier(.16,.92,.28,1) forwards; }
+    #pc-battle-hud .bh-popup.heavy { font-size: 1.78rem; color: #ffd44d; }
+    #pc-battle-hud .bh-popup.ultimate { font-size: 2.1rem; color: #ffea66; filter: drop-shadow(0 0 12px rgba(255,110,20,0.95)); }
+    #pc-battle-hud .bh-popup.heal { color: #7dff8b; font-size: 1.38rem; }
+    #pc-battle-hud .bh-popup.stamina { color: #7fe6ff; font-size: 1.28rem; }
+    #pc-battle-hud .bh-popup.status { color: #ffbe66; font-size: 1rem; }
+    @keyframes wbDmgPop {
+      0% { opacity: 0; transform: translate(-50%,-50%) scale(0.4); }
+      18% { opacity: 1; transform: translate(-50%,-85%) scale(1.22); }
+      38% { opacity: 1; transform: translate(-50%,-100%) scale(1); }
+      100% { opacity: 0; transform: translate(-50%,-165%) scale(0.92); }
+    }
+
+    #pc-battle-hud .bh-confetti { position: absolute; width: 8px; height: 12px; border-radius: 2px;
+      animation: wbConfettiFall 1.8s ease-in forwards; }
+    @keyframes wbConfettiFall {
+      0% { opacity: 1; transform: translateY(-10px) rotate(0deg); }
+      100% { opacity: 0; transform: translateY(310px) rotate(420deg); }
+    }
+
+    /* ── Bottom Narration Ticker & Command Strip (NO 4-ability deck!) ── */
+    #pc-battle-hud .bh-bottom { background: linear-gradient(180deg, #27221d 0%, #191614 100%);
+      border-top: 2px solid #9d7632; padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; position: relative; z-index: 8; }
+    #pc-battle-hud .bh-ticker { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: #12141a; border: 1px solid #3c3a37; border-radius: 8px; padding: 5px 10px; font-size: 0.76rem; color: #f6ecd2; }
+    #pc-battle-hud .bh-ticker-txt { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+    #pc-battle-hud .bh-log-toggle { background: #262934; border: 1px solid #59554c; color: #ded6c1; border-radius: 6px;
+      padding: 2px 8px; font: 700 0.68rem Inter, sans-serif; cursor: pointer; flex: 0 0 auto; }
+    #pc-battle-hud .bh-log-toggle:hover { background: #343846; }
+    #pc-battle-hud .bh-log-drawer { display: none; background: #101218; border: 1px solid #3a3733; border-radius: 8px;
+      padding: 6px 10px; font-size: 0.73rem; color: #c4beae; max-height: 92px; overflow-y: auto; flex-direction: column; gap: 3px; }
+    #pc-battle-hud .bh-log-drawer.open { display: flex; }
+    #pc-battle-hud .bh-log-drawer div:last-child { color: #ffeab0; font-weight: 700; }
+
+    #pc-battle-hud .bh-cmd-bar { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+    #pc-battle-hud .bh-form { flex: 1 1 280px; display: flex; gap: 7px; align-items: center; }
+    #pc-battle-hud .bh-form input { flex: 1 1 auto; min-width: 160px; padding: 9px 12px; border-radius: 9px;
+      border: 1.5px solid #6b5d44; background: #101319; color: #fff8e6; font: 600 0.84rem Inter, sans-serif;
+      box-shadow: inset 0 2px 4px rgba(0,0,0,0.6); }
+    #pc-battle-hud .bh-form input:focus { outline: none; border-color: #f2c94c; box-shadow: 0 0 0 2px rgba(242,201,76,0.28), inset 0 2px 4px rgba(0,0,0,0.6); }
+    #pc-battle-hud .bh-util { display: flex; gap: 6px; flex: 0 0 auto; align-items: center; }
+    #pc-battle-hud .bh-btn { padding: 8px 12px; border-radius: 9px; border: 1.5px solid #656b7a;
+      background: linear-gradient(180deg, #3a404f 0%, #242833 100%); color: #f6f1e3; font: 800 0.78rem Inter, sans-serif;
+      cursor: pointer; white-space: nowrap; box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 2px 5px rgba(0,0,0,0.4); }
+    #pc-battle-hud .bh-btn:hover:not(:disabled) { filter: brightness(1.1); }
+    #pc-battle-hud .bh-btn.pri { background: linear-gradient(180deg, #f5cb5c 0%, #c78b24 100%); border-color: #ffe99c; color: #241604; text-shadow: none; }
+    #pc-battle-hud .bh-btn.recharge { background: linear-gradient(180deg, #42b8e8 0%, #17699e 100%); border-color: #9fe6ff; color: #fff; }
+    #pc-battle-hud .bh-btn.auto-on { background: linear-gradient(180deg, #40916c 0%, #205c40 100%); border-color: #74c69d; color: #eafff2; }
+    #pc-battle-hud .bh-btn.warn { background: linear-gradient(180deg, #6e2d2d 0%, #441919 100%); border-color: #b85353; color: #ffd9d9; }
+    #pc-battle-hud .bh-btn:disabled { opacity: 0.48; cursor: default; }
+
+    #pc-battle-hud .bh-msg { font-size: 0.74rem; min-height: 15px; color: #ff9c9c; font-weight: 600; }
+    #pc-battle-hud .bh-msg.hint { color: #ffd47a; }
+    #pc-battle-hud .bh-msg.info { color: #8ef2b2; }
+
+    #pc-battle-hud .bh-win { display: none; background: linear-gradient(90deg, rgba(242,201,76,0.22), rgba(242,201,76,0.12));
+      border: 1.5px solid #f2c94c; border-radius: 10px; padding: 9px 12px;
+      justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.84rem; }
+    #pc-battle-hud .bh-win.open { display: flex; }
+
+    @media (max-width: 600px) {
+      #pc-battle-hud .bh-topbar { grid-template-columns: 1fr auto; gap: 6px; padding: 7px 9px; }
+      #pc-battle-hud .bh-order { display: none; }
+      #pc-battle-hud .bh-stage { min-height: 270px; }
+      #pc-battle-hud .bh-arena-grid { padding: 30px 10px 16px; gap: 8px; }
+      #pc-battle-hud .bh-portrait { width: 74px; height: 74px; border-radius: 14px; font-size: 1.75rem; }
+      #pc-battle-hud .bh-aura-ring { width: 108px; height: 108px; }
+      #pc-battle-hud .bh-island { height: 42px; }
+      #pc-battle-hud .bh-name { font-size: 0.82rem; }
+      #pc-battle-hud .bh-util { width: 100%; justify-content: space-between; }
+      #pc-battle-hud .bh-util .bh-btn { flex: 1 1 0; text-align: center; padding: 7px 6px; font-size: 0.72rem; }
+      #pc-battle-hud .bh-callout { font-size: 0.78rem; padding: 5px 12px; }
+      @keyframes wbLungeR { 0% { transform: translateX(0) scale(1); } 36% { transform: translateX(62px) translateY(-10px) scale(1.12) rotate(5deg); } 100% { transform: translateX(0) scale(1); } }
+      @keyframes wbLungeL { 0% { transform: translateX(0) scale(1); } 36% { transform: translateX(-62px) translateY(-10px) scale(1.12) rotate(-5deg); } 100% { transform: translateX(0) scale(1); } }
     }
   `;
   document.head.appendChild(bStyle);
@@ -3632,16 +3955,20 @@
   let battlePollTimer = null;
   let autoPlayTimer = null;
   let autoPlayOn = false;
-  let lastBattleRenderKey = "";
-
-  // Static generic English quick-command phrases ONLY — zero secret weapon ability info ever touches the frontend!
-  const QUICK_PHRASES = [
-    { label: "⚡ Light attack", phrase: "Hey, do a light attack", cls: "" },
-    { label: "💥 Big slash", phrase: "Hey, please do big slash", cls: "" },
-    { label: "✨ Special / Stun", phrase: "Use a special tactical move", cls: "" },
-    { label: "🔥 Big ultimate", phrase: "Big ultimate", cls: "ult" },
-    { label: "🔋 Recharge", phrase: "Recharge", cls: "" },
-  ];
+  let battleDomReady = false;
+  let battleLogOpen = false;
+  let battleHelpOpen = false;
+  let battleAnimGen = 0;
+  let seenLogBattleId = null;
+  let seenLogCount = 0;
+  let battleQueue = [];
+  let battleQueuePlaying = false;
+  let battleSfxCtx = null;
+  let battleSfxMuted = false;
+  try { battleSfxMuted = localStorage.getItem("wb_battle_sfx_mute") === "1"; } catch {}
+  let prevHpSnapshot = {};
+  let prevStSnapshot = {};
+  let battleUi = null;
 
   const STATUS_ICONS = { burn: "🔥", stun: "⚡", shield: "🛡️", bleed: "🩸", weaken: "⬇️" };
   const battlesUrl = () => `${apiBase}/api/worlds/${encodeURIComponent(window.__wbCurrentServerId || getCurrentServerId() || "")}/battles`;
@@ -3651,6 +3978,642 @@
     if (f0 && f0.name) {
       (window.__wbFocusUnitQueue = window.__wbFocusUnitQueue || []).push(`${f0.name}@in`);
     }
+  }
+
+  function hexToRgba(hex, a) {
+    if (!/^#[0-9a-fA-F]{6}$/.test(hex || "")) return `rgba(104,180,255,${a})`;
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+
+  function safeAura(hex) {
+    return /^#[0-9a-fA-F]{6}$/.test(hex || "") ? hex : "#68b4ff";
+  }
+
+  function venueThemeClass(venue) {
+    const v = String(venue || "").toLowerCase();
+    if (/coast|beach|harbor|pier|bay|lighthouse|pacific/.test(v)) return "theme-coast";
+    if (/forest|wood|pine|camp|hollow|grove|redwood/.test(v)) return "theme-forest";
+    if (/frost|snow|ice|ski|mountain|crown|peak/.test(v)) return "theme-frost";
+    if (/casino|bend|lucky|neon|lounge/.test(v)) return "theme-casino";
+    if (/ghost|granite|ruin|haunt|crater|gulch/.test(v)) return "theme-ghost";
+    if (/saloon|bar|tavern|sunset|desert|ranch/.test(v)) return "theme-sunset";
+    return "";
+  }
+
+  function requestBattleFace(name) {
+    if (!name || faces[name]) return;
+    const q = (window.__wbFaceAsk = window.__wbFaceAsk || []);
+    if (!q.includes(name)) q.push(name);
+  }
+
+  // Synthesized Web Audio SFX — zero external audio files required.
+  function ensureSfxCtx() {
+    if (battleSfxMuted) return null;
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!battleSfxCtx) battleSfxCtx = new Ctx();
+      if (battleSfxCtx.state === "suspended") battleSfxCtx.resume().catch(() => {});
+      return battleSfxCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  function playTone(ctx, type, f0, f1, dur, vol, delay) {
+    const t0 = ctx.currentTime + (delay || 0);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, t0);
+    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t0 + dur);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(vol, t0 + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.03);
+  }
+
+  function playBattleSfx(kind) {
+    const ctx = ensureSfxCtx();
+    if (!ctx) return;
+    try {
+      if (kind === "light") {
+        playTone(ctx, "triangle", 520, 160, 0.14, 0.12, 0);
+        playTone(ctx, "sawtooth", 240, 90, 0.09, 0.06, 0.03);
+      } else if (kind === "heavy") {
+        playTone(ctx, "sawtooth", 210, 58, 0.24, 0.15, 0);
+        playTone(ctx, "square", 110, 42, 0.22, 0.11, 0.02);
+      } else if (kind === "tactical") {
+        playTone(ctx, "sine", 540, 920, 0.16, 0.1, 0);
+        playTone(ctx, "triangle", 760, 420, 0.22, 0.09, 0.09);
+      } else if (kind === "ultimate") {
+        playTone(ctx, "sawtooth", 180, 620, 0.18, 0.11, 0);
+        playTone(ctx, "sawtooth", 280, 48, 0.48, 0.18, 0.16);
+        playTone(ctx, "triangle", 980, 220, 0.34, 0.09, 0.18);
+      } else if (kind === "recharge") {
+        playTone(ctx, "sine", 320, 640, 0.24, 0.09, 0);
+        playTone(ctx, "sine", 480, 880, 0.26, 0.08, 0.08);
+      } else if (kind === "status") {
+        playTone(ctx, "square", 260, 150, 0.14, 0.07, 0);
+      } else if (kind === "victory") {
+        playTone(ctx, "triangle", 523.25, 523.25, 0.18, 0.11, 0);
+        playTone(ctx, "triangle", 659.25, 659.25, 0.18, 0.11, 0.12);
+        playTone(ctx, "triangle", 783.99, 783.99, 0.18, 0.11, 0.24);
+        playTone(ctx, "triangle", 1046.5, 1046.5, 0.42, 0.13, 0.36);
+      }
+    } catch {}
+  }
+
+  function islandSvg(tint) {
+    const top = tint || "#68a357";
+    return `<svg viewBox="0 0 240 58" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M18,22 L222,22 L200,48 L152,55 L92,52 L40,46 Z" fill="#6d4c33"/>
+      <path d="M32,24 L108,24 L94,52 L40,46 Z" fill="#825b3d"/>
+      <path d="M140,24 L218,24 L200,48 L152,55 Z" fill="#523722"/>
+      <path d="M58,28 L78,44 L86,32 Z" fill="#462e1c" opacity="0.5"/>
+      <path d="M150,28 L168,48 L182,34 Z" fill="#3a2516" opacity="0.55"/>
+      <ellipse cx="120" cy="18" rx="112" ry="15" fill="${top}"/>
+      <ellipse cx="120" cy="16" rx="100" ry="10" fill="rgba(255,255,255,0.2)"/>
+      <ellipse cx="120" cy="22" rx="110" ry="7" fill="rgba(0,0,0,0.22)"/>
+    </svg>`;
+  }
+
+  function ensureBattleStageDom() {
+    if (battleDomReady) return;
+    battleDomReady = true;
+
+    battleHud.innerHTML = `
+      <div class="bh-frame" role="dialog" aria-label="1v1 Battle Arena">
+        <div class="bh-topbar">
+          <div class="bh-venue-wrap">
+            <div class="bh-venue" id="bh-venue">Arena</div>
+            <div class="bh-turn-pill" id="bh-turn-pill">Turn 1</div>
+          </div>
+          <div class="bh-order" id="bh-order" aria-label="Turn order"></div>
+          <div class="bh-ctrl">
+            <button class="bh-ico" id="bh-mute" type="button" title="Toggle battle sound" aria-label="Toggle sound">🔊</button>
+            <button class="bh-ico help" id="bh-help" type="button" title="How to fight" aria-label="How to fight">?</button>
+            <button class="bh-ico" id="bh-arena" type="button" title="Switch match / Arena" aria-label="Battle Arena">${ICON_SWORDS}</button>
+            <button class="bh-leave" id="bh-leave" type="button">LEAVE</button>
+            <div class="bh-help-pop" id="bh-help-pop">
+              <b>How to command your fighter</b>
+              <ul>
+                <li>Type naturally — e.g. <i>"light attack"</i>, <i>"big slash"</i>, <i>"stun them"</i>, or <i>"big ultimate"</i>.</li>
+                <li>Light strikes are free and restore Stamina.</li>
+                <li>Tap <b>Recharge</b> anytime to recover Stamina.</li>
+                <li>Weapon moves stay hidden — discover how your weapon fights!</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="bh-stage" id="bh-stage">
+          <svg class="bh-sky-svg" viewBox="0 0 860 360" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <radialGradient id="wbSunGlow" cx="50%" cy="22%" r="48%">
+                <stop offset="0%" stop-color="#fff8d6" stop-opacity="0.72"/>
+                <stop offset="100%" stop-color="#fff8d6" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            <rect width="860" height="360" fill="url(#wbSunGlow)"/>
+            <path d="M0,260 L110,185 L210,235 L335,148 L430,220 L540,162 L665,228 L760,175 L860,248 L860,360 L0,360 Z" fill="rgba(22,38,62,0.28)"/>
+            <path d="M0,295 L145,232 L265,280 L405,212 L525,274 L680,224 L860,285 L860,360 L0,360 Z" fill="rgba(16,28,48,0.4)"/>
+          </svg>
+          <div class="bh-cloud c1"></div>
+          <div class="bh-cloud c2"></div>
+          <div class="bh-motes">
+            <span class="bh-mote" style="left:14%;top:32%;animation-duration:4.1s"></span>
+            <span class="bh-mote" style="left:36%;top:22%;animation-duration:5.2s;animation-delay:-1.2s"></span>
+            <span class="bh-mote" style="left:58%;top:28%;animation-duration:4.7s;animation-delay:-2.1s"></span>
+            <span class="bh-mote" style="left:79%;top:36%;animation-duration:3.8s;animation-delay:-0.7s"></span>
+            <span class="bh-mote" style="left:26%;top:62%;animation-duration:4.9s;animation-delay:-1.8s"></span>
+            <span class="bh-mote" style="left:70%;top:58%;animation-duration:4.4s;animation-delay:-2.6s"></span>
+          </div>
+          <div class="bh-spotlight" id="bh-spotlight"></div>
+          <div class="bh-center-vs">VS</div>
+
+          <div class="bh-arena-grid">
+            <div class="bh-side left" id="bh-side-0">
+              <div class="bh-actor-wrap bob" id="bh-actor-0">
+                <div class="bh-win-rays"></div>
+                <div class="bh-turn-arrow">▼</div>
+                <div class="bh-portrait" id="bh-port-0"></div>
+                <div class="bh-ko-stamp">KO</div>
+                <div class="bh-aura-ring"></div>
+              </div>
+              <div class="bh-island" id="bh-island-0">${islandSvg("#6ca652")}</div>
+              <div class="bh-plate">
+                <div class="bh-name" id="bh-name-0"></div>
+                <div class="bh-wp" id="bh-wp-0"></div>
+                <div class="bh-bar-wrap">
+                  <div class="bh-hp-trail" id="bh-hpt-0" style="width:100%"></div>
+                  <div class="bh-hp-fill" id="bh-hpf-0" style="width:100%"></div>
+                  <div class="bh-bar-txt" id="bh-hptxt-0">HP</div>
+                </div>
+                <div class="bh-st-wrap">
+                  <div class="bh-st-fill" id="bh-stf-0" style="width:100%"></div>
+                  <div class="bh-st-txt" id="bh-sttxt-0">ST</div>
+                </div>
+                <div class="bh-statuses" id="bh-sts-0"></div>
+              </div>
+            </div>
+
+            <div class="bh-side right" id="bh-side-1">
+              <div class="bh-actor-wrap bob" id="bh-actor-1">
+                <div class="bh-win-rays"></div>
+                <div class="bh-turn-arrow">▼</div>
+                <div class="bh-portrait" id="bh-port-1"></div>
+                <div class="bh-ko-stamp">KO</div>
+                <div class="bh-aura-ring"></div>
+              </div>
+              <div class="bh-island" id="bh-island-1">${islandSvg("#6ca652")}</div>
+              <div class="bh-plate">
+                <div class="bh-name" id="bh-name-1"></div>
+                <div class="bh-wp" id="bh-wp-1"></div>
+                <div class="bh-bar-wrap">
+                  <div class="bh-hp-trail" id="bh-hpt-1" style="width:100%"></div>
+                  <div class="bh-hp-fill" id="bh-hpf-1" style="width:100%"></div>
+                  <div class="bh-bar-txt" id="bh-hptxt-1">HP</div>
+                </div>
+                <div class="bh-st-wrap">
+                  <div class="bh-st-fill" id="bh-stf-1" style="width:100%"></div>
+                  <div class="bh-st-txt" id="bh-sttxt-1">ST</div>
+                </div>
+                <div class="bh-statuses" id="bh-sts-1"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="bh-flash" id="bh-flash"></div>
+          <div class="bh-vfx-layer" id="bh-vfx"></div>
+        </div>
+
+        <div class="bh-bottom">
+          <div class="bh-ticker">
+            <div class="bh-ticker-txt" id="bh-ticker-txt">The duel begins!</div>
+            <button class="bh-log-toggle" id="bh-log-toggle" type="button">Log</button>
+          </div>
+          <div class="bh-log-drawer" id="bh-log-drawer"></div>
+
+          <div class="bh-cmd-bar" id="bh-cmd-bar">
+            <form class="bh-form" id="bh-form">
+              <input id="bh-input" maxlength="200" autocomplete="off" placeholder='Command your fighter (e.g. "light attack", "big slash", "big ultimate")' />
+              <button class="bh-btn pri" id="bh-send" type="submit">GO!</button>
+            </form>
+            <div class="bh-util">
+              <button class="bh-btn recharge" id="bh-recharge" type="button" title="Restore Stamina">🔋 Recharge</button>
+              <button class="bh-btn" id="bh-auto" type="button">▶ Auto</button>
+              <button class="bh-btn warn" id="bh-flee" type="button">Forfeit</button>
+            </div>
+          </div>
+          <div class="bh-msg" id="bh-msg"></div>
+
+          <div class="bh-win" id="bh-win">
+            <span id="bh-win-txt"></span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="bh-btn pri" id="bh-rematch" type="button">Rematch</button>
+              <button class="bh-btn" id="bh-new-match" type="button">New Match</button>
+              <button class="bh-btn" id="bh-done" type="button">Leave</button>
+            </span>
+          </div>
+        </div>
+      </div>`;
+
+    battleUi = {
+      venue: battleHud.querySelector("#bh-venue"),
+      turnPill: battleHud.querySelector("#bh-turn-pill"),
+      order: battleHud.querySelector("#bh-order"),
+      mute: battleHud.querySelector("#bh-mute"),
+      help: battleHud.querySelector("#bh-help"),
+      helpPop: battleHud.querySelector("#bh-help-pop"),
+      arena: battleHud.querySelector("#bh-arena"),
+      leave: battleHud.querySelector("#bh-leave"),
+      stage: battleHud.querySelector("#bh-stage"),
+      spotlight: battleHud.querySelector("#bh-spotlight"),
+      flash: battleHud.querySelector("#bh-flash"),
+      vfx: battleHud.querySelector("#bh-vfx"),
+      sides: [battleHud.querySelector("#bh-side-0"), battleHud.querySelector("#bh-side-1")],
+      actors: [battleHud.querySelector("#bh-actor-0"), battleHud.querySelector("#bh-actor-1")],
+      ports: [battleHud.querySelector("#bh-port-0"), battleHud.querySelector("#bh-port-1")],
+      names: [battleHud.querySelector("#bh-name-0"), battleHud.querySelector("#bh-name-1")],
+      wps: [battleHud.querySelector("#bh-wp-0"), battleHud.querySelector("#bh-wp-1")],
+      hpt: [battleHud.querySelector("#bh-hpt-0"), battleHud.querySelector("#bh-hpt-1")],
+      hpf: [battleHud.querySelector("#bh-hpf-0"), battleHud.querySelector("#bh-hpf-1")],
+      hptxt: [battleHud.querySelector("#bh-hptxt-0"), battleHud.querySelector("#bh-hptxt-1")],
+      stf: [battleHud.querySelector("#bh-stf-0"), battleHud.querySelector("#bh-stf-1")],
+      sttxt: [battleHud.querySelector("#bh-sttxt-0"), battleHud.querySelector("#bh-sttxt-1")],
+      sts: [battleHud.querySelector("#bh-sts-0"), battleHud.querySelector("#bh-sts-1")],
+      tickerTxt: battleHud.querySelector("#bh-ticker-txt"),
+      logToggle: battleHud.querySelector("#bh-log-toggle"),
+      logDrawer: battleHud.querySelector("#bh-log-drawer"),
+      cmdBar: battleHud.querySelector("#bh-cmd-bar"),
+      form: battleHud.querySelector("#bh-form"),
+      input: battleHud.querySelector("#bh-input"),
+      send: battleHud.querySelector("#bh-send"),
+      recharge: battleHud.querySelector("#bh-recharge"),
+      auto: battleHud.querySelector("#bh-auto"),
+      flee: battleHud.querySelector("#bh-flee"),
+      msg: battleHud.querySelector("#bh-msg"),
+      win: battleHud.querySelector("#bh-win"),
+      winTxt: battleHud.querySelector("#bh-win-txt"),
+      rematch: battleHud.querySelector("#bh-rematch"),
+      newMatch: battleHud.querySelector("#bh-new-match"),
+      done: battleHud.querySelector("#bh-done"),
+    };
+
+    const syncMuteBtn = () => {
+      battleUi.mute.textContent = battleSfxMuted ? "🔇" : "🔊";
+      battleUi.mute.title = battleSfxMuted ? "Unmute battle sound" : "Mute battle sound";
+    };
+    syncMuteBtn();
+
+    battleUi.mute.addEventListener("click", () => {
+      battleSfxMuted = !battleSfxMuted;
+      try { localStorage.setItem("wb_battle_sfx_mute", battleSfxMuted ? "1" : "0"); } catch {}
+      syncMuteBtn();
+    });
+    battleUi.help.addEventListener("click", () => {
+      battleHelpOpen = !battleHelpOpen;
+      battleUi.helpPop.classList.toggle("open", battleHelpOpen);
+    });
+    battleUi.arena.addEventListener("click", () => {
+      if (typeof window.__wbOpenArena === "function") window.__wbOpenArena();
+    });
+    battleUi.leave.addEventListener("click", closeBattleHud);
+    battleUi.done.addEventListener("click", closeBattleHud);
+    battleUi.newMatch.addEventListener("click", () => {
+      if (typeof window.__wbOpenArena === "function") window.__wbOpenArena();
+    });
+    battleUi.logToggle.addEventListener("click", () => {
+      battleLogOpen = !battleLogOpen;
+      battleUi.logDrawer.classList.toggle("open", battleLogOpen);
+      battleUi.logToggle.textContent = battleLogOpen ? "Hide Log" : "Log";
+    });
+
+    battleUi.rematch.addEventListener("click", async () => {
+      if (battleBusy || !curBattle) return;
+      const fa = curBattle.fighters[0], fb = curBattle.fighters[1];
+      battleBusy = true; battleMsg = ""; battleMsgKind = ""; renderBattleHud();
+      try {
+        const res = await fetch(battlesUrl(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fighter_a: fa.name, fighter_b: fb.name }),
+        });
+        if (!res.ok) throw new Error((await res.text()) || "Could not start rematch");
+        const got = await res.json();
+        openBattle(got.battle, true);
+      } catch (e) {
+        battleMsg = String(e.message || e);
+        battleMsgKind = "";
+      } finally {
+        battleBusy = false; renderBattleHud();
+      }
+    });
+
+    battleUi.form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      runBattleCmd(battleUi.input.value, true);
+    });
+    battleUi.recharge.addEventListener("click", () => runBattleCmd("Recharge", false));
+    battleUi.flee.addEventListener("click", () => runBattleCmd("flee", false));
+    battleUi.auto.addEventListener("click", toggleAutoPlay);
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && battleHud.classList.contains("open") && !battlePick.classList.contains("open")) {
+        e.stopPropagation();
+        if (battleHelpOpen) {
+          battleHelpOpen = false;
+          battleUi.helpPop.classList.remove("open");
+        } else {
+          closeBattleHud();
+        }
+      }
+    }, true);
+  }
+
+  function paintPortraitEl(el, name) {
+    if (!el) return;
+    const url = faces[name] || "";
+    const curImg = el.querySelector("img");
+    if (url) {
+      if (!curImg || curImg.getAttribute("src") !== url) {
+        el.innerHTML = `<img src="${escapeHtml(url)}" alt="${escapeHtml(name || "")}">`;
+      }
+    } else if (!curImg) {
+      el.textContent = (name || "?").charAt(0).toUpperCase();
+    }
+  }
+
+  window.__wbBattleFaceUpdate = (name, url) => {
+    if (!battleDomReady || !curBattle || !url) return;
+    curBattle.fighters.forEach((f, idx) => {
+      if (f.name === name) paintPortraitEl(battleUi.ports[idx], name);
+    });
+    renderTurnOrder(curBattle);
+  };
+
+  function renderTurnOrder(b) {
+    if (!battleUi) return;
+    const fa = b.fighters[0];
+    const fb = b.fighters[1];
+    const startIdx = b.turn_unit_id === fb.unit_id ? 1 : 0;
+    const parts = [];
+    for (let i = 0; i < 6; i++) {
+      const f = i % 2 === 0 ? b.fighters[startIdx] : b.fighters[1 - startIdx];
+      const url = faces[f.name] || "";
+      const inner = url ? `<img src="${escapeHtml(url)}" alt="">` : escapeHtml((f.name || "?").charAt(0).toUpperCase());
+      const cls = !b.finished && i === 0 ? "bh-ord-slot active" : "bh-ord-slot";
+      parts.push(`<span class="${cls}" title="${escapeHtml(f.name)}" style="border-color:${i === 0 && !b.finished ? "#93ff6e" : safeAura(f.aura_color)}">${inner}</span>`);
+      if (i < 5) parts.push(`<span class="bh-ord-arrow">›</span>`);
+    }
+    battleUi.order.innerHTML = parts.join("");
+  }
+
+  // Generic callout label strictly derived from entry.kind — NEVER exposes secret weapon abilities!
+  function calloutInfoFor(entry) {
+    const k = String((entry && entry.kind) || "").toLowerCase();
+    if (k === "ultimate") return { label: "🔥 ULTIMATE UNLEASHED!", cls: "ultimate" };
+    if (k === "heavy") return { label: "💥 HEAVY SLASH!", cls: "heavy" };
+    if (k === "tactical") return { label: "✨ SPECIAL MOVE!", cls: "tactical" };
+    if (k === "light") return { label: "⚡ QUICK STRIKE!", cls: "light" };
+    if (k === "recharge") return { label: "🔋 RECHARGE!", cls: "recharge" };
+    if (k === "status") {
+      const s = String((entry && entry.summary) || "").toLowerCase();
+      if (s.includes("burn")) return { label: "🔥 BURN DAMAGE!", cls: "tactical" };
+      if (s.includes("bleed")) return { label: "🩸 BLEED DAMAGE!", cls: "tactical" };
+      if (s.includes("stun")) return { label: "⚡ STUNNED!", cls: "tactical" };
+      return { label: "✨ STATUS EFFECT!", cls: "tactical" };
+    }
+    return null;
+  }
+
+  function actorCenterPercent(sideIdx) {
+    return { x: sideIdx === 0 ? 27 : 73, y: 40 };
+  }
+
+  function clearAnimClass(el, cls, delay) {
+    setTimeout(() => { if (el) el.classList.remove(cls); }, delay);
+  }
+
+  function spawnPopup(xPct, yPct, text, cls) {
+    if (!battleUi) return;
+    const p = document.createElement("div");
+    p.className = `bh-popup${cls ? " " + cls : ""}`;
+    p.style.left = `${xPct}%`;
+    p.style.top = `${yPct}%`;
+    p.textContent = text;
+    battleUi.vfx.appendChild(p);
+    setTimeout(() => p.remove(), 1120);
+  }
+
+  function spawnBurstFx(sideIdx, kind, statusLabel) {
+    if (!battleUi) return;
+    const pos = actorCenterPercent(sideIdx);
+    const wrap = document.createElement("div");
+    wrap.className = "bh-fx-burst";
+    wrap.style.left = `${pos.x}%`;
+    wrap.style.top = `${pos.y}%`;
+
+    const st = String(statusLabel || "").toLowerCase();
+    let color = "#fff4b8";
+    let accent = "#ff7a33";
+    let sparkCount = 6;
+    if (kind === "light") { color = "#fff8dc"; accent = "#68d8ff"; sparkCount = 6; }
+    else if (kind === "heavy") { color = "#ffd95e"; accent = "#ff5a26"; sparkCount = 10; }
+    else if (kind === "ultimate") { color = "#fff3a0"; accent = "#ff3b2f"; sparkCount = 16; }
+    else if (kind === "tactical") {
+      sparkCount = 10;
+      if (st.includes("stun")) { color = "#fff366"; accent = "#38d9ff"; }
+      else if (st.includes("burn")) { color = "#ffbe3b"; accent = "#ff3b0d"; }
+      else if (st.includes("shield")) { color = "#9eeeff"; accent = "#1c8eff"; }
+      else if (st.includes("bleed")) { color = "#ff5978"; accent = "#990f28"; }
+      else if (st.includes("weaken")) { color = "#e09cff"; accent = "#6c1fd6"; }
+      else { color = "#9affb8"; accent = "#29d678"; }
+    }
+
+    if (kind === "recharge") {
+      const beam = document.createElement("div");
+      beam.className = "bh-fx-beam";
+      beam.style.left = `${pos.x}%`;
+      beam.style.top = `${pos.y + 8}%`;
+      battleUi.vfx.appendChild(beam);
+      setTimeout(() => beam.remove(), 760);
+      sparkCount = 10;
+      color = "#a8f0ff";
+      accent = "#249bff";
+    } else if (kind === "light") {
+      wrap.innerHTML = `<svg viewBox="0 0 170 170"><path class="bh-fx-slash" d="M26,136 Q86,82 146,34" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round"/><path class="bh-fx-slash" d="M32,130 Q86,86 140,40" fill="none" stroke="${accent}" stroke-width="4" stroke-linecap="round"/></svg>`;
+    } else if (kind === "heavy") {
+      wrap.innerHTML = `<svg viewBox="0 0 170 170">
+        <circle class="bh-fx-ring" cx="85" cy="85" r="52" fill="none" stroke="${color}" stroke-width="6"/>
+        <path class="bh-fx-slash" d="M18,142 L152,28" fill="none" stroke="${color}" stroke-width="14" stroke-linecap="round"/>
+        <path class="bh-fx-slash" d="M24,34 L148,138" fill="none" stroke="${accent}" stroke-width="10" stroke-linecap="round"/>
+      </svg>`;
+    } else if (kind === "ultimate") {
+      wrap.innerHTML = `<svg viewBox="0 0 170 170">
+        <circle class="bh-fx-ring" cx="85" cy="85" r="66" fill="none" stroke="${accent}" stroke-width="10"/>
+        <circle class="bh-fx-ring" cx="85" cy="85" r="44" fill="none" stroke="${color}" stroke-width="8" style="animation-delay:0.08s"/>
+        <path class="bh-fx-slash" d="M8,154 L162,16" fill="none" stroke="${color}" stroke-width="18" stroke-linecap="round"/>
+        <path class="bh-fx-slash" d="M16,18 L156,154" fill="none" stroke="${accent}" stroke-width="14" stroke-linecap="round"/>
+      </svg>`;
+    } else if (kind === "tactical" && st.includes("shield")) {
+      wrap.innerHTML = `<svg viewBox="0 0 170 170">
+        <polygon class="bh-fx-ring" points="85,18 142,46 132,114 85,152 38,114 28,46" fill="rgba(78,198,255,0.22)" stroke="${color}" stroke-width="7"/>
+      </svg>`;
+    } else if (kind === "tactical" && st.includes("stun")) {
+      wrap.innerHTML = `<svg viewBox="0 0 170 170">
+        <polyline class="bh-fx-slash" points="98,8 60,78 96,78 68,160" fill="none" stroke="${color}" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>
+        <circle class="bh-fx-ring" cx="85" cy="85" r="48" fill="none" stroke="${accent}" stroke-width="5"/>
+      </svg>`;
+    } else {
+      wrap.innerHTML = `<svg viewBox="0 0 170 170">
+        <circle class="bh-fx-ring" cx="85" cy="85" r="50" fill="none" stroke="${color}" stroke-width="7"/>
+        <circle class="bh-fx-ring" cx="85" cy="85" r="30" fill="none" stroke="${accent}" stroke-width="5" style="animation-delay:0.06s"/>
+      </svg>`;
+    }
+
+    for (let i = 0; i < sparkCount; i++) {
+      const ang = (Math.PI * 2 * i) / sparkCount + (Math.random() - 0.5) * 0.35;
+      const dist = (kind === "ultimate" ? 95 : kind === "heavy" ? 72 : 56) + Math.random() * 26;
+      const sp = document.createElement("span");
+      sp.className = "bh-fx-spark";
+      sp.style.left = "50%";
+      sp.style.top = "50%";
+      sp.style.background = i % 2 === 0 ? color : accent;
+      sp.style.boxShadow = `0 0 8px ${sp.style.background}`;
+      sp.style.setProperty("--dx", `${Math.round(Math.cos(ang) * dist)}px`);
+      sp.style.setProperty("--dy", `${Math.round(Math.sin(ang) * dist)}px`);
+      wrap.appendChild(sp);
+    }
+
+    battleUi.vfx.appendChild(wrap);
+    setTimeout(() => wrap.remove(), 660);
+  }
+
+  function spawnVictoryConfetti() {
+    if (!battleUi) return;
+    const colors = ["#ffe84d", "#ff6b6b", "#5ce1e6", "#7dff8b", "#d08aff", "#fff"];
+    for (let i = 0; i < 28; i++) {
+      const c = document.createElement("span");
+      c.className = "bh-confetti";
+      c.style.left = `${4 + Math.random() * 92}%`;
+      c.style.top = `${-6 - Math.random() * 40}px`;
+      c.style.background = colors[i % colors.length];
+      c.style.animationDelay = `${Math.random() * 0.55}s`;
+      c.style.animationDuration = `${1.45 + Math.random() * 0.9}s`;
+      battleUi.vfx.appendChild(c);
+      setTimeout(() => c.remove(), 2900);
+    }
+  }
+
+  function playLogEntryVfx(entry, battle) {
+    if (!battleUi || !entry || !battle) return;
+    const kind = String(entry.kind || "").toLowerCase();
+    const actorIdx = battle.fighters.findIndex((f) => f.name === entry.actor);
+    const atkIdx = actorIdx >= 0 ? actorIdx : 0;
+    const defIdx = 1 - atkIdx;
+    const dmg = Number(entry.damage) || 0;
+    const heal = Number(entry.healed) || 0;
+    const stApplied = entry.status_applied || "";
+
+    const info = calloutInfoFor(entry);
+    if (info) {
+      const oldCall = battleUi.vfx.querySelector(".bh-callout");
+      if (oldCall) oldCall.remove();
+      const call = document.createElement("div");
+      call.className = `bh-callout ${info.cls}`;
+      call.textContent = info.label;
+      battleUi.vfx.appendChild(call);
+      setTimeout(() => call.remove(), 1250);
+    }
+
+    if (kind === "light" || kind === "heavy" || kind === "tactical" || kind === "ultimate") {
+      playBattleSfx(kind);
+      const atkEl = battleUi.actors[atkIdx];
+      const defEl = battleUi.actors[defIdx];
+      atkEl.classList.remove("lunge-r", "lunge-l");
+      void atkEl.offsetWidth;
+      atkEl.classList.add(atkIdx === 0 ? "lunge-r" : "lunge-l");
+      clearAnimClass(atkEl, atkIdx === 0 ? "lunge-r" : "lunge-l", 460);
+
+      const isSelfShield = kind === "tactical" && String(stApplied).toLowerCase().includes("shield") && dmg <= 0;
+      const fxSide = isSelfShield ? atkIdx : defIdx;
+
+      setTimeout(() => {
+        if (!battleUi) return;
+        spawnBurstFx(fxSide, kind, stApplied);
+        if (dmg > 0) {
+          defEl.classList.remove("hit-recoil");
+          void defEl.offsetWidth;
+          defEl.classList.add("hit-recoil");
+          clearAnimClass(defEl, "hit-recoil", 400);
+          const p = actorCenterPercent(defIdx);
+          spawnPopup(p.x, p.y - 10, `-${fmt(dmg)}${kind === "ultimate" || kind === "heavy" ? "!" : ""}`, kind === "ultimate" ? "ultimate" : kind === "heavy" ? "heavy" : "");
+        }
+        if (heal > 0) {
+          const ap = actorCenterPercent(atkIdx);
+          spawnPopup(ap.x, ap.y - 12, `+${fmt(heal)} HP`, "heal");
+        }
+        if (stApplied) {
+          const sp = actorCenterPercent(isSelfShield ? atkIdx : defIdx);
+          spawnPopup(sp.x, sp.y + 8, `${STATUS_ICONS[stApplied.toLowerCase()] || "✨"} ${String(stApplied).toUpperCase()}!`, "status");
+        }
+        if (kind === "heavy" || kind === "tactical") {
+          battleUi.stage.classList.remove("shake-med", "shake-big");
+          void battleUi.stage.offsetWidth;
+          battleUi.stage.classList.add("shake-med");
+          clearAnimClass(battleUi.stage, "shake-med", 360);
+        } else if (kind === "ultimate") {
+          battleUi.stage.classList.remove("shake-med", "shake-big");
+          void battleUi.stage.offsetWidth;
+          battleUi.stage.classList.add("shake-big");
+          clearAnimClass(battleUi.stage, "shake-big", 580);
+          battleUi.flash.style.background = "radial-gradient(circle, rgba(255,246,190,0.9) 0%, rgba(255,110,20,0.55) 55%, rgba(160,12,12,0.4) 100%)";
+          battleUi.flash.classList.remove("go");
+          void battleUi.flash.offsetWidth;
+          battleUi.flash.classList.add("go");
+        }
+      }, 150);
+    } else if (kind === "recharge") {
+      playBattleSfx("recharge");
+      spawnBurstFx(atkIdx, "recharge", "");
+      const ap = actorCenterPercent(atkIdx);
+      spawnPopup(ap.x, ap.y - 10, "+40 ST", "stamina");
+    } else if (kind === "status") {
+      playBattleSfx("status");
+      const p = actorCenterPercent(atkIdx);
+      if (dmg > 0) {
+        battleUi.actors[atkIdx].classList.remove("hit-recoil");
+        void battleUi.actors[atkIdx].offsetWidth;
+        battleUi.actors[atkIdx].classList.add("hit-recoil");
+        clearAnimClass(battleUi.actors[atkIdx], "hit-recoil", 400);
+        spawnPopup(p.x, p.y - 10, `-${fmt(dmg)}`, "");
+      } else {
+        spawnPopup(p.x, p.y - 10, "STUNNED!", "status");
+      }
+    }
+  }
+
+  function drainBattleQueue(gen) {
+    if (gen !== battleAnimGen || !battleQueue.length) {
+      battleQueuePlaying = false;
+      if (gen === battleAnimGen && curBattle && curBattle.finished) {
+        playBattleSfx("victory");
+        spawnVictoryConfetti();
+      }
+      return;
+    }
+    battleQueuePlaying = true;
+    const item = battleQueue.shift();
+    playLogEntryVfx(item.entry, item.battle);
+    setTimeout(() => drainBattleQueue(gen), battleQueue.length ? 680 : 420);
   }
 
   function stopAutoPlay() {
@@ -3684,6 +4647,7 @@
   }
 
   function toggleAutoPlay() {
+    ensureSfxCtx();
     if (autoPlayOn) {
       stopAutoPlay();
       renderBattleHud();
@@ -3700,7 +4664,52 @@
         return;
       }
       runAutoStepOnce();
-    }, 1350);
+    }, 1600);
+  }
+
+  async function runBattleCmd(cmdText, clearInput) {
+    ensureSfxCtx();
+    if (battleBusy || !curBattle || !cmdText.trim()) return;
+    const turnName = curBattle.turn_name || "";
+    const aiOwned = !!(activeSheet && activeSheet.ai_online && activeSheet.name && activeSheet.name.toLowerCase() === turnName.toLowerCase());
+    stopAutoPlay();
+    battleBusy = true; battleMsg = ""; battleMsgKind = ""; renderBattleHud();
+    try {
+      if (aiOwned && active && talkToken()) {
+        const r = await fetch(pcApi(`/${encodeURIComponent(active.id)}/talk`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${talkToken()}` },
+          body: JSON.stringify({ text: cmdText.trim() }),
+        });
+        if (!r.ok) throw new Error(await r.text());
+        battleMsg = `Sent "${cmdText.trim()}" to ${turnName}'s AI...`;
+        battleMsgKind = "info";
+        if (clearInput && battleUi) battleUi.input.value = "";
+      } else {
+        const turnIdx = curBattle.fighters[0].unit_id === curBattle.turn_unit_id ? 0 : 1;
+        const opp = curBattle.fighters[1 - turnIdx];
+        const res = await fetch(`${battlesUrl()}/${curBattle.id}/command`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            actor: turnName,
+            command: cmdText.trim(),
+            auto_opponent: !!opp.is_npc,
+          }),
+        });
+        if (!res.ok) throw new Error((await res.text()) || "Move failed");
+        const got = await res.json();
+        if (got.battle) curBattle = got.battle;
+        if (clearInput && battleUi) battleUi.input.value = "";
+        if (curBattle.finished) { refreshActive(); renderHud(); }
+      }
+    } catch (e) {
+      battleMsg = String(e.message || e).slice(0, 180);
+      battleMsgKind = /recover|stamina|breath|energy|try light|try a combat/i.test(battleMsg) ? "hint" : "";
+    } finally {
+      battleBusy = false;
+      renderBattleHud();
+    }
   }
 
   function startBattlePoll() {
@@ -3728,193 +4737,153 @@
 
   function openBattle(battle, focus) {
     if (!battle) return;
+    ensureBattleStageDom();
     stopAutoPlay();
+    battleAnimGen += 1;
+    battleQueue = [];
+    battleQueuePlaying = false;
+    battleHelpOpen = false;
+    if (battleUi) {
+      battleUi.helpPop.classList.remove("open");
+      battleUi.vfx.innerHTML = "";
+    }
     curBattle = battle;
+    seenLogBattleId = battle.id;
+    seenLogCount = (battle.log || []).length;
+    prevHpSnapshot = {};
+    prevStSnapshot = {};
+    battle.fighters.forEach((f, idx) => {
+      const hpPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.hp) || 0)) / Math.max(1, Number(f.max_hp) || 100))));
+      prevHpSnapshot[f.unit_id] = hpPct;
+      prevStSnapshot[f.unit_id] = Number(f.stamina) || 0;
+      if (battleUi) {
+        battleUi.hpt[idx].style.transition = "none";
+        battleUi.hpt[idx].style.width = `${hpPct}%`;
+        void battleUi.hpt[idx].offsetWidth;
+        battleUi.hpt[idx].style.transition = "";
+      }
+      requestBattleFace(f.name);
+    });
     battleMsg = "";
     battleMsgKind = "";
-    lastBattleRenderKey = "";
     battleHud.classList.add("open");
-    renderBattleHud(true);
+    renderBattleHud();
     renderHud();
     if (focus) focusBattleArena(battle);
     startBattlePoll();
   }
+
   function closeBattleHud() {
     stopAutoPlay();
+    battleAnimGen += 1;
+    battleQueue = [];
+    battleQueuePlaying = false;
     battleHud.classList.remove("open");
     stopBattlePoll();
     renderHud();
   }
   window.__wbOpenBattle = openBattle;
 
-  function renderFighterCard(f, isTurn, right) {
-    const hpPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.hp) || 0)) / Math.max(1, Number(f.max_hp) || 100))));
-    const stPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.stamina) || 0)) / Math.max(1, Number(f.max_stamina) || 100))));
-    const col = /^#[0-9a-fA-F]{6}$/.test(f.aura_color || "") ? f.aura_color : "#68b4ff";
-    const statuses = (f.statuses || []).map((s) =>
-      `<span class="bh-chip">${STATUS_ICONS[s.kind] || "•"} ${escapeHtml(s.label || s.kind)} ${escapeHtml(s.turns)}</span>`
-    ).join("");
-    return `
-      <div class="bh-f${right ? " r" : ""}${isTurn ? " turn" : ""}">
-        <div class="bh-nm">${isTurn && !right ? `<span class="bh-turn">Turn</span>` : ""}<span>${escapeHtml(f.name)}</span>${isTurn && right ? `<span class="bh-turn">Turn</span>` : ""}</div>
-        <div class="bh-wp" style="color:${col}">${escapeHtml(f.weapon_name || "Unarmed")}</div>
-        <div class="bh-bar hp"><i style="width:${hpPct}%"></i></div>
-        <div class="bh-num">HP ${fmt(f.hp)} / ${fmt(f.max_hp)} &middot; ${escapeHtml(f.race || "")}</div>
-        <div class="bh-bar st"><i style="width:${stPct}%"></i></div>
-        <div class="bh-num">Stamina ${fmt(f.stamina)} / ${fmt(f.max_stamina)}</div>
-        <div class="bh-st">${statuses}</div>
-      </div>`;
-  }
-
-  function renderBattleHud(force) {
+  function renderBattleHud() {
     if (!curBattle) return;
+    ensureBattleStageDom();
     const b = curBattle;
-    const logLen = (b.log || []).length;
-    const turnName = b.turn_name || "";
-    const aiOwned = !!(activeSheet && activeSheet.ai_online && activeSheet.name && activeSheet.name.toLowerCase() === turnName.toLowerCase());
-    const renderKey = JSON.stringify([b.id, b.turn_number, b.finished, logLen, b.turn_unit_id, b.fighters.map((f) => [f.hp, f.stamina, (f.statuses || []).length]), battleBusy, battleMsg, battleMsgKind, autoPlayOn, aiOwned]);
-    if (!force && renderKey === lastBattleRenderKey) return;
-    const prevLogLen = battleHud.__logLen || 0;
-    lastBattleRenderKey = renderKey;
-    battleHud.__logLen = logLen;
-
+    const logsArr = b.log || [];
     const fa = b.fighters[0];
     const fb = b.fighters[1];
-    const logs = (b.log || []).slice(-4).map((e) => `<div>${escapeHtml(e.summary)}</div>`).join("");
-    const prevInp = battleHud.querySelector("#bh-input");
-    const prevInput = prevInp ? prevInp.value : "";
-    const hadFocus = document.activeElement === prevInp;
-    const showTip = !b.finished && (Number(b.turn_number) || 1) <= 2 && !battleMsg;
+    const turnName = b.turn_name || "";
+    const aiOwned = !!(activeSheet && activeSheet.ai_online && activeSheet.name && activeSheet.name.toLowerCase() === turnName.toLowerCase());
 
-    const quickRow = !b.finished
-      ? `<div class="bh-quick" role="group" aria-label="Quick moves">${QUICK_PHRASES.map((q, idx) =>
-          `<button class="bh-q${q.cls ? " " + q.cls : ""}" type="button" data-qidx="${idx}" ${battleBusy ? "disabled" : ""}>${escapeHtml(q.label)}</button>`
-        ).join("")}</div>`
-      : "";
-
-    const footer = b.finished
-      ? `<div class="bh-win">
-          <span><b>${escapeHtml(b.winner_name || "Draw")}</b> wins! &middot; Dmg: ${escapeHtml(fa.name)} ${fmt(fa.total_damage_dealt)} / ${escapeHtml(fb.name)} ${fmt(fb.total_damage_dealt)}${!fa.is_npc || !fb.is_npc ? " &middot; Winner reward: +50 XP, +25 coins" : ""}</span>
-          <span style="display:flex;gap:6px">
-            <button class="bh-btn pri" id="bh-rematch" type="button">Rematch</button>
-            <button class="bh-btn" id="bh-new-match" type="button">New Match</button>
-            <button class="bh-btn" id="bh-done" type="button">Close</button>
-          </span>
-        </div>`
-      : `${showTip ? `<div class="bh-tip">Tip: Tap a quick move above or type anything — Light attacks are free &amp; restore Stamina!</div>` : ""}
-        ${quickRow}
-        <form class="bh-cmd" id="bh-form">
-          <input id="bh-input" maxlength="200" autocomplete="off" placeholder='Or type anything for ${escapeHtml(turnName)} (e.g. "bonk", "big slash", "zap them")' value="${escapeHtml(prevInput)}" />
-          <button class="bh-btn pri" id="bh-send" type="submit" ${battleBusy ? "disabled" : ""}>${aiOwned ? "Send to AI" : "Go!"}</button>
-          <button class="bh-btn${autoPlayOn ? " auto-on" : ""}" id="bh-auto" type="button" ${battleBusy && !autoPlayOn ? "disabled" : ""}>${autoPlayOn ? "⏸ Pause" : "▶ Auto-Fight"}</button>
-          <button class="bh-btn warn" id="bh-flee" type="button" ${battleBusy ? "disabled" : ""}>Forfeit</button>
-        </form>
-        <div class="bh-msg${battleMsgKind ? " " + battleMsgKind : ""}">${escapeHtml(battleMsg)}</div>`;
-
-    battleHud.innerHTML = `
-      <div class="bh-top">
-        <span><b>${escapeHtml(b.venue_name || "Arena")}</b> &middot; Turn ${fmt(b.turn_number || 1)}${b.finished ? " &middot; Finished" : ` &middot; ${escapeHtml(turnName)}'s turn`}</span>
-        <span class="bh-top-r">
-          <button class="bh-link" id="bh-arena" type="button" title="Open Battle Arena to switch fights or pick new fighters">Arena</button>
-          <button class="bh-x" id="bh-close" type="button" aria-label="Close battle">&times;</button>
-        </span>
-      </div>
-      <div class="bh-fighters">
-        ${renderFighterCard(fa, !b.finished && b.turn_unit_id === fa.unit_id, false)}
-        <div class="bh-vs">VS</div>
-        ${renderFighterCard(fb, !b.finished && b.turn_unit_id === fb.unit_id, true)}
-      </div>
-      <div class="bh-log">${logs || "<div>The duel begins!</div>"}</div>
-      ${footer}`;
-
-    if (logLen !== prevLogLen) {
-      const logEl = battleHud.querySelector(".bh-log");
-      if (logEl) logEl.scrollTop = logEl.scrollHeight;
-    }
-    if (hadFocus) {
-      const inp = battleHud.querySelector("#bh-input");
-      if (inp) { inp.focus(); try { inp.setSelectionRange(prevInput.length, prevInput.length); } catch {} }
+    // Queue VFX only for brand-new log entries on the same battle
+    if (seenLogBattleId !== b.id) {
+      seenLogBattleId = b.id;
+      seenLogCount = logsArr.length;
+    } else if (logsArr.length > seenLogCount) {
+      const fresh = logsArr.slice(seenLogCount);
+      seenLogCount = logsArr.length;
+      for (const e of fresh) battleQueue.push({ entry: e, battle: b });
+      if (!battleQueuePlaying) drainBattleQueue(battleAnimGen);
     }
 
-    battleHud.querySelector("#bh-close").addEventListener("click", closeBattleHud);
-    battleHud.querySelector("#bh-arena").addEventListener("click", () => { if (typeof window.__wbOpenArena === "function") window.__wbOpenArena(); });
-    battleHud.querySelector("#bh-done")?.addEventListener("click", closeBattleHud);
-    battleHud.querySelector("#bh-new-match")?.addEventListener("click", () => { if (typeof window.__wbOpenArena === "function") window.__wbOpenArena(); });
-    battleHud.querySelector("#bh-rematch")?.addEventListener("click", async () => {
-      if (battleBusy) return;
-      battleBusy = true; battleMsg = ""; battleMsgKind = ""; renderBattleHud();
-      try {
-        const res = await fetch(battlesUrl(), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fighter_a: fa.name, fighter_b: fb.name }),
-        });
-        if (!res.ok) throw new Error((await res.text()) || "Could not start rematch");
-        const got = await res.json();
-        openBattle(got.battle, true);
-      } catch (e) {
-        battleMsg = String(e.message || e);
-        battleMsgKind = "";
-      } finally {
-        battleBusy = false; renderBattleHud();
-      }
+    // Update topbar & scenic backdrop
+    battleUi.venue.textContent = b.venue_name || "Arena";
+    battleUi.turnPill.textContent = b.finished ? `Finished · ${b.winner_name || "Draw"} wins` : `Turn ${fmt(b.turn_number || 1)} · ${turnName}`;
+    battleUi.stage.className = `bh-stage ${venueThemeClass(b.venue_name)}`;
+    renderTurnOrder(b);
+
+    // Active spotlight beam
+    if (b.finished) {
+      battleUi.spotlight.className = `bh-spotlight ${b.winner_name === fa.name ? "left" : b.winner_name === fb.name ? "right" : ""}`;
+    } else {
+      battleUi.spotlight.className = `bh-spotlight ${b.turn_unit_id === fa.unit_id ? "left" : "right"}`;
+    }
+
+    // Update both fighters in-place (preserves idle bob, HP drain trails & VFX!)
+    b.fighters.forEach((f, idx) => {
+      const aura = safeAura(f.aura_color);
+      const isTurn = !b.finished && b.turn_unit_id === f.unit_id;
+      const isKo = b.finished && b.winner_name && b.winner_name !== f.name;
+      const isWin = b.finished && b.winner_name && b.winner_name === f.name;
+      const sideEl = battleUi.sides[idx];
+      const actorEl = battleUi.actors[idx];
+      const portEl = battleUi.ports[idx];
+
+      sideEl.classList.toggle("turn", isTurn);
+      sideEl.style.setProperty("--aura", aura);
+      sideEl.style.setProperty("--aura-glow", hexToRgba(aura, 0.55));
+      actorEl.classList.toggle("ko", !!isKo);
+      actorEl.classList.toggle("winner", !!isWin);
+      actorEl.classList.toggle("bob", !isKo && !isWin);
+
+      // Status aura classes on portrait
+      const stKinds = (f.statuses || []).map((s) => String(s.kind || "").toLowerCase());
+      portEl.className = `bh-portrait${stKinds.map((k) => ` st-${k}`).join("")}`;
+      paintPortraitEl(portEl, f.name);
+
+      const hpPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.hp) || 0)) / Math.max(1, Number(f.max_hp) || 100))));
+      const stPct = Math.max(0, Math.min(100, Math.round((100 * (Number(f.stamina) || 0)) / Math.max(1, Number(f.max_stamina) || 100))));
+
+      battleUi.names[idx].textContent = f.name || "Fighter";
+      battleUi.wps[idx].textContent = f.weapon_name || "Unarmed";
+      battleUi.hpf[idx].style.width = `${hpPct}%`;
+      battleUi.hpf[idx].className = `bh-hp-fill${hpPct <= 28 ? " low" : hpPct <= 58 ? " mid" : ""}`;
+      battleUi.hpt[idx].style.width = `${hpPct}%`;
+      battleUi.hptxt[idx].textContent = `${fmt(f.hp)} / ${fmt(f.max_hp)} HP`;
+      battleUi.stf[idx].style.width = `${stPct}%`;
+      battleUi.sttxt[idx].textContent = `${fmt(f.stamina)} / ${fmt(f.max_stamina)} ST`;
+
+      battleUi.sts[idx].innerHTML = (f.statuses || []).map((s) => {
+        const k = String(s.kind || "").toLowerCase();
+        return `<span class="bh-st-badge ${escapeHtml(k)}" title="${escapeHtml(s.label || k)} (${escapeHtml(s.turns)} turn${s.turns === 1 ? "" : "s"})">${STATUS_ICONS[k] || "•"}<i>${escapeHtml(s.turns)}</i></span>`;
+      }).join("");
     });
 
-    const runCmd = async (cmdText, clearInput) => {
-      if (battleBusy || !curBattle || !cmdText.trim()) return;
-      stopAutoPlay();
-      battleBusy = true; battleMsg = ""; battleMsgKind = ""; renderBattleHud();
-      try {
-        if (aiOwned && active && talkToken()) {
-          const r = await fetch(pcApi(`/${encodeURIComponent(active.id)}/talk`), {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${talkToken()}` },
-            body: JSON.stringify({ text: cmdText.trim() }),
-          });
-          if (!r.ok) throw new Error(await r.text());
-          battleMsg = `Sent "${cmdText.trim()}" to ${turnName}'s AI...`;
-          battleMsgKind = "info";
-          if (clearInput) { const inp = battleHud.querySelector("#bh-input"); if (inp) inp.value = ""; }
-        } else {
-          const turnIdx = curBattle.fighters[0].unit_id === curBattle.turn_unit_id ? 0 : 1;
-          const opp = curBattle.fighters[1 - turnIdx];
-          const res = await fetch(`${battlesUrl()}/${curBattle.id}/command`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              actor: turnName,
-              command: cmdText.trim(),
-              auto_opponent: !!opp.is_npc,
-            }),
-          });
-          if (!res.ok) throw new Error((await res.text()) || "Move failed");
-          const got = await res.json();
-          if (got.battle) curBattle = got.battle;
-          if (clearInput) { const inp = battleHud.querySelector("#bh-input"); if (inp) inp.value = ""; }
-          if (curBattle.finished) { refreshActive(); renderHud(); }
-        }
-      } catch (e) {
-        battleMsg = String(e.message || e).slice(0, 180);
-        battleMsgKind = /recover|stamina|breath|energy|try light|try a combat/i.test(battleMsg) ? "hint" : "";
-      } finally {
-        battleBusy = false;
-        renderBattleHud();
-      }
-    };
+    // Narration ticker & expandable drawer
+    const lastEntry = logsArr[logsArr.length - 1];
+    battleUi.tickerTxt.textContent = lastEntry ? lastEntry.summary : "The duel begins!";
+    battleUi.logDrawer.innerHTML = logsArr.slice(-6).map((e) => `<div>${escapeHtml(e.summary)}</div>`).join("") || "<div>The duel begins!</div>";
+    battleUi.logDrawer.scrollTop = battleUi.logDrawer.scrollHeight;
 
-    battleHud.querySelectorAll("[data-qidx]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const q = QUICK_PHRASES[Number(btn.getAttribute("data-qidx"))];
-        if (q) runCmd(q.phrase, false);
-      });
-    });
-    battleHud.querySelector("#bh-form")?.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const inp = battleHud.querySelector("#bh-input");
-      if (inp) runCmd(inp.value, true);
-    });
-    battleHud.querySelector("#bh-flee")?.addEventListener("click", () => runCmd("flee", false));
-    battleHud.querySelector("#bh-auto")?.addEventListener("click", toggleAutoPlay);
+    // Bottom command bar vs victory footer (never touches #bh-input value/focus!)
+    if (b.finished) {
+      battleUi.cmdBar.style.display = "none";
+      battleUi.msg.textContent = "";
+      battleUi.win.classList.add("open");
+      battleUi.winTxt.innerHTML = `🏆 <b>${escapeHtml(b.winner_name || "Draw")}</b> wins! &middot; Dmg: ${escapeHtml(fa.name)} ${fmt(fa.total_damage_dealt)} / ${escapeHtml(fb.name)} ${fmt(fb.total_damage_dealt)}${!fa.is_npc || !fb.is_npc ? " &middot; Reward: +50 XP, +25 coins" : ""}`;
+    } else {
+      battleUi.cmdBar.style.display = "flex";
+      battleUi.win.classList.remove("open");
+      battleUi.input.placeholder = `Command ${turnName} (e.g. "light attack", "big slash", "big ultimate")`;
+      battleUi.send.textContent = aiOwned ? "Send to AI" : "GO!";
+      battleUi.send.disabled = battleBusy;
+      battleUi.recharge.disabled = battleBusy;
+      battleUi.flee.disabled = battleBusy;
+      battleUi.auto.disabled = battleBusy && !autoPlayOn;
+      battleUi.auto.textContent = autoPlayOn ? "⏸ Pause" : "▶ Auto";
+      battleUi.auto.classList.toggle("auto-on", autoPlayOn);
+      battleUi.msg.textContent = battleMsg;
+      battleUi.msg.className = `bh-msg${battleMsgKind ? " " + battleMsgKind : ""}`;
+    }
   }
 
   function closeArena() { battlePick.classList.remove("open"); }
