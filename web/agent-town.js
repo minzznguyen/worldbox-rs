@@ -3660,44 +3660,13 @@
     #pc-battle-hud .bh-help-pop ul { margin: 5px 0 0; padding-left: 16px; }
     #pc-battle-hud .bh-help-pop li { margin: 2px 0; }
 
-    /* ── Full-Screen Perspective Battle Field Stage ── */
+    /* ── Full-Screen Painterly 2D Canvas Battle Field Stage ── */
     #pc-battle-hud .bh-stage {
-      --ground-top: #d6b174; --ground-mid: #b3894e; --ground-bot: #78552e;
-      --ring-col: rgba(255, 240, 192, 0.56); --wall-col: #6f6659; --wall-dark: #494138;
-      --grass-col: #568545; --torch-a: #ffe46b; --torch-b: #ff6a1a;
       position: relative; flex: 1 1 auto; min-height: 0;
-      overflow: hidden; user-select: none;
-      background: linear-gradient(180deg, #2b7bb9 0%, #6cbbe8 32%, #cbeeff 54%, #6a6354 55%, var(--ground-top) 60%, var(--ground-bot) 100%); }
-    #pc-battle-hud .bh-stage.theme-coast {
-      --ground-top: #edd29d; --ground-mid: #d3b278; --ground-bot: #9d7f4e;
-      --ring-col: rgba(255, 250, 230, 0.68); --wall-col: #7d6d5a; --wall-dark: #54473a;
-      --grass-col: #5fa06d; --torch-a: #fff2a8; --torch-b: #ff9c2e;
-      background: linear-gradient(180deg, #1b87b8 0%, #5cc4e4 34%, #fbe5b2 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
-    #pc-battle-hud .bh-stage.theme-forest {
-      --ground-top: #8f9e5a; --ground-mid: #6e7d43; --ground-bot: #47522a;
-      --ring-col: rgba(235, 245, 200, 0.52); --wall-col: #5b6352; --wall-dark: #384032;
-      --grass-col: #3f7a3c; --torch-a: #ffeb8a; --torch-b: #ff7e29;
-      background: linear-gradient(180deg, #1d4a3d 0%, #3c7d63 32%, #a6d5a3 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
-    #pc-battle-hud .bh-stage.theme-frost {
-      --ground-top: #d7e6f5; --ground-mid: #adc6e0; --ground-bot: #6d89a8;
-      --ring-col: rgba(255, 255, 255, 0.72); --wall-col: #6c8099; --wall-dark: #425266;
-      --grass-col: #8cb2cf; --torch-a: #c2f4ff; --torch-b: #3ea6ff;
-      background: linear-gradient(180deg, #324f7c 0%, #6d98cc 34%, #d9eefb 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
-    #pc-battle-hud .bh-stage.theme-casino {
-      --ground-top: #4b435c; --ground-mid: #322c40; --ground-bot: #1d1828;
-      --ring-col: rgba(255, 214, 102, 0.68); --wall-col: #3d334c; --wall-dark: #221b2e;
-      --grass-col: #753864; --torch-a: #ffd966; --torch-b: #ff4fa3;
-      background: linear-gradient(180deg, #331942 0%, #7d2c68 32%, #e8865f 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
-    #pc-battle-hud .bh-stage.theme-ghost {
-      --ground-top: #555c6b; --ground-mid: #3d4350; --ground-bot: #22262f;
-      --ring-col: rgba(176, 224, 255, 0.45); --wall-col: #464b57; --wall-dark: #2a2e38;
-      --grass-col: #3f4f4c; --torch-a: #9cf6ff; --torch-b: #3a86ff;
-      background: linear-gradient(180deg, #1a202c 0%, #343c4d 34%, #6d7382 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
-    #pc-battle-hud .bh-stage.theme-sunset {
-      --ground-top: #c98659; --ground-mid: #9c5f3b; --ground-bot: #5c331e;
-      --ring-col: rgba(255, 226, 173, 0.56); --wall-col: #7d523c; --wall-dark: #4d2f20;
-      --grass-col: #787338; --torch-a: #ffe680; --torch-b: #ff5719;
-      background: linear-gradient(180deg, #382c6e 0%, #b5545c 32%, #f5b164 54%, var(--ground-top) 60%, var(--ground-bot) 100%); }
+      overflow: hidden; user-select: none; background: #111622; }
+    #pc-battle-hud .bh-bg-canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      display: block; pointer-events: none; z-index: 1; }
 
     #pc-battle-hud .bh-stage.shake-med { animation: wbShakeMed 0.34s ease; }
     #pc-battle-hud .bh-stage.shake-big { animation: wbShakeBig 0.56s ease; }
@@ -3717,45 +3686,6 @@
       66% { transform: translate(-5px, 3px); }
       82% { transform: translate(3px, -2px); }
     }
-
-    #pc-battle-hud .bh-field-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
-    #pc-battle-hud .bh-torch-flame { transform-box: fill-box; transform-origin: center bottom;
-      animation: wbTorchFlicker 0.62s ease-in-out infinite alternate; }
-    #pc-battle-hud .bh-torch-flame.f2 { animation-delay: -0.21s; animation-duration: 0.74s; }
-    #pc-battle-hud .bh-torch-flame.f3 { animation-delay: -0.44s; animation-duration: 0.55s; }
-    #pc-battle-hud .bh-torch-flame.f4 { animation-delay: -0.11s; animation-duration: 0.68s; }
-    @keyframes wbTorchFlicker {
-      0% { transform: scaleY(0.88) scaleX(1.06) skewX(-2deg); opacity: 0.9; }
-      50% { transform: scaleY(1.12) scaleX(0.92) skewX(3deg); opacity: 1; }
-      100% { transform: scaleY(0.96) scaleX(1.03) skewX(-1deg); opacity: 0.94; }
-    }
-    #pc-battle-hud .bh-banner { transform-box: fill-box; transform-origin: center top;
-      animation: wbBannerSway 2.8s ease-in-out infinite; }
-    #pc-battle-hud .bh-banner.b2 { animation-delay: -1.4s; }
-    @keyframes wbBannerSway {
-      0%,100% { transform: skewX(0deg); }
-      50% { transform: skewX(3.5deg); }
-    }
-
-    #pc-battle-hud .bh-cloud { position: absolute; height: 24px; border-radius: 99px; background: rgba(255,255,255,0.42);
-      filter: blur(1px); pointer-events: none; z-index: 1; animation: wbCloudDrift linear infinite; }
-    #pc-battle-hud .bh-cloud::before, #pc-battle-hud .bh-cloud::after { content: ""; position: absolute; border-radius: 50%; background: inherit; }
-    #pc-battle-hud .bh-cloud.c1 { width: 136px; top: 9%; left: -160px; animation-duration: 46s; }
-    #pc-battle-hud .bh-cloud.c1::before { width: 56px; height: 48px; top: -20px; left: 20px; }
-    #pc-battle-hud .bh-cloud.c1::after { width: 40px; height: 34px; top: -14px; left: 70px; }
-    #pc-battle-hud .bh-cloud.c2 { width: 104px; top: 20%; left: -130px; opacity: 0.7; animation-duration: 60s; animation-delay: -22s; }
-    #pc-battle-hud .bh-cloud.c2::before { width: 44px; height: 36px; top: -16px; left: 16px; }
-    #pc-battle-hud .bh-cloud.c2::after { width: 30px; height: 26px; top: -9px; left: 52px; }
-    #pc-battle-hud .bh-cloud.c3 { width: 118px; top: 30%; left: -140px; opacity: 0.45; animation-duration: 68s; animation-delay: -44s; }
-    #pc-battle-hud .bh-cloud.c3::before { width: 46px; height: 40px; top: -17px; left: 22px; }
-    #pc-battle-hud .bh-cloud.c3::after { width: 34px; height: 28px; top: -10px; left: 60px; }
-    @keyframes wbCloudDrift { from { transform: translateX(0); } to { transform: translateX(120vw); } }
-
-    #pc-battle-hud .bh-motes { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
-    #pc-battle-hud .bh-mote { position: absolute; width: 4px; height: 4px; border-radius: 50%;
-      background: rgba(255, 224, 130, 0.85); box-shadow: 0 0 8px rgba(255, 160, 60, 0.95);
-      animation: wbMoteFloat ease-in-out infinite; }
-    @keyframes wbMoteFloat { 0%,100% { transform: translateY(0) scale(0.75); opacity: 0.2; } 50% { transform: translateY(-34px) scale(1.2); opacity: 0.92; } }
 
     #pc-battle-hud .bh-spotlight { position: absolute; top: -8%; width: 42%; height: 115%; pointer-events: none; z-index: 2;
       opacity: 0; transition: left 0.45s cubic-bezier(.22,.68,0,1.2), opacity 0.3s ease;
@@ -4146,6 +4076,8 @@
   let prevHpSnapshot = {};
   let prevStSnapshot = {};
   let battleUi = null;
+  let battleSceneCtrl = null;
+  let battleSceneOverride = null;
 
   const STATUS_ICONS = { burn: "🔥", stun: "⚡", shield: "🛡️", bleed: "🩸", weaken: "⬇️" };
   const battlesUrl = () => `${apiBase}/api/worlds/${encodeURIComponent(window.__wbCurrentServerId || getCurrentServerId() || "")}/battles`;
@@ -4333,6 +4265,7 @@
           </div>
           <div class="bh-order" id="bh-order" aria-label="Turn order"></div>
           <div class="bh-ctrl">
+            <button class="bh-ico" id="bh-scene-btn" type="button" title="Switch Battle Field scenery" aria-label="Switch Battle Field scenery">🏞️</button>
             <button class="bh-ico" id="bh-mute" type="button" title="Toggle battle sound" aria-label="Toggle sound">🔊</button>
             <button class="bh-ico help" id="bh-help" type="button" title="How to fight" aria-label="How to fight">?</button>
             <button class="bh-ico" id="bh-arena" type="button" title="Switch match / Arena" aria-label="Battle Arena">${ICON_SWORDS}</button>
@@ -4350,168 +4283,7 @@
         </div>
 
         <div class="bh-stage" id="bh-stage">
-          <svg class="bh-field-svg" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-            <defs>
-              <radialGradient id="wbSunGlow" cx="50%" cy="18%" r="44%">
-                <stop offset="0%" stop-color="#fff8d6" stop-opacity="0.78"/>
-                <stop offset="100%" stop-color="#fff8d6" stop-opacity="0"/>
-              </radialGradient>
-              <linearGradient id="wbArenaFloor" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="var(--ground-top, #d6b174)"/>
-                <stop offset="52%" stop-color="var(--ground-mid, #b3894e)"/>
-                <stop offset="100%" stop-color="var(--ground-bot, #78552e)"/>
-              </linearGradient>
-              <radialGradient id="wbFloorLight" cx="50%" cy="56%" r="52%">
-                <stop offset="0%" stop-color="rgba(255,248,220,0.22)"/>
-                <stop offset="100%" stop-color="rgba(0,0,0,0.34)"/>
-              </radialGradient>
-              <radialGradient id="wbTorchHalo" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="var(--torch-a, #ffe46b)" stop-opacity="0.7"/>
-                <stop offset="45%" stop-color="var(--torch-b, #ff6a1a)" stop-opacity="0.28"/>
-                <stop offset="100%" stop-color="var(--torch-b, #ff6a1a)" stop-opacity="0"/>
-              </radialGradient>
-            </defs>
-
-            <!-- Sky glow & distant mountain peaks -->
-            <rect width="1280" height="410" fill="url(#wbSunGlow)"/>
-            <path d="M0,332 L120,210 L248,282 L390,178 L545,274 L650,208 L770,278 L935,172 L1115,264 L1280,204 L1280,350 L0,350 Z" fill="rgba(22,38,62,0.22)"/>
-            <path d="M0,348 L190,260 L345,316 L510,236 L685,308 L875,232 L1065,304 L1280,248 L1280,362 L0,362 Z" fill="rgba(16,28,48,0.3)"/>
-
-            <!-- Pine / woodland silhouette beyond arena wall -->
-            <g fill="var(--grass-col, #568545)" opacity="0.62">
-              <polygon points="35,346 58,282 81,346"/>
-              <polygon points="72,346 92,294 112,346"/>
-              <polygon points="196,346 218,286 240,346"/>
-              <polygon points="234,346 254,300 274,346"/>
-              <polygon points="300,346 320,288 340,346"/>
-              <polygon points="480,346 502,292 524,346"/>
-              <polygon points="520,346 538,304 556,346"/>
-              <polygon points="726,346 746,296 766,346"/>
-              <polygon points="762,346 786,282 810,346"/>
-              <polygon points="940,346 962,290 984,346"/>
-              <polygon points="1032,346 1054,284 1076,346"/>
-              <polygon points="1186,346 1210,278 1234,346"/>
-              <polygon points="1224,346 1246,296 1268,346"/>
-            </g>
-
-            <!-- Curved Stone Arena Perimeter Wall -->
-            <path d="M0,336 Q640,308 1280,336 L1280,404 L0,404 Z" fill="var(--wall-col, #6f6659)"/>
-            <path d="M0,336 Q640,308 1280,336 L1280,346 Q640,318 0,346 Z" fill="rgba(255,244,218,0.28)"/>
-            <path d="M0,390 Q640,378 1280,390 L1280,408 L0,408 Z" fill="var(--wall-dark, #494138)"/>
-            <!-- Masonry courses -->
-            <g stroke="rgba(0,0,0,0.22)" stroke-width="2">
-              <path d="M0,362 Q640,338 1280,362"/>
-              <path d="M0,382 Q640,362 1280,382"/>
-              <line x1="90" y1="336" x2="90" y2="362"/><line x1="210" y1="332" x2="210" y2="360"/>
-              <line x1="330" y1="326" x2="330" y2="356"/><line x1="470" y1="320" x2="470" y2="352"/>
-              <line x1="640" y1="316" x2="640" y2="348"/><line x1="810" y1="320" x2="810" y2="352"/>
-              <line x1="950" y1="326" x2="950" y2="356"/><line x1="1070" y1="332" x2="1070" y2="360"/>
-              <line x1="1190" y1="336" x2="1190" y2="362"/>
-            </g>
-            <!-- Arched alcoves & wooden spectator rail -->
-            <g fill="rgba(20,16,14,0.42)">
-              <path d="M262,390 L262,356 Q286,336 310,356 L310,390 Z"/>
-              <path d="M518,386 L518,350 Q542,330 566,350 L566,386 Z"/>
-              <path d="M714,386 L714,350 Q738,330 762,350 L762,386 Z"/>
-              <path d="M970,390 L970,356 Q994,336 1018,356 L1018,390 Z"/>
-            </g>
-            <path d="M0,334 Q640,306 1280,334" stroke="#423020" stroke-width="5" fill="none" opacity="0.65"/>
-
-            <!-- Waving Arena Pennant Banners -->
-            <g class="bh-banner">
-              <line x1="68" y1="264" x2="68" y2="394" stroke="#3c2a1e" stroke-width="5"/>
-              <polygon points="68,266 118,280 68,296" fill="#c8372d"/>
-              <polygon points="68,274 102,280 68,288" fill="#f5ca5c" opacity="0.72"/>
-            </g>
-            <g class="bh-banner b2">
-              <line x1="1212" y1="264" x2="1212" y2="394" stroke="#3c2a1e" stroke-width="5"/>
-              <polygon points="1212,266 1162,280 1212,296" fill="#2c6eb8"/>
-              <polygon points="1212,274 1178,280 1212,288" fill="#d9e8ff" opacity="0.72"/>
-            </g>
-            <g class="bh-banner b2">
-              <line x1="640" y1="242" x2="640" y2="378" stroke="#3c2a1e" stroke-width="4"/>
-              <polygon points="640,244 684,256 640,268" fill="#d49e2a"/>
-            </g>
-
-            <!-- 4 Stone Torch Pillars with animated fire -->
-            <g>
-              <!-- Pillar 1 (x=150) -->
-              <rect x="134" y="316" width="32" height="92" rx="3" fill="var(--wall-col, #6f6659)" stroke="rgba(0,0,0,0.35)" stroke-width="2"/>
-              <rect x="128" y="308" width="44" height="10" rx="2" fill="var(--wall-dark, #494138)"/>
-              <circle cx="150" cy="292" r="46" fill="url(#wbTorchHalo)"/>
-              <path d="M138,308 L162,308 L158,318 L142,318 Z" fill="#2b2624"/>
-              <path class="bh-torch-flame" d="M150,276 Q162,294 156,308 L144,308 Q138,294 150,276 Z" fill="var(--torch-b, #ff6a1a)"/>
-              <path class="bh-torch-flame f2" d="M150,285 Q156,296 153,306 L147,306 Q144,296 150,285 Z" fill="var(--torch-a, #ffe46b)"/>
-              <!-- Pillar 2 (x=410) -->
-              <rect x="396" y="310" width="28" height="84" rx="3" fill="var(--wall-col, #6f6659)" stroke="rgba(0,0,0,0.35)" stroke-width="2"/>
-              <rect x="391" y="302" width="38" height="10" rx="2" fill="var(--wall-dark, #494138)"/>
-              <circle cx="410" cy="288" r="42" fill="url(#wbTorchHalo)"/>
-              <path d="M399,302 L421,302 L417,312 L403,312 Z" fill="#2b2624"/>
-              <path class="bh-torch-flame f3" d="M410,272 Q421,288 415,302 L405,302 Q399,288 410,272 Z" fill="var(--torch-b, #ff6a1a)"/>
-              <path class="bh-torch-flame" d="M410,281 Q416,291 413,300 L407,300 Q404,291 410,281 Z" fill="var(--torch-a, #ffe46b)"/>
-              <!-- Pillar 3 (x=870) -->
-              <rect x="856" y="310" width="28" height="84" rx="3" fill="var(--wall-col, #6f6659)" stroke="rgba(0,0,0,0.35)" stroke-width="2"/>
-              <rect x="851" y="302" width="38" height="10" rx="2" fill="var(--wall-dark, #494138)"/>
-              <circle cx="870" cy="288" r="42" fill="url(#wbTorchHalo)"/>
-              <path d="M859,302 L881,302 L877,312 L863,312 Z" fill="#2b2624"/>
-              <path class="bh-torch-flame f4" d="M870,272 Q881,288 875,302 L865,302 Q859,288 870,272 Z" fill="var(--torch-b, #ff6a1a)"/>
-              <path class="bh-torch-flame f2" d="M870,281 Q876,291 873,300 L867,300 Q864,291 870,281 Z" fill="var(--torch-a, #ffe46b)"/>
-              <!-- Pillar 4 (x=1130) -->
-              <rect x="1114" y="316" width="32" height="92" rx="3" fill="var(--wall-col, #6f6659)" stroke="rgba(0,0,0,0.35)" stroke-width="2"/>
-              <rect x="1108" y="308" width="44" height="10" rx="2" fill="var(--wall-dark, #494138)"/>
-              <circle cx="1130" cy="292" r="46" fill="url(#wbTorchHalo)"/>
-              <path d="M1118,308 L1142,308 L1138,318 L1122,318 Z" fill="#2b2624"/>
-              <path class="bh-torch-flame f2" d="M1130,276 Q1142,294 1136,308 L1124,308 Q1118,294 1130,276 Z" fill="var(--torch-b, #ff6a1a)"/>
-              <path class="bh-torch-flame f3" d="M1130,285 Q1136,296 1133,306 L1127,306 Q1124,296 1130,285 Z" fill="var(--torch-a, #ffe46b)"/>
-            </g>
-
-            <!-- Full Perspective Battle Field Ground -->
-            <rect x="0" y="394" width="1280" height="326" fill="url(#wbArenaFloor)"/>
-            <rect x="0" y="394" width="1280" height="326" fill="url(#wbFloorLight)"/>
-            <!-- Grass & rubble trim along perimeter wall base -->
-            <g fill="var(--grass-col, #568545)">
-              <path d="M0,406 Q28,390 54,406 Q80,394 108,408 L108,414 L0,414 Z"/>
-              <path d="M196,406 Q226,392 258,406 Q284,394 316,408 L316,412 L196,412 Z"/>
-              <path d="M960,406 Q990,392 1022,406 Q1048,394 1082,408 L1082,412 L960,412 Z"/>
-              <path d="M1168,406 Q1204,390 1240,406 Q1260,394 1280,404 L1280,414 L1168,414 Z"/>
-            </g>
-
-            <!-- Inscribed Perspective Duel Arena Circle -->
-            <ellipse cx="640" cy="540" rx="458" ry="118" fill="rgba(255,244,210,0.08)" stroke="var(--ring-col, rgba(255,240,192,0.56))" stroke-width="6"/>
-            <ellipse cx="640" cy="540" rx="420" ry="102" fill="none" stroke="rgba(0,0,0,0.22)" stroke-width="3" stroke-dasharray="18 12"/>
-            <ellipse cx="640" cy="540" rx="112" ry="30" fill="none" stroke="var(--ring-col, rgba(255,240,192,0.5))" stroke-width="4"/>
-            <line x1="640" y1="422" x2="640" y2="658" stroke="var(--ring-col, rgba(255,240,192,0.44))" stroke-width="4" stroke-dasharray="14 10"/>
-            <!-- Subtle crossed-swords crest painted on the center dirt -->
-            <g stroke="var(--ring-col, rgba(255,240,192,0.34))" stroke-width="5" stroke-linecap="round" opacity="0.72">
-              <line x1="612" y1="528" x2="668" y2="552"/>
-              <line x1="668" y1="528" x2="612" y2="552"/>
-            </g>
-
-            <!-- Scattered stones / dirt scuff marks for grounded depth -->
-            <g fill="rgba(0,0,0,0.18)">
-              <ellipse cx="148" cy="510" rx="16" ry="5"/>
-              <ellipse cx="212" cy="602" rx="22" ry="6"/>
-              <ellipse cx="384" cy="466" rx="14" ry="4"/>
-              <ellipse cx="486" cy="628" rx="19" ry="5"/>
-              <ellipse cx="792" cy="468" rx="16" ry="4"/>
-              <ellipse cx="904" cy="622" rx="21" ry="6"/>
-              <ellipse cx="1090" cy="524" rx="18" ry="5"/>
-              <ellipse cx="1146" cy="598" rx="14" ry="4"/>
-            </g>
-            <!-- Soft foreground corner framing -->
-            <path d="M0,620 L118,684 L0,720 Z" fill="rgba(22,16,12,0.38)"/>
-            <path d="M1280,618 L1162,684 L1280,720 Z" fill="rgba(22,16,12,0.38)"/>
-          </svg>
-          <div class="bh-cloud c1"></div>
-          <div class="bh-cloud c2"></div>
-          <div class="bh-cloud c3"></div>
-          <div class="bh-motes">
-            <span class="bh-mote" style="left:12%;top:36%;animation-duration:4.1s"></span>
-            <span class="bh-mote" style="left:32%;top:28%;animation-duration:5.2s;animation-delay:-1.2s"></span>
-            <span class="bh-mote" style="left:50%;top:32%;animation-duration:4.7s;animation-delay:-2.1s"></span>
-            <span class="bh-mote" style="left:68%;top:26%;animation-duration:3.8s;animation-delay:-0.7s"></span>
-            <span class="bh-mote" style="left:86%;top:38%;animation-duration:4.9s;animation-delay:-1.8s"></span>
-          </div>
+          <canvas class="bh-bg-canvas" id="bh-bg-canvas" aria-hidden="true"></canvas>
           <div class="bh-spotlight" id="bh-spotlight"></div>
           <div class="bh-center-vs">VS</div>
 
@@ -4608,12 +4380,14 @@
       venue: battleHud.querySelector("#bh-venue"),
       turnPill: battleHud.querySelector("#bh-turn-pill"),
       order: battleHud.querySelector("#bh-order"),
+      sceneBtn: battleHud.querySelector("#bh-scene-btn"),
       mute: battleHud.querySelector("#bh-mute"),
       help: battleHud.querySelector("#bh-help"),
       helpPop: battleHud.querySelector("#bh-help-pop"),
       arena: battleHud.querySelector("#bh-arena"),
       leave: battleHud.querySelector("#bh-leave"),
       stage: battleHud.querySelector("#bh-stage"),
+      bgCanvas: battleHud.querySelector("#bh-bg-canvas"),
       spotlight: battleHud.querySelector("#bh-spotlight"),
       flash: battleHud.querySelector("#bh-flash"),
       vfx: battleHud.querySelector("#bh-vfx"),
@@ -4646,11 +4420,38 @@
       done: battleHud.querySelector("#bh-done"),
     };
 
+    battleSceneCtrl = (window.WorldBoxBattleScenes && battleUi.bgCanvas)
+      ? window.WorldBoxBattleScenes.mount(battleUi.bgCanvas)
+      : null;
+
     const syncMuteBtn = () => {
       battleUi.mute.textContent = battleSfxMuted ? "🔇" : "🔊";
       battleUi.mute.title = battleSfxMuted ? "Unmute battle sound" : "Mute battle sound";
     };
     syncMuteBtn();
+
+    if (battleUi.sceneBtn) {
+      battleUi.sceneBtn.addEventListener("click", () => {
+        const api = window.WorldBoxBattleScenes;
+        if (!api || !battleSceneCtrl) return;
+        const themes = api.THEMES || [];
+        if (!themes.length) return;
+        const curId = battleSceneCtrl.getTheme();
+        const idx = themes.findIndex((t) => t.id === curId);
+        const next = themes[(idx + 1) % themes.length];
+        battleSceneOverride = next.id;
+        battleSceneCtrl.setTheme(next.id);
+        battleUi.sceneBtn.title = `Scenery: ${next.label} (click to switch)`;
+        if (curBattle) {
+          battleUi.venue.textContent = `${next.label} · ${curBattle.venue_name || "Arena"}`;
+        }
+      });
+    }
+    window.addEventListener("resize", () => {
+      if (battleSceneCtrl && battleHud.classList.contains("open")) {
+        battleSceneCtrl.resize();
+      }
+    });
 
     battleUi.mute.addEventListener("click", () => {
       battleSfxMuted = !battleSfxMuted;
@@ -5217,6 +5018,9 @@
       battleUi.helpPop.classList.remove("open");
       battleUi.vfx.innerHTML = "";
     }
+    if (!curBattle || curBattle.id !== battle.id) {
+      battleSceneOverride = null;
+    }
     curBattle = battle;
     seenLogBattleId = battle.id;
     seenLogCount = (battle.log || []).length;
@@ -5248,6 +5052,11 @@
       const fb = battle.fighters && battle.fighters[1];
       if (fa && fb) document.title = `⚔️ ${fa.name} vs ${fb.name} — WorldBox`;
       battleHud.classList.add("open");
+      if (battleSceneCtrl && window.WorldBoxBattleScenes) {
+        const themeId = battleSceneOverride || window.WorldBoxBattleScenes.themeForVenue(battle.venue_name, battle.id);
+        battleSceneCtrl.setTheme(themeId);
+        battleSceneCtrl.start();
+      }
       renderBattleHud();
       renderHud();
       if (focus) focusBattleArena(battle);
@@ -5279,12 +5088,14 @@
       if (prevDocTitle) document.title = prevDocTitle;
     }
     if (!battleHud.classList.contains("open")) {
+      if (battleSceneCtrl) battleSceneCtrl.stop();
       renderHud();
       return;
     }
     battleHud.classList.add("leaving");
     setTimeout(() => {
       if (gen !== battleAnimGen) return;
+      if (battleSceneCtrl) battleSceneCtrl.stop();
       battleHud.classList.remove("open", "leaving");
       renderHud();
     }, 220);
@@ -5313,9 +5124,15 @@
     }
 
     // Update topbar & scenic battlefield
-    battleUi.venue.textContent = `Battle Field · ${b.venue_name || "Arena"}`;
+    let sceneLabel = "Battle Field";
+    if (window.WorldBoxBattleScenes && battleSceneCtrl) {
+      const themeId = battleSceneOverride || window.WorldBoxBattleScenes.themeForVenue(b.venue_name, b.id);
+      if (battleSceneCtrl.getTheme() !== themeId) battleSceneCtrl.setTheme(themeId);
+      sceneLabel = window.WorldBoxBattleScenes.labelForTheme(themeId);
+      if (battleUi.sceneBtn) battleUi.sceneBtn.title = `Scenery: ${sceneLabel} (click to switch)`;
+    }
+    battleUi.venue.textContent = `${sceneLabel} · ${b.venue_name || "Arena"}`;
     battleUi.turnPill.textContent = b.finished ? `Finished · ${b.winner_name || "Draw"} wins` : `Turn ${fmt(b.turn_number || 1)} · ${turnName}`;
-    battleUi.stage.className = `bh-stage ${venueThemeClass(b.venue_name)}`;
     renderTurnOrder(b);
 
     // Active spotlight beam
