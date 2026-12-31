@@ -257,10 +257,13 @@ fn detect_theme(name: &str) -> WeaponTheme {
     }
 }
 
-fn build_four_abilities(name: &str, rarity: ItemRarity, seed: u64) -> [WeaponAbility; 4] {
+fn build_four_abilities(name: &str, rarity: ItemRarity, _seed: u64) -> [WeaponAbility; 4] {
     let mul = rarity_multiplier(rarity);
     let theme = detect_theme(name);
-    let variant = (seed % 2) as usize;
+    // Derive variant from the weapon name so abilities remain identical across
+    // inventory, auction, storage locker, house chest, and snapshot roundtrips.
+    let name_hash = name.bytes().fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b.to_ascii_lowercase() as u64));
+    let variant = (name_hash % 2) as usize;
 
     let (
         light_names,

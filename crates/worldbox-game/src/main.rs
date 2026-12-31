@@ -6,19 +6,29 @@ mod coast;
 mod coast_life;
 mod critters;
 mod dragons;
+mod ghost;
 mod input;
+mod inspect;
 mod local;
+mod lots;
+mod names;
 mod camp;
 mod camp_left;
 mod summer_camp;
+mod cars;
 mod casino;
 mod ski;
 mod nephilim;
 mod night;
 mod persist;
+mod pets;
 mod pixel_art;
 mod quest;
 mod render;
+mod smoke;
+mod music;
+mod walls;
+mod strangers;
 mod sprites;
 mod ui;
 
@@ -94,22 +104,24 @@ pub struct SandboxRes {
     pub seed_counter: u64,
     pub paint_cooldown: f32,
     pub show_top_bar: bool,
+    /// The page is showing the World Chat (and so what's being said is shown over their heads).
     pub show_chat: bool,
     pub show_inspector: bool,
+    /// Whoever the character being played hasn't met yet.
+    pub strangers: strangers::Strangers,
     pub show_dock: bool,
-    pub pointer_over_chat: bool,
-    /// The press or tap going on now started on the inspector, so it's not for the map behind it.
-    pub press_on_inspector: bool,
     /// The inspector was open until this very click, which was off it.
     pub inspector_clicked_off: bool,
-    pub chat_minimized: bool,
-    pub chat_enlarged: bool,
+    /// Where whoever's being played was last sent by a click, and when that was (seconds).
+    pub sent_to: Option<(Vec2, f32)>,
     pub pan_mode: bool,
     pub zoom_scale: f32,
     pub pending_camera_focus: bool,
     pub pending_camera_cmd: Option<CameraCommand>,
     pub pending_focus_unit: Option<String>,
-    /// Point the camera here (world units), for the page's quest Find button.
+    /// Somebody the camera's locked onto: it goes along with them whenever they move.
+    pub lock: Option<input::Lock>,
+    /// Point the camera here (world units), to somebody in a room.
     pub pending_focus_tile: Option<Vec2>,
     /// After taking a way off the map: where to meet you in the other world (`"<area>|town"` or
     /// `"<area>|area"`), when it was asked for and when the other world first showed (seconds),
@@ -125,6 +137,12 @@ pub struct SandboxRes {
 }
 
 impl SandboxRes {
+    /// Nobody's picked out any more, and the yellow ring goes from round them.
+    pub fn let_go(&mut self) {
+        self.selected_unit = None;
+        self.selected_dragon = None;
+    }
+
     #[inline]
     pub fn mark_terrain_dirty(&mut self) {
         self.terrain_revision = self.terrain_revision.wrapping_add(1);
@@ -156,17 +174,16 @@ impl Default for SandboxRes {
             show_top_bar: false,
             show_chat: true,
             show_inspector: false,
+            strangers: Default::default(),
             show_dock: false,
-            pointer_over_chat: false,
-            press_on_inspector: false,
             inspector_clicked_off: false,
-            chat_minimized: false,
-            chat_enlarged: false,
+            sent_to: None,
             pan_mode: false,
             zoom_scale: 0.58,
             pending_camera_focus: true,
             pending_camera_cmd: None,
             pending_focus_unit: None,
+            lock: None,
             pending_focus_tile: None,
             pending_arrival: None,
             left_drag_origin: None,
@@ -198,8 +215,15 @@ fn main() {
         )
         .init_resource::<SandboxRes>()
         .init_resource::<coast::CoastScene>()
-        .init_resource::<barroom::BarRoom>()
+        .init_resource::<cars::Cars>()
+        .init_resource::<pets::Pets>()
+        .init_resource::<smoke::Smoke>()
+        .init_resource::<music::Music>()
+        .init_resource::<walls::Walls>()
+        .init_resource::<lots::Lots>()
+        .init_resource::<lots::Signs>()
         .init_resource::<summer_camp::SummerScene>()
+        .init_resource::<ghost::GhostScene>()
         .init_resource::<chat::ChatRes>()
         .init_resource::<night::NightSky>()
         .init_resource::<persist::PersistRes>()
@@ -213,7 +237,6 @@ fn main() {
         .init_resource::<ambient::DustTracker>()
         .init_resource::<ambient::BuildingAmbiencePool>()
         .init_resource::<ambient::IndoorAmbiencePool>()
-        .init_resource::<ui::InventoryUiRes>()
         .init_resource::<input::TouchInputState>()
         .add_systems(
             Startup,
@@ -227,7 +250,6 @@ fn main() {
                 dragons::setup_dragon_sprites,
                 ui::setup_ui,
                 chat::spawn_floating_bubble,
-                quest::setup_quest_marker,
                 critters::setup_critters,
                 nephilim::setup_nephilim,
                 night::setup_night,
@@ -240,7 +262,6 @@ fn main() {
                 (
                     input::sync_touch_input,
                     ui::handle_ui_buttons,
-                    ui::scroll_world_chat,
                     chat::poll_world_theme,
                     persist::poll_authoritative_frame,
                     persist::poll_world_restore,
@@ -253,7 +274,7 @@ fn main() {
                     local::local_step,
                     local::local_publish,
                     persist::drive_world_autosave,
-                    chat::drive_civilian_chat,
+                    (input::keep_to_where_they_are, strangers::see_who_is_known, chat::drive_civilian_chat).chain(),
                 )
                     .chain(),
                 (
@@ -267,7 +288,7 @@ fn main() {
                     buildings::sync_expanded_interior,
                     ambient::sync_indoor_ambience,
                     buildings::sync_world_items,
-                    sprites::sync_unit_sprites,
+                    (sprites::sync_unit_sprites, cars::sync_cars, pets::sync_pets, smoke::sync_smoke, music::sync_music, walls::sync_walls, buildings::show_padlocks, names::fit_names).chain(),
                     ambient::animate_world_ambience,
                     buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,
@@ -276,7 +297,8 @@ fn main() {
                     (
                         nephilim::sync_crater,
                         camp::sync_camp,
-                        barroom::sync_barroom,
+                        lots::sync_lots,
+                        lots::sync_signs,
                         casino::sync_casino,
                         ski::sync_ski,
                         ski::paint_mountain,
@@ -284,6 +306,7 @@ fn main() {
                         coast::paint_coast,
                         summer_camp::sync_summer,
                         summer_camp::paint_summer,
+                        ghost::sync_ghost,
                     )
                         .chain(),
                     (
@@ -294,19 +317,19 @@ fn main() {
                         coast::move_the_sea,
                         coast_life::live_on_the_coast,
                         summer_camp::stir_the_camp,
+                        ghost::stir_ghost,
                         night::fall_of_night,
                     )
                         .chain(),
                     render::draw_effects_and_gizmos,
-                    quest::sync_quest_marker,
+                    quest::sync_quest_signs,
                 )
                     .chain(),
                 (
                     chat::position_floating_bubble,
                     ui::sync_hud,
-                    ui::build_world_chat,
-                    ui::layout_world_chat,
-                    ui::sync_minecraft_inventory,
+                    ui::send_world_chat,
+                    inspect::sync_inspector,
                     ui::sync_zoom_label,
                 )
                     .chain(),

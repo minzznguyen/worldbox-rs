@@ -4,11 +4,10 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use worldbox_core::WORLD_H;
 
 use crate::buildings::{
     active_expanded_home, custom_structure_world_bounds, expanded_room_size, is_home_open,
-    TreeSway, INTERIOR_ROOM_Z,
+    TreeSway, INTERIOR_LIGHT_Z,
 };
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::sprites::UnitVisualPool;
@@ -1011,13 +1010,14 @@ pub fn sync_building_ambience(
     for cs in &world.custom_structures {
         let is_open = !cs.interior_art.is_empty() && is_home_open(&sandbox, cs.x, cs.y);
         let (center, size) = custom_structure_world_bounds(cs, false);
-        let z_base = 1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5 + 0.04;
+        // (Just in front of the building itself, and behind whoever's in front of that.)
+        let z_base = crate::buildings::building_depth(cs) + 0.0002;
 
         let entries = pool.map.entry(cs.id).or_insert_with(|| {
             // Nobody keeps a lamp lit or a fire going in the places that are abandoned, and the others
             // with a scene of their own have their lights in it.
             let own = crate::buildings::has_a_scene(&cs.creator);
-            let specs = if own { Vec::new() } else { effects_for_building(&cs.name, !cs.interior_art.is_empty()) };
+            let specs = if own { Vec::new() } else { effects_for_building(cs.rooms(), !cs.interior_art.is_empty()) };
             specs
                 .into_iter()
                 .map(|kind| {
@@ -1086,7 +1086,7 @@ pub fn sync_building_ambience(
                     };
                     if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
                         tf.translation =
-                            Vec3::new(origin_x + drift_x, origin_y + rise_y, z_base + 0.08);
+                            Vec3::new(origin_x + drift_x, origin_y + rise_y, z_base + 0.0008);
                         tf.scale = Vec3::splat(0.50 + cycle * 1.05);
                     }
                     if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
@@ -1106,7 +1106,7 @@ pub fn sync_building_ambience(
                         tf.translation = Vec3::new(
                             center.x + off_x * size.x,
                             center.y + off_y * size.y,
-                            z_base + 0.02,
+                            z_base + 0.0002,
                         );
                         tf.scale = Vec3::splat(0.94 + pulse * 0.10);
                     }
@@ -1122,7 +1122,7 @@ pub fn sync_building_ambience(
                         tf.translation = Vec3::new(
                             center.x + off_x * size.x,
                             center.y + off_y * size.y,
-                            z_base + 0.03,
+                            z_base + 0.0003,
                         );
                         tf.scale = Vec3::splat(0.96 + pulse * 0.10);
                     }
@@ -1153,7 +1153,7 @@ pub fn sync_building_ambience(
                         let sweep_y = center.y + off_y * size.y;
                         let h = (height_frac * size.y).max(4.5);
                         if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
-                            tf.translation = Vec3::new(sweep_x, sweep_y, z_base + 0.05);
+                            tf.translation = Vec3::new(sweep_x, sweep_y, z_base + 0.0005);
                         }
                         if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
                             sp.custom_size = Some(Vec2::new(h * 1.15, h));
@@ -1170,7 +1170,7 @@ pub fn sync_building_ambience(
                         tf.translation = Vec3::new(
                             center.x + fx * size.x,
                             center.y + fy * size.y,
-                            z_base + 0.06,
+                            z_base + 0.0006,
                         );
                     }
                     if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
@@ -1368,7 +1368,7 @@ pub fn sync_indoor_ambience(
                         color: Color::srgba(1.0, 1.0, 1.0, 0.0),
                         ..default()
                     },
-                    Transform::from_xyz(0.0, 0.0, INTERIOR_ROOM_Z + 0.08),
+                    Transform::from_xyz(0.0, 0.0, INTERIOR_LIGHT_Z),
                     Visibility::Inherited,
                 ))
                 .id();
@@ -1401,7 +1401,7 @@ pub fn sync_indoor_ambience(
                     + 0.20 * (t * 2.8 + phase).sin()
                     + 0.12 * (t * 7.6 + phase * 1.7).sin();
                 if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
-                    tf.translation = Vec3::new(wx, wy, INTERIOR_ROOM_Z + 0.08);
+                    tf.translation = Vec3::new(wx, wy, INTERIOR_LIGHT_Z);
                     tf.scale = Vec3::splat(0.95 + pulse * 0.08);
                 }
                 if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
@@ -1418,7 +1418,7 @@ pub fn sync_indoor_ambience(
                     + 0.22 * (t * 4.2 + phase).sin()
                     + 0.08 * (t * 15.0 + phase).sin();
                 if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
-                    tf.translation = Vec3::new(wx, wy, INTERIOR_ROOM_Z + 0.08);
+                    tf.translation = Vec3::new(wx, wy, INTERIOR_LIGHT_Z);
                     tf.scale = Vec3::splat(0.96 + pulse * 0.09);
                 }
                 if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
@@ -1435,7 +1435,7 @@ pub fn sync_indoor_ambience(
                 let (wx, wy) = to_world(mx, my);
                 let twinkle = (0.5 + 0.5 * (t * 1.35 + phase * 2.1).sin()).powf(1.2);
                 if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
-                    tf.translation = Vec3::new(wx, wy, INTERIOR_ROOM_Z + 1.8);
+                    tf.translation = Vec3::new(wx, wy, INTERIOR_LIGHT_Z);
                     tf.scale = Vec3::splat(0.8 + twinkle * 0.35);
                 }
                 if let Ok(mut sp) = sp_q.get_mut(entry.entity) {

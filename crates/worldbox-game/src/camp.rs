@@ -4,10 +4,11 @@
 //! Scenery only, drawn by each viewer's page, like the crater and the Nephilim (nephilim.rs).
 
 use bevy::prelude::*;
+use worldbox_core::village::scale::Scaled;
 use worldbox_core::village::logging_town::{
     camp_props, is_logging_town, off_the_rails, CampThing, RAILS,
 };
-use worldbox_core::{custom_structure_tile_rect, TileKind, WORLD_H, WORLD_W};
+use worldbox_core::{custom_structure_tile_rect, TileKind, WORLD_W};
 
 use crate::nephilim::{fbm, hash, image_of, tile_to_world, Sheet, OUTLINE};
 use crate::SandboxRes;
@@ -18,8 +19,6 @@ const Y0: f32 = 50.0;
 const X1: f32 = 182.0;
 const Y1: f32 = 114.0;
 const PX: f32 = 10.0;
-/// World units per pixel for the things lying about.
-const THING_SCALE: f32 = 0.9;
 const BANKS_OF_MIST: usize = 9;
 
 type Rgb = [u8; 3];
@@ -115,7 +114,7 @@ fn weather(s: &mut Sheet, salt: u32) {
 }
 
 /// One of the things, as a picture. `cut` picks among the stumps.
-fn draw_thing(thing: CampThing, cut: u32) -> Sheet {
+pub(crate) fn draw_thing(thing: CampThing, cut: u32) -> Sheet {
     let v = Vec2::new;
     match thing {
         CampThing::Stump => {
@@ -563,7 +562,7 @@ pub fn sync_camp(
         if !pictures.iter().any(|x| x.0 == key) {
             let s = draw_thing(p.thing, cut);
             let img = image_of(&mut images, s.w, s.h, s.finish());
-            pictures.push((key, img, Vec2::new(s.w as f32, s.h as f32) * THING_SCALE));
+            pictures.push((key, img, Vec2::new(s.w as f32, s.h as f32) * p.thing.per_px()));
         }
         let (_, img, size) = pictures.iter().find(|x| x.0 == key).unwrap().clone();
         lying.push((p, img, size));
@@ -585,7 +584,7 @@ pub fn sync_camp(
                 let at = tile_to_world(p.x, p.y);
                 kids.spawn((
                     Sprite { image, custom_size: Some(size), flip_x: p.flip, ..default() },
-                    Transform::from_xyz(at.x, at.y + size.y * 0.5 - 2.0, 2.0 + p.y / WORLD_H as f32 * 0.5),
+                    Transform::from_xyz(at.x, at.y + size.y * 0.5 - 2.0, crate::render::depth(p.y)),
                 ));
             }
             for k in 0..BANKS_OF_MIST {

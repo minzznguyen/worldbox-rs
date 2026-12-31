@@ -1,82 +1,50 @@
 
-export function wb_pop_restore_payload() {
-  if (typeof window !== 'undefined' && Array.isArray(window.__wbRestoreQueue) && window.__wbRestoreQueue.length > 0) {
-    return String(window.__wbRestoreQueue.shift() || '');
-  }
-  return '';
+export function wb_open_bar_menu() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenBarMenu === 'function') window.__wbOpenBarMenu();
 }
-
-export function wb_pop_agent_sync_payload() {
-  if (typeof window !== 'undefined' && Array.isArray(window.__wbAgentSyncQueue) && window.__wbAgentSyncQueue.length > 0) {
-    return String(window.__wbAgentSyncQueue.shift() || '');
-  }
-  return '';
+export function wb_open_gun_shop() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenGunShop === 'function') window.__wbOpenGunShop();
 }
-
-export function wb_take_flush_request() {
-  if (typeof window !== 'undefined' && window.__wbFlushSnapshotRequested) {
-    window.__wbFlushSnapshotRequested = false;
-    return true;
-  }
-  return false;
+export function wb_open_bank() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenBank === 'function') window.__wbOpenBank();
 }
-
-export function wb_push_snapshot(stateB64, themeLine, tickCount, force) {
-  if (typeof window !== 'undefined' && typeof window.__wbOnWorldSnapshot === 'function') {
-    window.__wbOnWorldSnapshot(stateB64, themeLine, Math.floor(tickCount), !!force);
-  }
+export function wb_open_cars() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenCars === 'function') window.__wbOpenCars();
 }
-
-export function wb_pop_focus_unit() {
-  if (typeof window !== 'undefined' && Array.isArray(window.__wbFocusUnitQueue) && window.__wbFocusUnitQueue.length > 0) {
-    return String(window.__wbFocusUnitQueue.shift() || '');
-  }
-  return '';
+export function wb_open_cafe() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenGrocer === 'function') window.__wbOpenGrocer(true);
 }
-
-export function wb_is_authoritative_mode() {
-  return typeof window !== 'undefined' && !!window.__wbAuthoritativeMode;
+export function wb_open_grocer() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenGrocer === 'function') window.__wbOpenGrocer();
 }
-
-export function wb_pop_auth_frame() {
-  if (typeof window !== 'undefined' && typeof window.__wbLatestAuthFrame === 'string' && window.__wbLatestAuthFrame.length > 0) {
-    const frame = window.__wbLatestAuthFrame;
-    window.__wbLatestAuthFrame = '';
-    return frame;
-  }
-  return '';
+export function wb_open_auction() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenAuction === 'function') window.__wbOpenAuction();
 }
-
-export function wb_pop_unit_deltas() {
-  if (typeof window !== 'undefined') {
-    if (Array.isArray(window.__wbUnitDeltaQueue) && window.__wbUnitDeltaQueue.length > 0) {
-      const frames = window.__wbUnitDeltaQueue.splice(0, window.__wbUnitDeltaQueue.length);
-      window.__wbLatestUnitDeltas = '';
-      return frames.join('\n---\n');
-    }
-    if (typeof window.__wbLatestUnitDeltas === 'string' && window.__wbLatestUnitDeltas.length > 0) {
-      const frame = window.__wbLatestUnitDeltas;
-      window.__wbLatestUnitDeltas = '';
-      return frame;
-    }
-  }
-  return '';
+export function wb_open_storage() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenStorage === 'function') window.__wbOpenStorage();
 }
-
-export function wb_send_auth_speed(speed) {
-  if (typeof window !== 'undefined' && typeof window.__wbSendAuthSpeed === 'function') {
-    window.__wbSendAuthSpeed(speed);
-  }
+export function wb_open_pets() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenPets === 'function') window.__wbOpenPets();
 }
-
-export function wb_send_auth_equip(unitId, itemName) {
-  if (typeof window !== 'undefined' && typeof window.__wbSendAuthEquip === 'function') {
-    window.__wbSendAuthEquip(unitId, itemName);
-  }
+export function wb_open_land(code) {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenLand === 'function') window.__wbOpenLand(code);
 }
-
-export function wb_send_auth_toggle_home(unitId, enter, hx, hy) {
-  if (typeof window !== 'undefined' && typeof window.__wbSendAuthToggleHome === 'function') {
-    window.__wbSendAuthToggleHome(unitId, enter, hx, hy);
-  }
+export function wb_open_home(what, house) {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenHome === 'function') window.__wbOpenHome(what, house);
+}
+export function wb_open_music(on) {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenMusic === 'function') window.__wbOpenMusic(on);
+}
+export function wb_played_name() {
+  const who = typeof window !== 'undefined' && typeof window.__wbTraveller === 'function' ? window.__wbTraveller() : null;
+  return (who && who.name) || '';
+}
+export function wb_toast(text) {
+  if (typeof window !== 'undefined' && typeof window.__wbToast === 'function') window.__wbToast(text);
+}
+export function wb_go(what, x, y) {
+  if (typeof window !== 'undefined' && typeof window.__wbGo === 'function') window.__wbGo(what, x, y);
+}
+export function wb_open_casino(game) {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenCasino === 'function') window.__wbOpenCasino(game);
 }

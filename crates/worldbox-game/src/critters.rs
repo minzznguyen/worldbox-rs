@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use worldbox_core::{BuildingKind, TileKind, WORLD_H, WORLD_W};
 
-use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
+use crate::render::{depth, WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::SandboxRes;
 
 /// Tells the page how many critters there are and where (tiles), for checking: window.__wbCritters.
@@ -34,13 +34,13 @@ fn wb_report_critters(_s: &str) {}
 fn px(k: Kind) -> f32 {
     match k {
         Kind::Deer => 0.68,
-        Kind::Fox => 0.68,
-        Kind::Raccoon => 0.66,
-        Kind::Skunk => 0.64,
-        Kind::Rabbit => 0.64,
-        Kind::Quail => 0.6,
-        Kind::Squirrel => 0.62,
-        Kind::Slug => 0.5,
+        Kind::Fox => 0.6,
+        Kind::Raccoon => 0.52,
+        Kind::Skunk => 0.5,
+        Kind::Rabbit => 0.48,
+        Kind::Quail => 0.46,
+        Kind::Squirrel => 0.44,
+        Kind::Slug => 0.32,
     }
 }
 
@@ -463,9 +463,12 @@ fn ground_ok(world: &worldbox_core::World, blocked: &HashSet<(usize, usize)>, x:
         || (t.is_decor() && !t.is_sprite_decor())
 }
 
-/// Building lots, with a tile of room round them, that critters keep out of.
+/// Building lots, with a tile of room round them, that critters keep out of, and anything else that's
+/// standing about, trees and all.
 fn blocked_tiles(world: &worldbox_core::World) -> HashSet<(usize, usize)> {
-    let mut out = HashSet::new();
+    let solid = world.solid();
+    let mut out: HashSet<(usize, usize)> =
+        (0..WORLD_H).flat_map(|y| (0..WORLD_W).map(move |x| (x, y))).filter(|&(x, y)| solid.on(x, y)).collect();
     for cs in &world.custom_structures {
         if let Some((x0, y0, x1, y1)) = worldbox_core::custom_structure_tile_rect(cs.x, cs.y, cs.footprint) {
             for y in y0.saturating_sub(1)..=(y1 + 1).min(WORLD_H - 1) {
@@ -589,7 +592,7 @@ pub fn spawn_critters(
                 let e = commands
                     .spawn((
                         Sprite { image: img, custom_size: Some(size_px), ..default() },
-                        Transform::from_xyz(at.x, at.y + size_px.y * 0.5, 2.0 + y / WORLD_H as f32 * 0.5),
+                        Transform::from_xyz(at.x, at.y + size_px.y * 0.5, depth(y)),
                         Critter {
                             kind,
                             pos: Vec2::new(x, y),
@@ -750,6 +753,11 @@ pub fn animate_critters(
                 if c.timer <= 0.0 {
                     // Back down the trunk.
                     c.pos.y += 0.6;
+                    for _ in 0..8 {
+                        if blocked.contains(&(c.pos.x as usize, c.pos.y as usize)) {
+                            c.pos.y += 0.4;
+                        }
+                    }
                     c.doing = Doing::Resting;
                     c.timer = w.rest.0;
                 }
@@ -774,7 +782,7 @@ pub fn animate_critters(
         sprite.flip_x = c.facing_left;
         let hop = if w.hops && moving { (c.step * std::f32::consts::PI).sin().abs() * 1.6 } else { 0.0 };
         let at = tile_to_world(c.pos.x, c.pos.y);
-        tf.translation = Vec3::new(at.x, at.y + size.y * 0.5 + hop, 2.0 + c.pos.y / WORLD_H as f32 * 0.5);
+        tf.translation = Vec3::new(at.x, at.y + size.y * 0.5 + hop, depth(c.pos.y));
         *vis = if c.doing == Doing::UpTree { Visibility::Hidden } else { Visibility::Inherited };
     }
     if !report.is_empty() {

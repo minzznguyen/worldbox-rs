@@ -52,6 +52,8 @@ pub fn new_sheet(id: Uuid, race: Race) -> Value {
         "gems": 0,
         "experience": 0,
         "attributes": attrs,
+        // (The main quest's followed from the start: it's what there is to do.)
+        "active_quest": worldbox_core::village::quest::DOG,
     })
 }
 
@@ -87,10 +89,16 @@ pub enum Goal {
     Visit(&'static str),
     Kills(i64),
     Level(i64),
+    /// Get to the end of a chapter of the main quest (`village/quest.rs`), which has this many steps.
+    Story(i64),
+    /// Meet this many of the people who live in town (`village/journal.rs`).
+    Greet(i64),
 }
 
 pub struct QuestDef {
     pub id: &'static str,
+    /// A main quest, or a side quest.
+    pub main: bool,
     pub title: &'static str,
     pub detail: &'static str,
     pub goal: Goal,
@@ -99,8 +107,30 @@ pub struct QuestDef {
     pub gems: i64,
 }
 
-/// Every character's quests, in the order the notebook lists them. None come with the game.
-pub const QUESTS: &[QuestDef] = &[];
+/// The quest to say hello to everybody in town.
+pub const GREET: &str = "meet-the-neighbors";
+
+/// Every character's quests, in the order the notebook lists them, main and side. Which is which is
+/// the owner's to say: it's `main` here and in `web/local-play.js`, and nothing else goes by it.
+pub const QUESTS: &[QuestDef] = &[QuestDef {
+    id: worldbox_core::village::quest::DOG,
+    main: true,
+    title: crate::quest_view::TITLE,
+    detail: "Find out what's been going on in this town.",
+    goal: Goal::Story(worldbox_core::village::quest::STEPS.len() as i64),
+    xp: 100,
+    coins: 40,
+    gems: 0,
+}, QuestDef {
+    id: GREET,
+    main: false,
+    title: "Meet the Neighbors",
+    detail: "Say hello to everybody who lives in town.",
+    goal: Goal::Greet(worldbox_core::village::residents::RESIDENTS.len() as i64),
+    xp: 200,
+    coins: 100,
+    gems: 0,
+}];
 
 /// A building's spot in the world, for visit quests: (name, x0, y0, x1, y1) in tiles.
 pub type Place = (String, usize, usize, usize, usize);
@@ -125,7 +155,8 @@ pub fn gold_of(rec: &CharacterRecord) -> i64 {
     int(&sheet_of(rec).0, "gold")
 }
 
-/// Takes coins off the character's sheet (the caller has checked there are enough, and saves it).
+/// Takes coins off the character's sheet (the caller has checked there are enough, and saves it);
+/// less than nothing puts them on it.
 pub fn spend(rec: &mut CharacterRecord, coins: i64) {
     let (mut sheet, _) = sheet_of(rec);
     sheet["gold"] = json!((int(&sheet, "gold") - coins).max(0));
@@ -146,6 +177,45 @@ pub fn reward_battle_win(rec: &mut CharacterRecord, xp: i64, coins: i64) {
     rec.appearance["sheet"] = sheet;
 }
 
+/// Their gems, and a new number of them.
+pub fn gems_of(rec: &CharacterRecord) -> i64 {
+    int(&sheet_of(rec).0, "gems")
+}
+
+pub fn set_gems(rec: &mut CharacterRecord, gems: i64) {
+    spend(rec, 0);
+    rec.appearance["sheet"]["gems"] = json!(gems.max(0));
+}
+
+/// The world a character's from: where they are, unless they're off on a trip.
+pub fn town_of(rec: &CharacterRecord) -> String {
+    if let Some(town) = rec.appearance.pointer("/sheet/trip/town").and_then(Value::as_str) {
+        return town.to_string();
+    }
+    match worldbox_core::village::Spot::area_from_world_id(&rec.world_id) {
+        Some(_) => rec.world_id.rsplit_once("__").map_or(rec.world_id.clone(), |(town, _)| town.to_string()),
+        None => rec.world_id.clone(),
+    }
+}
+
+/// The world a place on the map is in, for somebody from `town` (named as the page names it).
+pub fn world_of(town: &str, spot: worldbox_core::village::Spot) -> String {
+    match spot.slug() {
+        Some(slug) => format!("{}__{}", town.chars().take(48 - 2 - slug.len()).collect::<String>(), slug),
+        None => town.to_string(),
+    }
+}
+
+/// Every world round a town, where its people may be when they aren't in it.
+pub fn worlds_round(town: &str) -> Vec<String> {
+    worldbox_core::village::Spot::areas().map(|s| world_of(town, s)).collect()
+}
+
+/// Whether a character's away from town, and where they are, for the page.
+pub fn at(rec: &CharacterRecord) -> Value {
+    crate::travel_view::at(&rec.world_id, rec.appearance.pointer("/sheet/trip").is_some())
+}
+
 fn done_ids(sheet: &Value) -> Vec<String> {
     sheet
         .get("quests_done")
@@ -161,6 +231,8 @@ fn progress(q: &QuestDef, sheet: &Value, unit: Option<&Unit>, ai: bool, places: 
         Goal::Wood(n) => (unit.map_or(0, |u| u.wood as i64).min(n), n),
         Goal::Stone(n) => (unit.map_or(0, |u| u.stone as i64).min(n), n),
         Goal::Kills(n) => (unit.map_or(0, |u| u.kills as i64).min(n), n),
+        Goal::Story(n) => ((crate::quest_view::load(&sheet["story"]).done(q.id) as i64).min(n), n),
+        Goal::Greet(n) => (unit.map_or(0, |u| u.journal.len() as i64).min(n), n),
         Goal::Level(n) => (level_for(int(sheet, "experience")).0.min(n), n),
         Goal::Visit(name) => {
             let there = unit.map_or(false, |u| {
@@ -222,7 +294,8 @@ pub fn quest_targets(world: &worldbox_core::World, unit: Option<&Unit>, places: 
 
 /// The quest the player is tracking, if it's a real one and not yet done.
 pub fn active_quest(sheet: &Value) -> Option<&'static QuestDef> {
-    let id = sheet.get("active_quest")?.as_str()?;
+    // (Whoever's following no other follows the main one.)
+    let id = sheet.get("active_quest").and_then(Value::as_str).unwrap_or(worldbox_core::village::quest::DOG);
     let done = sheet.get("quests_done").and_then(|d| d.get(id)).is_some();
     if done {
         return None;
@@ -239,10 +312,36 @@ pub fn active_quest_brief(rec: &CharacterRecord) -> Value {
                 Goal::Visit(name) => Some(name),
                 _ => None,
             };
-            json!({ "title": q.title, "goal": q.detail, "place": place,
-                "note": "Your player picked this quest and is following it on screen. Work towards it when you have nothing else to do." })
+            if let Goal::Story(_) = q.goal {
+                let mut b = crate::quest_view::brief(&crate::quest_view::load(&sheet["story"]));
+                b["kind"] = json!(if q.main { "main quest" } else { "side quest" });
+                b["note"] = json!("last_scene is what your character was last told or saw. Only go on with it when your player tells you to, and only as far as they said: never by yourself, and never the next step because the last one's done. If they ask what there is to do, tell them the goal.");
+                return b;
+            }
+            json!({ "title": q.title, "kind": if q.main { "main quest" } else { "side quest" }, "goal": q.detail, "place": place,
+                "note": "Your player picked this quest and is following it on screen. Whether and when to work on it, and which way to go, is for you to decide." })
         }
         None => Value::Null,
+    }
+}
+
+/// Puts how the main quest stands (`quest_view::view`) with the rest of it on a character's sheet,
+/// or takes it off, in a world where there's no such quest.
+pub fn tell_the_story(view: &mut Value, quest: Value, there_is_one: bool) {
+    let id = worldbox_core::village::quest::DOG;
+    let Some(quests) = view.get_mut("quests").and_then(Value::as_array_mut) else { return };
+    if !there_is_one {
+        // (Nor anybody to say hello to: it's the town they both belong to.)
+        quests.retain(|q| q["id"] != id && q["id"] != GREET);
+        if view["active_quest"] == id {
+            view["active_quest"] = Value::Null;
+        }
+        return;
+    }
+    if let (Some(q), Some(told)) = (quests.iter_mut().find(|q| q["id"] == id), quest.as_object()) {
+        for (k, v) in told {
+            q[k] = v.clone();
+        }
     }
 }
 
@@ -293,6 +392,7 @@ fn quests_view(sheet: &Value, unit: Option<&Unit>, ai: bool, places: &[Place]) -
             };
             json!({
                 "id": q.id,
+                "main": q.main,
                 "title": q.title,
                 "detail": q.detail,
                 "have": have,
@@ -316,13 +416,15 @@ fn held_custom_weapon(u: &Unit) -> Option<&worldbox_core::CustomItem> {
         .find(|c| c.id == hid && worldbox_core::is_weapon_item(&c.category, &c.hold_style, &c.name))
 }
 
-/// The six worn/held slots, in the notebook's order, each with the game's picture.
+/// The worn/held slots, in the notebook's order, each with the game's picture.
 fn gear_slots(u: &Unit) -> Vec<Value> {
     let inv = &u.inventory;
     let custom_weapon = held_custom_weapon(u);
+    let [body, head, shield] = worldbox_core::village::gun_shop::worn_items(u);
     [
         ("weapon", inv.weapon),
         ("tool", inv.tool),
+        ("head", None),
         ("armor", inv.armor),
         ("offhand", inv.offhand),
         ("utility", inv.utility),
@@ -335,7 +437,13 @@ fn gear_slots(u: &Unit) -> Vec<Value> {
             "name": k.name(),
             "icon": crate::icons::icon_data_url(crate::icons::item_kind_art(k)),
         }),
-        None if slot == "weapon" => match custom_weapon {
+        None => match match slot {
+            "weapon" => custom_weapon,
+            "head" => head,
+            "armor" => body,
+            "offhand" => shield,
+            _ => None,
+        } {
             Some(c) => json!({
                 "slot": slot,
                 "name": c.name,
@@ -346,11 +454,10 @@ fn gear_slots(u: &Unit) -> Vec<Value> {
                 "rarity": c.rarity.as_str(),
                 "rarity_label": c.rarity.label(),
                 "aura_color": c.rarity.aura_hex(),
-                "from_held": true,
+                "from_held": slot == "weapon",
             }),
             None => json!({ "slot": slot }),
         },
-        None => json!({ "slot": slot }),
     })
     .collect()
 }
@@ -383,6 +490,7 @@ fn pack_slots(u: &Unit) -> Vec<Value> {
             "rarity_label": c.rarity.label(),
             "aura_color": c.rarity.aura_hex(),
             "held": u.held_item_id == Some(c.id),
+            "worn": u.worn.contains(&c.id),
         }));
     }
     out
@@ -398,9 +506,10 @@ pub fn sheet_view(rec: &CharacterRecord, unit: Option<&Unit>, ai_connected: bool
         json!({
             "hp": u.hp.round(),
             "max_hp": u.max_hp.round(),
-            "attack": (race.base_atk() as f64 * 10.0).round() / 10.0,
+            "attack": ((race.base_atk() + worldbox_core::village::gun_shop::attack_of(u)) as f64 * 10.0).round() / 10.0,
             "defence_pct": ((1.0 - u.damage_multiplier() as f64) * 100.0).round(),
-            "speed": (u.move_speed() as f64 * 100.0).round() / 100.0,
+            // (On foot or by car: it's all one.)
+            "speed": (worldbox_core::village::travel::PACE as f64 * 100.0).round() / 100.0,
             "kills": u.kills,
             "age": u.age_years(),
             "traits": u.traits.summary(),
@@ -514,17 +623,33 @@ mod tests {
     }
 
     #[test]
-    fn a_new_character_has_no_quests() {
+    fn a_new_character_has_the_main_quest_and_follows_it() {
         let mut sh = new_sheet(Uuid::nil(), Race::Human);
         assert!(advance_quests(&mut sh, None, true, &[]).is_empty());
-        assert!(quests_view(&sh, None, true, &[]).is_empty());
+        let qs = quests_view(&sh, None, true, &[]);
+        assert_eq!((qs.len(), qs[0]["have"].as_i64(), qs[0]["need"].as_i64()), (2, Some(0), Some(5)));
+        assert_eq!((qs[1]["id"].as_str(), qs[1]["have"].as_i64(), qs[1]["need"].as_i64()), (Some(GREET), Some(0), Some(21)));
+        assert_eq!((&qs[0]["main"], &qs[1]["main"]), (&json!(true), &json!(false)), "one's a main quest, the other a side quest");
+        assert_eq!(active_quest(&sh).unwrap().id, "missing-dog");
+        // Done, it pays once.
+        sh["story"] = json!({ "missing-dog": 4 });
+        assert!(advance_quests(&mut sh, None, true, &[]).is_empty());
+        sh["story"] = json!({ "missing-dog": 5 });
+        assert_eq!(advance_quests(&mut sh, None, true, &[]).len(), 1);
+        assert!(advance_quests(&mut sh, None, true, &[]).is_empty());
+        assert_eq!((sh["gold"].as_i64(), sh["experience"].as_i64()), (Some(140), Some(100)));
+        assert!(active_quest(&sh).is_none());
+        // Where there's no such quest, it isn't on the sheet.
+        let mut v = json!({ "quests": quests_view(&new_sheet(Uuid::nil(), Race::Human), None, true, &[]), "active_quest": "missing-dog" });
+        tell_the_story(&mut v, Value::Null, false);
+        assert_eq!(v, json!({ "quests": [], "active_quest": null }));
     }
 
     #[test]
     fn quests_pay_once_and_can_chain() {
         static SOME: [QuestDef; 2] = [
-            QuestDef { id: "wake-up", title: "Wake up", detail: "Connect an AI so your character can start doing things.", goal: Goal::ConnectAi, xp: 25, coins: 10, gems: 0 },
-            QuestDef { id: "rising", title: "Rising star", detail: "Reach level 3.", goal: Goal::Level(3), xp: 0, coins: 100, gems: 5 },
+            QuestDef { id: "wake-up", main: true, title: "Wake up", detail: "Connect an AI so your character can start doing things.", goal: Goal::ConnectAi, xp: 25, coins: 10, gems: 0 },
+            QuestDef { id: "rising", main: false, title: "Rising star", detail: "Reach level 3.", goal: Goal::Level(3), xp: 0, coins: 100, gems: 5 },
         ];
         let mut sh = new_sheet(Uuid::nil(), Race::Human);
         assert!(advance(&SOME, &mut sh, None, false, &[]).is_empty());

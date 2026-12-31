@@ -32,22 +32,24 @@ pub(super) fn ornate_rug(
     let y0 = ty * 16 + 2;
     let w = tw * 16 - 4;
     let h = th * 16 - 4;
-    r.tint_rect_px(x0 + 2, y0 + 2, w, h, [16, 10, 8, 42]);
-    r.rect_px(x0, y0, w, h, outer);
-    r.stroke_rect_px(x0 + 3, y0 + 3, w - 6, h - 6, border);
-    r.rect_px(x0 + 7, y0 + 7, w - 14, h - 14, inner);
-    if w >= 48 && h >= 32 {
-        r.stroke_rect_px(x0 + 11, y0 + 11, w - 22, h - 22, border);
-        // Subtle diamond motif in center
-        let cx = x0 + w / 2;
-        let cy = y0 + h / 2;
-        r.ellipse_px(cx as f32, cy as f32, (w as f32 * 0.16).min(24.0), (h as f32 * 0.22).min(18.0), shade(outer, 12));
-        r.ellipse_px(cx as f32, cy as f32, (w as f32 * 0.09).min(14.0), (h as f32 * 0.13).min(10.0), border);
-    }
-    for py in (y0 + 2..y0 + h - 2).step_by(4) {
-        r.rect_px(x0 - 3, py, 3, 2, fringe);
-        r.rect_px(x0 + w, py, 3, 2, fringe);
-    }
+    r.lying(|r| {
+        r.tint_rect_px(x0 + 2, y0 + 2, w, h, [16, 10, 8, 42]);
+        r.rect_px(x0, y0, w, h, outer);
+        r.stroke_rect_px(x0 + 3, y0 + 3, w - 6, h - 6, border);
+        r.rect_px(x0 + 7, y0 + 7, w - 14, h - 14, inner);
+        if w >= 48 && h >= 32 {
+            r.stroke_rect_px(x0 + 11, y0 + 11, w - 22, h - 22, border);
+            // Subtle diamond motif in center
+            let cx = x0 + w / 2;
+            let cy = y0 + h / 2;
+            r.ellipse_px(cx as f32, cy as f32, (w as f32 * 0.16).min(24.0), (h as f32 * 0.22).min(18.0), shade(outer, 12));
+            r.ellipse_px(cx as f32, cy as f32, (w as f32 * 0.09).min(14.0), (h as f32 * 0.13).min(10.0), border);
+        }
+        for py in (y0 + 2..y0 + h - 2).step_by(4) {
+            r.rect_px(x0 - 3, py, 3, 2, fringe);
+            r.rect_px(x0 + w, py, 3, 2, fringe);
+        }
+    });
 }
 
 pub(super) fn runner_carpet(
@@ -66,13 +68,23 @@ pub(super) fn runner_carpet(
     let y0 = ty * 16 + 2;
     let w = tw * 16 - 4;
     let h = th * 16 - 4;
-    r.rect_px(x0, y0, w, h, main);
-    r.stroke_rect_px(x0 + 2, y0 + 2, w - 4, h - 4, trim);
+    r.lying(|r| {
+        r.rect_px(x0, y0, w, h, main);
+        r.stroke_rect_px(x0 + 2, y0 + 2, w - 4, h - 4, trim);
+    });
 }
 
 // ============================================================================
 // Seating & Tables
 // ============================================================================
+
+/// Places on something long to sit on, `tw` tiles of it, with a little elbow room.
+pub(super) fn seats_along(r: &mut HiResRoom, what: &'static str, tx: isize, y: isize, tw: isize) {
+    let n = (tw * 16 / 22).max(1);
+    for i in 0..n {
+        r.seat(what, tx * 16 + (2 * i + 1) * tw * 16 / (2 * n), y);
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sofa_h(
@@ -86,6 +98,10 @@ pub(super) fn sofa_h(
     cushion: [u8; 4],
 ) {
     r.mark_tiles(tx, ty, tw, 2, CellState::Occupied);
+    let n = (tw - 1).max(2);
+    for i in 0..n {
+        r.seat("sofa", tx * 16 + 11 + ((tw * 16 - 22) / n) * i + (tw * 16 - 22) / n / 2, ty * 16 + 15);
+    }
     if !r.render_pixels {
         return;
     }
@@ -106,7 +122,6 @@ pub(super) fn sofa_h(
     r.hline_px(x0 + 3, x0 + 7, y0 + 6, shade(main, 10));
     r.hline_px(x0 + w - 8, x0 + w - 4, y0 + 6, shade(main, 10));
     // Tufted cushions
-    let n = (tw - 1).max(2);
     let cw = (w - 18) / n;
     for i in 0..n {
         let cx = x0 + 9 + i * cw;
@@ -120,6 +135,7 @@ pub(super) fn sofa_h(
 
 pub(super) fn armchair(r: &mut HiResRoom, tx: isize, ty: isize, main: [u8; 4], hi: [u8; 4], dk: [u8; 4]) {
     r.mark_tiles(tx, ty, 2, 2, CellState::Occupied);
+    r.seat("armchair", tx * 16 + 16, ty * 16 + 15);
     if !r.render_pixels {
         return;
     }
@@ -139,6 +155,9 @@ pub(super) fn armchair(r: &mut HiResRoom, tx: isize, ty: isize, main: [u8; 4], h
 /// 3x3 cozy bistro table with two flanking wooden chairs, tablecloth, flower vase & porcelain cup.
 pub(super) fn bistro_set(r: &mut HiResRoom, tx: isize, ty: isize, cloth: [u8; 4], accent: [u8; 4]) {
     r.mark_tiles(tx, ty, 3, 2, CellState::Occupied);
+    for dx in [5, 42] {
+        r.seat("chair", tx * 16 + dx, ty * 16 + 13);
+    }
     if !r.render_pixels {
         return;
     }
@@ -215,6 +234,9 @@ pub(super) fn banquet_table(
 
 pub(super) fn diner_booth(r: &mut HiResRoom, tx: isize, ty: isize, leather: [u8; 4], wood: [u8; 4]) {
     r.mark_tiles(tx, ty, 3, 3, CellState::Occupied);
+    for (dx, dy) in [(14, 6), (34, 6), (14, 38), (34, 38)] {
+        r.seat("booth", tx * 16 + dx, ty * 16 + dy);
+    }
     if !r.render_pixels {
         return;
     }
@@ -239,6 +261,7 @@ pub(super) fn diner_booth(r: &mut HiResRoom, tx: isize, ty: isize, leather: [u8;
 
 pub(super) fn bar_stool(r: &mut HiResRoom, tx: isize, ty: isize, seat: [u8; 4]) {
     r.mark_tiles(tx, ty, 1, 1, CellState::Occupied);
+    r.seat("stool", tx * 16 + 8, ty * 16 + 8);
     if !r.render_pixels {
         return;
     }
@@ -252,6 +275,7 @@ pub(super) fn bar_stool(r: &mut HiResRoom, tx: isize, ty: isize, seat: [u8; 4]) 
 
 pub(super) fn church_pew(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
     r.mark_tiles(tx, ty, tw, 1, CellState::Occupied);
+    seats_along(r, "pew", tx, ty * 16 + 5, tw);
     if !r.render_pixels {
         return;
     }
@@ -272,6 +296,7 @@ pub(super) fn church_pew(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
 
 pub(super) fn park_bench(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
     r.mark_tiles(tx, ty, tw, 1, CellState::Occupied);
+    seats_along(r, "bench", tx, ty * 16 + 5, tw);
     if !r.render_pixels {
         return;
     }
@@ -284,27 +309,6 @@ pub(super) fn park_bench(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
     r.rect_px(x0 + 2, y0 + 6, w - 4, 4, [132, 82, 44, 255]);
     r.rect_px(x0 + 3, y0, 3, 13, [44, 48, 56, 255]);
     r.rect_px(x0 + w - 6, y0, 3, 13, [44, 48, 56, 255]);
-}
-
-pub(super) fn bleacher_tier(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, rows: isize) {
-    r.mark_tiles(tx, ty, tw, rows, CellState::Occupied);
-    if !r.render_pixels {
-        return;
-    }
-    let x0 = tx * 16;
-    let w = tw * 16;
-    for i in 0..rows {
-        let y0 = (ty + i) * 16;
-        let bench = if i % 2 == 0 {
-            [188, 194, 202, 255]
-        } else {
-            [168, 174, 184, 255]
-        };
-        r.rect_px(x0, y0, w, 16, [58, 62, 72, 255]);
-        r.rect_px(x0 + 2, y0 + 2, w - 4, 8, bench);
-        r.hline_px(x0 + 2, x0 + w - 3, y0 + 2, [224, 228, 236, 255]);
-        r.rect_px(x0 + 2, y0 + 10, w - 4, 4, [96, 102, 114, 255]);
-    }
 }
 
 // ============================================================================
@@ -512,37 +516,6 @@ pub(super) fn office_desk(r: &mut HiResRoom, tx: isize, ty: isize, has_pc: bool)
         r.rect_px(x0 + 22, y0 + 1, 16, 10, [40, 44, 52, 255]);
         r.rect_px(x0 + 24, y0 + 3, 12, 6, [92, 168, 224, 255]);
     }
-}
-
-pub(super) fn school_desk(r: &mut HiResRoom, tx: isize, ty: isize) {
-    r.mark_tiles(tx, ty, 2, 2, CellState::Occupied);
-    if !r.render_pixels {
-        return;
-    }
-    let x0 = tx * 16 + 3;
-    let y0 = ty * 16 + 2;
-    r.rect_px(x0, y0, 26, 15, OUT);
-    r.rect_px(x0 + 2, y0 + 2, 22, 11, [206, 158, 98, 255]);
-    r.rect_px(x0 + 6, y0 + 4, 10, 7, [248, 246, 240, 255]);
-    // Attached chair below
-    r.rect_px(x0 + 7, y0 + 17, 12, 10, OUT);
-    r.rect_px(x0 + 9, y0 + 19, 8, 6, [182, 128, 72, 255]);
-}
-
-pub(super) fn wall_chalkboard(r: &mut HiResRoom, tx: isize, ty_wall: isize, tw: isize) {
-    if !r.render_pixels {
-        return;
-    }
-    let x0 = tx * 16 + 2;
-    let y0 = ty_wall * 16 + 3;
-    let w = tw * 16 - 4;
-    r.rect_px(x0, y0, w, 24, OUT);
-    r.rect_px(x0 + 2, y0 + 2, w - 4, 20, [138, 88, 52, 255]);
-    r.rect_px(x0 + 4, y0 + 4, w - 8, 16, [44, 82, 58, 255]);
-    // Chalk writing scribbles
-    r.hline_px(x0 + 10, x0 + w / 2 - 4, y0 + 8, [238, 236, 226, 255]);
-    r.hline_px(x0 + 10, x0 + w - 16, y0 + 12, [214, 224, 212, 255]);
-    r.hline_px(x0 + 10, x0 + w / 3 + 12, y0 + 16, [244, 218, 134, 255]);
 }
 
 // ============================================================================
@@ -1019,22 +992,6 @@ pub(super) fn showroom_car(
     r.rect_px(tx_l, y0 + 21, 6, 6, [224, 54, 48, 255]);
 }
 
-pub(super) fn hydraulic_lift_bay(r: &mut HiResRoom, tx: isize, ty: isize) {
-    if r.render_pixels {
-        let x0 = tx * 16 + 4;
-        let y0 = ty * 16 + 4;
-        // Painted yellow bay stripes
-        r.stroke_rect_px(x0, y0, 8 * 16 - 8, 5 * 16 - 8, [238, 196, 62, 255]);
-        // Two steel lift posts
-        r.rect_px(x0 + 8, y0 + 20, 12, 36, OUT);
-        r.rect_px(x0 + 10, y0 + 22, 8, 32, [68, 122, 196, 255]);
-        r.rect_px(x0 + 8 * 16 - 28, y0 + 20, 12, 36, OUT);
-        r.rect_px(x0 + 8 * 16 - 26, y0 + 22, 8, 32, [68, 122, 196, 255]);
-    }
-    r.mark_tiles(tx, ty + 1, 1, 2, CellState::Occupied);
-    r.mark_tiles(tx + 7, ty + 1, 1, 2, CellState::Occupied);
-}
-
 pub(super) fn redwood_cistern_tank(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx + 1, ty + 1, 10, 10, CellState::Occupied);
     if !r.render_pixels {
@@ -1098,42 +1055,6 @@ pub(super) fn pipe_organ(r: &mut HiResRoom, tx: isize, ty_wall: isize, tw: isize
     r.rect_px(x0 + 6, y0 + 31, w - 12, 6, [248, 244, 232, 255]);
 }
 
-/// Octagonal park gazebo with walkable wood floor (`Ground`) and corner posts (`Occupied`).
-pub(super) fn park_gazebo(r: &mut HiResRoom, tx: isize, ty: isize) {
-    r.fill_floor(
-        tx,
-        ty,
-        10,
-        8,
-        FloorStyle::DeckPlanks {
-            a: [204, 166, 118, 255],
-            b: [188, 150, 104, 255],
-            seam: [128, 96, 62, 255],
-        },
-    );
-    if r.render_pixels {
-        let cx = (tx + 5) * 16;
-        let cy = (ty + 4) * 16;
-        r.ellipse_px(cx as f32, cy as f32, 74.0, 56.0, [246, 242, 232, 255]);
-        r.ellipse_px(cx as f32, cy as f32, 66.0, 48.0, [202, 164, 116, 255]);
-        r.ellipse_px(cx as f32, cy as f32, 22.0, 16.0, [238, 226, 196, 255]);
-        // White painted corner columns
-        for &(px, py) in &[
-            (tx, ty),
-            (tx + 9, ty),
-            (tx, ty + 7),
-            (tx + 9, ty + 7),
-        ] {
-            r.rect_px(px * 16 + 2, py * 16 + 2, 12, 12, OUT);
-            r.rect_px(px * 16 + 4, py * 16 + 4, 8, 8, [248, 246, 240, 255]);
-        }
-    }
-    r.mark_tiles(tx, ty, 1, 1, CellState::Occupied);
-    r.mark_tiles(tx + 9, ty, 1, 1, CellState::Occupied);
-    r.mark_tiles(tx, ty + 7, 1, 1, CellState::Occupied);
-    r.mark_tiles(tx + 9, ty + 7, 1, 1, CellState::Occupied);
-}
-
 /// Tranquil koi pond (`Occupied` water) crossed by a walkable wooden footbridge (`Ground`).
 pub(super) fn koi_pond(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize) {
     r.mark_tiles(tx, ty, tw, th, CellState::Occupied);
@@ -1166,47 +1087,6 @@ pub(super) fn koi_pond(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: i
     }
     r.rect_px(bx, by, 4, bh, [168, 48, 42, 255]);
     r.rect_px(bx + 44, by, 4, bh, [168, 48, 42, 255]);
-}
-
-/// Walkable baseball diamond infield + bases + foul lines (`Ground`).
-pub(super) fn baseball_diamond_field(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize) {
-    r.fill_floor(
-        tx,
-        ty,
-        tw,
-        th,
-        FloorStyle::Turf {
-            a: [78, 152, 68, 255],
-            b: [68, 138, 58, 255],
-            stripe: [92, 168, 76, 255],
-        },
-    );
-    if !r.render_pixels {
-        return;
-    }
-    let cx = (tx + tw / 2) * 16;
-    let cy = (ty + th / 2 + 2) * 16;
-    // Infield clay diamond
-    r.ellipse_px(cx as f32, cy as f32, 128.0, 108.0, [202, 158, 104, 255]);
-    r.ellipse_px(cx as f32, (cy - 10) as f32, 76.0, 62.0, [78, 152, 68, 255]);
-    // Pitcher's mound
-    r.ellipse_px(cx as f32, (cy - 12) as f32, 18.0, 14.0, [196, 148, 92, 255]);
-    r.rect_px(cx - 5, cy - 13, 10, 3, [252, 250, 244, 255]);
-    // 4 crisp white bases (Home, 1st, 2nd, 3rd)
-    for &(bx, by) in &[
-        (cx, cy + 72),
-        (cx + 88, cy - 12),
-        (cx, cy - 86),
-        (cx - 88, cy - 12),
-    ] {
-        r.rect_px(bx - 5, by - 5, 10, 10, OUT);
-        r.rect_px(bx - 4, by - 4, 8, 8, [252, 250, 244, 255]);
-    }
-    // Chalk foul lines
-    for i in 0..140isize {
-        r.rect_px(cx + i, cy + 72 - i, 2, 2, [250, 248, 240, 255]);
-        r.rect_px(cx - i, cy + 72 - i, 2, 2, [250, 248, 240, 255]);
-    }
 }
 
 pub(super) fn art_easel(r: &mut HiResRoom, tx: isize, ty: isize, accent: [u8; 4]) {

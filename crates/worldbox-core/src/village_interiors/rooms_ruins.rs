@@ -22,11 +22,11 @@ const RUST: Rgba = [142, 80, 46, 255];
 const LOG: Rgba = [104, 72, 50, 255];
 const CUT: Rgba = [188, 154, 106, 255];
 
-fn plank() -> FloorStyle {
+pub(super) fn plank() -> FloorStyle {
     FloorStyle::Hardwood { a: [164, 122, 82, 255], b: [146, 106, 70, 255], grain: [116, 84, 56, 255] }
 }
 
-fn dirt() -> FloorStyle {
+pub(super) fn dirt() -> FloorStyle {
     FloorStyle::InfieldDirt { base: [112, 92, 70, 255], pebble: [142, 124, 100, 255] }
 }
 
@@ -45,7 +45,7 @@ fn walls() -> RoomPalette {
     }
 }
 
-fn start(render_pixels: bool, floor: FloorStyle) -> (HiResRoom, RoomPalette) {
+pub(super) fn start(render_pixels: bool, floor: FloorStyle) -> (HiResRoom, RoomPalette) {
     let mut r = HiResRoom::new(render_pixels);
     let pal = walls();
     r.build_shell(&pal, floor);
@@ -58,7 +58,7 @@ fn start(render_pixels: bool, floor: FloorStyle) -> (HiResRoom, RoomPalette) {
 
 /// Fifty years of dust and damp over everything drawn so far: darker, greyer, blotched, with moss
 /// spreading from the walls. `sooty` is how much of it burned (0 to 1, from the right-hand side).
-fn left_to_rot(r: &mut HiResRoom, sooty: f32) {
+pub(super) fn left_to_rot(r: &mut HiResRoom, sooty: f32) {
     if !r.render_pixels {
         return;
     }
@@ -124,27 +124,29 @@ pub(super) fn limb(r: &mut HiResRoom, pts: &[(f32, f32)], r0: f32, r1: f32, col:
 
 /// A hole broken through the floor, boards splintered round it. Nobody walks here.
 pub(super) fn floor_hole(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize, eyes: &[(isize, isize)]) {
-    r.mark_tiles(tx, ty, tw, th, CellState::Occupied);
-    if !r.render_pixels {
-        return;
-    }
-    let (x0, y0, w, h) = (tx * 16, ty * 16, tw * 16, th * 16);
-    for y in 0..h {
-        let ragged = |s: usize| (tile_hash((y / 8) as usize, s + tx as usize) % 14) as isize;
-        let (a, b) = (ragged(1), w - ragged(2));
-        // A lip of broken board, a lit edge, then the dark.
-        r.hline_px(x0 + a - 3, x0 + b + 3, y0 + y, OUT);
-        r.hline_px(x0 + a, x0 + b, y0 + y, if y < 5 { [46, 36, 30, 255] } else { VOID });
-    }
-    for k in (x0 + 14..x0 + w - 12).step_by(34) {
-        let long = 12 + (tile_hash(k as usize, ty as usize) % 26) as isize;
-        r.rect_px(k, y0, 7, long, OUT);
-        r.rect_px(k + 1, y0, 5, long - 2, [92, 76, 60, 255]);
-        r.rect_px(k + 10, y0 + h - long / 2, 6, long / 2, [74, 60, 48, 255]);
-    }
-    for &(ex, ey) in eyes {
-        eyes_in_the_dark(r, x0 + ex, y0 + ey);
-    }
+    r.lying(|r| {
+        r.mark_tiles(tx, ty, tw, th, CellState::Occupied);
+        if !r.render_pixels {
+            return;
+        }
+        let (x0, y0, w, h) = (tx * 16, ty * 16, tw * 16, th * 16);
+        for y in 0..h {
+            let ragged = |s: usize| (tile_hash((y / 8) as usize, s + tx as usize) % 14) as isize;
+            let (a, b) = (ragged(1), w - ragged(2));
+            // A lip of broken board, a lit edge, then the dark.
+            r.hline_px(x0 + a - 3, x0 + b + 3, y0 + y, OUT);
+            r.hline_px(x0 + a, x0 + b, y0 + y, if y < 5 { [46, 36, 30, 255] } else { VOID });
+        }
+        for k in (x0 + 14..x0 + w - 12).step_by(34) {
+            let long = 12 + (tile_hash(k as usize, ty as usize) % 26) as isize;
+            r.rect_px(k, y0, 7, long, OUT);
+            r.rect_px(k + 1, y0, 5, long - 2, [92, 76, 60, 255]);
+            r.rect_px(k + 10, y0 + h - long / 2, 6, long / 2, [74, 60, 48, 255]);
+        }
+        for &(ex, ey) in eyes {
+            eyes_in_the_dark(r, x0 + ex, y0 + ey);
+        }
+    });
 }
 
 pub(super) fn eyes_in_the_dark(r: &mut HiResRoom, x: isize, y: isize) {
@@ -161,63 +163,69 @@ pub(super) fn eyes_in_the_dark(r: &mut HiResRoom, x: isize, y: isize) {
 
 /// Four gouges, each as long as an arm.
 pub(super) fn claws(r: &mut HiResRoom, x: isize, y: isize, len: isize) {
-    if !r.render_pixels {
-        return;
-    }
-    for k in 0..4isize {
-        let (a, b) = (((x + k * 13) as f32, (y + (k % 2) * 6) as f32), ((x + k * 13 - len / 3) as f32, (y + len - (k % 3) * 9) as f32));
-        stroke(r, &[(a.0 + 1.5, a.1 + 1.5), (b.0 + 1.5, b.1)], 2.6, 0.8, [150, 128, 104, 255]);
-        stroke(r, &[a, b], 2.4, 0.7, VOID);
-    }
+    r.lying(|r| {
+        if !r.render_pixels {
+            return;
+        }
+        for k in 0..4isize {
+            let (a, b) = (((x + k * 13) as f32, (y + (k % 2) * 6) as f32), ((x + k * 13 - len / 3) as f32, (y + len - (k % 3) * 9) as f32));
+            stroke(r, &[(a.0 + 1.5, a.1 + 1.5), (b.0 + 1.5, b.1)], 2.6, 0.8, [150, 128, 104, 255]);
+            stroke(r, &[a, b], 2.4, 0.7, VOID);
+        }
+    });
 }
 
 /// Old bones, a skull among them. Walked over.
 pub(super) fn bones(r: &mut HiResRoom, x: isize, y: isize) {
-    if !r.render_pixels {
-        return;
-    }
-    let (fx, fy) = (x as f32, y as f32);
-    limb(r, &[(fx + 22.0, fy + 4.0), (fx + 52.0, fy + 14.0)], 2.6, 2.6, BONE);
-    r.ellipse_px(fx + 52.0, fy + 11.0, 3.6, 3.0, BONE);
-    r.ellipse_px(fx + 53.0, fy + 17.0, 3.6, 3.0, BONE);
-    limb(r, &[(fx + 14.0, fy + 26.0), (fx + 46.0, fy + 22.0)], 2.2, 2.2, BONE);
-    for k in 0..4 {
-        let rx = fx + 58.0 + k as f32 * 8.0;
-        stroke(r, &[(rx, fy + 28.0), (rx + 5.0, fy + 14.0), (rx + 12.0, fy + 10.0)], 2.6, 1.6, OUT);
-        stroke(r, &[(rx, fy + 28.0), (rx + 5.0, fy + 14.0), (rx + 12.0, fy + 10.0)], 1.5, 0.8, BONE);
-    }
-    r.ellipse_px(fx + 8.0, fy + 9.0, 11.0, 10.0, OUT);
-    r.ellipse_px(fx + 8.0, fy + 9.0, 9.0, 8.0, BONE);
-    r.rect_px(x + 4, y + 14, 9, 7, OUT);
-    r.rect_px(x + 5, y + 14, 7, 5, shade(BONE, -24));
-    for k in [3isize, 10] {
-        r.rect_px(x + k, y + 7, 4, 5, OUT);
-    }
-    for k in [6isize, 9] {
-        r.vline_px(x + k, y + 15, y + 18, OUT);
-    }
+    r.lying(|r| r.at_size(0.58, x as f32 + 46.0, y as f32 + 14.0, |r| {
+        if !r.render_pixels {
+            return;
+        }
+        let (fx, fy) = (x as f32, y as f32);
+        limb(r, &[(fx + 22.0, fy + 4.0), (fx + 52.0, fy + 14.0)], 2.6, 2.6, BONE);
+        r.ellipse_px(fx + 52.0, fy + 11.0, 3.6, 3.0, BONE);
+        r.ellipse_px(fx + 53.0, fy + 17.0, 3.6, 3.0, BONE);
+        limb(r, &[(fx + 14.0, fy + 26.0), (fx + 46.0, fy + 22.0)], 2.2, 2.2, BONE);
+        for k in 0..4 {
+            let rx = fx + 58.0 + k as f32 * 8.0;
+            stroke(r, &[(rx, fy + 28.0), (rx + 5.0, fy + 14.0), (rx + 12.0, fy + 10.0)], 2.6, 1.6, OUT);
+            stroke(r, &[(rx, fy + 28.0), (rx + 5.0, fy + 14.0), (rx + 12.0, fy + 10.0)], 1.5, 0.8, BONE);
+        }
+        r.ellipse_px(fx + 8.0, fy + 9.0, 11.0, 10.0, OUT);
+        r.ellipse_px(fx + 8.0, fy + 9.0, 9.0, 8.0, BONE);
+        r.rect_px(x + 4, y + 14, 9, 7, OUT);
+        r.rect_px(x + 5, y + 14, 7, 5, shade(BONE, -24));
+        for k in [3isize, 10] {
+            r.rect_px(x + k, y + 7, 4, 5, OUT);
+        }
+        for k in [6isize, 9] {
+            r.vline_px(x + k, y + 15, y + 18, OUT);
+        }
+    }));
 }
 
 /// Loose boards fallen from the roof. Walked over.
 pub(super) fn fallen_boards(r: &mut HiResRoom, x: isize, y: isize, salt: usize) {
-    if !r.render_pixels {
-        return;
-    }
-    for k in 0..4usize {
-        let h = tile_hash(salt + k, salt * 7 + k);
-        let (ax, ay) = ((x + (h % 60) as isize) as f32, (y + (h / 60 % 40) as isize) as f32);
-        let a = (h / 2400 % 100) as f32 / 100.0 * 2.4 - 1.2;
-        let len = 44.0 + (h / 7 % 40) as f32;
-        let b = (ax + a.cos() * len, ay + a.sin() * len);
-        stroke(r, &[(ax + 3.0, ay + 4.0), (b.0 + 3.0, b.1 + 4.0)], 4.6, 4.6, [30, 23, 20, 255]);
-        stroke(r, &[(ax, ay), b], 4.4, 4.4, OUT);
-        stroke(r, &[(ax, ay), b], 3.0, 3.0, shade([108, 90, 72, 255], (h % 30) as i16 - 15));
-        stroke(r, &[(ax, ay - 1.0), (b.0, b.1 - 1.0)], 0.8, 0.8, [146, 126, 104, 255]);
-    }
+    r.lying(|r| {
+        if !r.render_pixels {
+            return;
+        }
+        for k in 0..4usize {
+            let h = tile_hash(salt + k, salt * 7 + k);
+            let (ax, ay) = ((x + (h % 60) as isize) as f32, (y + (h / 60 % 40) as isize) as f32);
+            let a = (h / 2400 % 100) as f32 / 100.0 * 2.4 - 1.2;
+            let len = 44.0 + (h / 7 % 40) as f32;
+            let b = (ax + a.cos() * len, ay + a.sin() * len);
+            stroke(r, &[(ax + 3.0, ay + 4.0), (b.0 + 3.0, b.1 + 4.0)], 4.6, 4.6, [30, 23, 20, 255]);
+            stroke(r, &[(ax, ay), b], 4.4, 4.4, OUT);
+            stroke(r, &[(ax, ay), b], 3.0, 3.0, shade([108, 90, 72, 255], (h % 30) as i16 - 15));
+            stroke(r, &[(ax, ay - 1.0), (b.0, b.1 - 1.0)], 0.8, 0.8, [146, 126, 104, 255]);
+        }
+    });
 }
 
 /// A breach in the back wall: grey daylight and vines, and the light it throws on the floor.
-fn breach(r: &mut HiResRoom, tx: isize, tw: isize) {
+pub(super) fn breach(r: &mut HiResRoom, tx: isize, tw: isize) {
     if !r.render_pixels {
         return;
     }
@@ -250,40 +258,44 @@ fn breach(r: &mut HiResRoom, tx: isize, tw: isize) {
 
 /// Shelves with most of what was on them gone.
 pub(super) fn swept_bare(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
-    if !r.render_pixels {
-        return;
-    }
-    for row in 0..2isize {
-        for k in 0..tw * 2 {
-            if tile_hash((tx * 5 + k) as usize, (ty * 3 + row) as usize) % 100 < 80 {
-                r.rect_px(tx * 16 + 2 + k * 8, ty * 16 + 5 + row * 12, 8, 9, [38, 29, 25, 255]);
+    r.lying(|r| {
+        if !r.render_pixels {
+            return;
+        }
+        for row in 0..2isize {
+            for k in 0..tw * 2 {
+                if tile_hash((tx * 5 + k) as usize, (ty * 3 + row) as usize) % 100 < 80 {
+                    r.rect_px(tx * 16 + 2 + k * 8, ty * 16 + 5 + row * 12, 8, 9, [38, 29, 25, 255]);
+                }
             }
         }
-    }
+    });
 }
 
 /// A bed of torn hides, brush and splintered beams.
 pub(super) fn nest(r: &mut HiResRoom, cx: f32, cy: f32, rx: f32, ry: f32) {
-    if !r.render_pixels {
-        return;
-    }
-    r.ellipse_px(cx + 4.0, cy + 8.0, rx, ry, [20, 15, 14, 255]);
-    r.ellipse_px(cx, cy, rx, ry, [52, 40, 32, 255]);
-    let mut k = 0usize;
-    while k < 130 {
-        let h = tile_hash(k + 17, cx as usize + k * 3);
-        let a = k as f32 / 130.0 * std::f32::consts::TAU * 3.0;
-        let d = 0.62 + (h % 40) as f32 / 100.0;
-        let (x, y) = (cx + a.cos() * rx * d, cy + a.sin() * ry * d);
-        let turn = a + 1.2 + (h / 40 % 80) as f32 / 100.0;
-        let len = 16.0 + (h / 3200 % 22) as f32;
-        let end = (x + turn.cos() * len, y + turn.sin() * len * 0.7);
-        stroke(r, &[(x, y), end], 2.8, 1.6, OUT);
-        let col = [[104, 82, 60, 255], [82, 62, 46, 255], [126, 104, 78, 255], [66, 80, 46, 255]][h % 4];
-        stroke(r, &[(x, y - 0.6), (end.0, end.1 - 0.6)], 1.6, 0.8, col);
-        k += 1;
-    }
-    r.ellipse_px(cx, cy, rx * 0.62, ry * 0.6, [70, 50, 38, 255]);
+    r.lying(|r| {
+        if !r.render_pixels {
+            return;
+        }
+        r.ellipse_px(cx + 4.0, cy + 8.0, rx, ry, [20, 15, 14, 255]);
+        r.ellipse_px(cx, cy, rx, ry, [52, 40, 32, 255]);
+        let mut k = 0usize;
+        while k < 130 {
+            let h = tile_hash(k + 17, cx as usize + k * 3);
+            let a = k as f32 / 130.0 * std::f32::consts::TAU * 3.0;
+            let d = 0.62 + (h % 40) as f32 / 100.0;
+            let (x, y) = (cx + a.cos() * rx * d, cy + a.sin() * ry * d);
+            let turn = a + 1.2 + (h / 40 % 80) as f32 / 100.0;
+            let len = 16.0 + (h / 3200 % 22) as f32;
+            let end = (x + turn.cos() * len, y + turn.sin() * len * 0.7);
+            stroke(r, &[(x, y), end], 2.8, 1.6, OUT);
+            let col = [[104, 82, 60, 255], [82, 62, 46, 255], [126, 104, 78, 255], [66, 80, 46, 255]][h % 4];
+            stroke(r, &[(x, y - 0.6), (end.0, end.1 - 0.6)], 1.6, 0.8, col);
+            k += 1;
+        }
+        r.ellipse_px(cx, cy, rx * 0.62, ry * 0.6, [70, 50, 38, 255]);
+    });
 }
 
 /// One of the Nephilim asleep on its back, seen from above, its middle at (cx, cy): eleven tiles
@@ -459,56 +471,62 @@ fn saw_blade(r: &mut HiResRoom, cx: f32, cy: f32, rad: f32) {
 }
 
 pub(super) fn rails_h(r: &mut HiResRoom, tx0: isize, tx1: isize, ty: isize) {
-    if !r.render_pixels {
-        return;
-    }
-    for x in (tx0 * 16..tx1 * 16).step_by(26) {
-        if tile_hash(x as usize, 3) % 7 != 0 {
-            r.rect_px(x, ty * 16 - 4, 11, 56, OUT);
-            r.rect_px(x + 1, ty * 16 - 3, 9, 54, [74, 58, 46, 255]);
+    r.lying(|r| {
+        if !r.render_pixels {
+            return;
         }
-    }
-    for y in [ty * 16 + 5, ty * 16 + 39] {
-        r.rect_px(tx0 * 16, y, (tx1 - tx0) * 16, 6, OUT);
-        r.rect_px(tx0 * 16, y + 1, (tx1 - tx0) * 16, 3, shade(RUST, -10));
-        r.hline_px(tx0 * 16, tx1 * 16, y + 1, shade(IRON, 40));
-    }
+        for x in (tx0 * 16..tx1 * 16).step_by(26) {
+            if tile_hash(x as usize, 3) % 7 != 0 {
+                r.rect_px(x, ty * 16 - 4, 11, 56, OUT);
+                r.rect_px(x + 1, ty * 16 - 3, 9, 54, [74, 58, 46, 255]);
+            }
+        }
+        for y in [ty * 16 + 5, ty * 16 + 39] {
+            r.rect_px(tx0 * 16, y, (tx1 - tx0) * 16, 6, OUT);
+            r.rect_px(tx0 * 16, y + 1, (tx1 - tx0) * 16, 3, shade(RUST, -10));
+            r.hline_px(tx0 * 16, tx1 * 16, y + 1, shade(IRON, 40));
+        }
+    });
 }
 
 fn rails_v(r: &mut HiResRoom, tx: isize, ty0: isize, ty1: isize) {
-    if !r.render_pixels {
-        return;
-    }
-    for y in (ty0 * 16..ty1 * 16).step_by(26) {
-        if tile_hash(y as usize, tx as usize) % 7 != 0 {
-            r.rect_px(tx * 16 - 10, y, 116, 11, OUT);
-            r.rect_px(tx * 16 - 9, y + 1, 114, 9, [74, 58, 46, 255]);
+    r.lying(|r| {
+        if !r.render_pixels {
+            return;
         }
-    }
-    for x in [tx * 16 + 6, tx * 16 + 82] {
-        r.rect_px(x, ty0 * 16, 7, (ty1 - ty0) * 16, OUT);
-        r.rect_px(x + 1, ty0 * 16, 4, (ty1 - ty0) * 16, shade(RUST, -10));
-        r.vline_px(x + 1, ty0 * 16, ty1 * 16, shade(IRON, 40));
-    }
+        for y in (ty0 * 16..ty1 * 16).step_by(26) {
+            if tile_hash(y as usize, tx as usize) % 7 != 0 {
+                r.rect_px(tx * 16 - 10, y, 116, 11, OUT);
+                r.rect_px(tx * 16 - 9, y + 1, 114, 9, [74, 58, 46, 255]);
+            }
+        }
+        for x in [tx * 16 + 6, tx * 16 + 82] {
+            r.rect_px(x, ty0 * 16, 7, (ty1 - ty0) * 16, OUT);
+            r.rect_px(x + 1, ty0 * 16, 4, (ty1 - ty0) * 16, shade(RUST, -10));
+            r.vline_px(x + 1, ty0 * 16, ty1 * 16, shade(IRON, 40));
+        }
+    });
 }
 
 /// Sawdust, or ash, or standing water, lying on the floor in a ragged pool.
 pub(super) fn pool(r: &mut HiResRoom, cx: f32, cy: f32, rx: f32, ry: f32, col: Rgba) {
-    if !r.render_pixels {
-        return;
-    }
-    for y in (cy - ry * 1.2) as isize..(cy + ry * 1.2) as isize {
-        for x in (cx - rx * 1.2) as isize..(cx + rx * 1.2) as isize {
-            let (dx, dy) = ((x as f32 - cx) / rx, (y as f32 - cy) / ry);
-            let a = dy.atan2(dx);
-            let edge = 1.0 + 0.05 * (a * 3.0 + cx).sin() + 0.05 * (a * 7.0 + cy).sin() + 0.03 * (a * 13.0).sin();
-            let d = (dx * dx + dy * dy).sqrt() / edge;
-            let g = (tile_hash(x.max(0) as usize / 2, y.max(0) as usize / 2) % 100) as f32 / 100.0;
-            if d + g * 0.16 < 1.0 {
-                r.set_px(x, y, shade(col, (g * 22.0) as i16 - 11 + ((1.0 - d) * 12.0) as i16));
+    r.lying(|r| {
+        if !r.render_pixels {
+            return;
+        }
+        for y in (cy - ry * 1.2) as isize..(cy + ry * 1.2) as isize {
+            for x in (cx - rx * 1.2) as isize..(cx + rx * 1.2) as isize {
+                let (dx, dy) = ((x as f32 - cx) / rx, (y as f32 - cy) / ry);
+                let a = dy.atan2(dx);
+                let edge = 1.0 + 0.05 * (a * 3.0 + cx).sin() + 0.05 * (a * 7.0 + cy).sin() + 0.03 * (a * 13.0).sin();
+                let d = (dx * dx + dy * dy).sqrt() / edge;
+                let g = (tile_hash(x.max(0) as usize / 2, y.max(0) as usize / 2) % 100) as f32 / 100.0;
+                if d + g * 0.16 < 1.0 {
+                    r.set_px(x, y, shade(col, (g * 22.0) as i16 - 11 + ((1.0 - d) * 12.0) as i16));
+                }
             }
         }
-    }
+    });
 }
 
 /// An iron stove on its side, its pipe down across the floor.
@@ -910,12 +928,15 @@ pub(super) fn build_burned_bunkhouse(render_pixels: bool) -> HiResRoom {
     if r.render_pixels {
         for (a, b) in [((700.0, 110.0), (1010.0, 420.0)), ((1200.0, 90.0), (900.0, 360.0)), ((820.0, 560.0), (1200.0, 460.0))] {
             stroke(&mut r, &[(a.0 + 5.0, a.1 + 9.0), (b.0 + 5.0, b.1 + 9.0)], 12.0, 12.0, [12, 10, 11, 255]);
-            limb(&mut r, &[a, b], 11.0, 9.0, [44, 38, 38, 255]);
-            for k in 0..16 {
-                let t = k as f32 / 16.0;
-                let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-                stroke(&mut r, &[(p.0 - 6.0, p.1 - 6.0), (p.0 + 5.0, p.1 + 7.0)], 1.0, 1.0, VOID);
-            }
+            // (Leaning, still, with room to go under.)
+            r.hanging(|r| {
+                limb(r, &[a, b], 11.0, 9.0, [44, 38, 38, 255]);
+                for k in 0..16 {
+                    let t = k as f32 / 16.0;
+                    let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    stroke(r, &[(p.0 - 6.0, p.1 - 6.0), (p.0 + 5.0, p.1 + 7.0)], 1.0, 1.0, VOID);
+                }
+            });
         }
     }
     pool(&mut r, 1000.0, 500.0, 170.0, 60.0, [54, 50, 52, 255]);

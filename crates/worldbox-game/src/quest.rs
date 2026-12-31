@@ -1,66 +1,154 @@
-//! The quest the player is following, shown in the world: a gold pin bobbing over the place the
-//! quest sends them to, a magnifying glass over their character's head (they're out looking),
-//! and a soft ring on the ground at the spot. The page says what to show through
-//! `window.__wbQuest = { who, tx, ty, top }` (the spot on the ground and the tile row of its
-//! roof; missing when a quest has no place), and
-//! asks the camera to go there by setting `window.__wbQuestFocus = true`.
+//! What there is of the main quest to be seen in the Nephilim Forest, by whoever's got far enough
+//! with it to be looking (`window.__wbQuestStep`): Sawdust's tracks, and what's at the end of them.
+//! Nothing here points the way or can be clicked: the character's told what to do in words.
 
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::image::ImageSampler;
+use worldbox_core::village::quest::{self, Trail};
+use worldbox_core::village::{travel, Spot};
 use worldbox_core::{WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
-use crate::sprites::UnitVisualPool;
 use crate::SandboxRes;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-export function wb_quest_target() {
-  const q = (typeof window !== 'undefined') ? window.__wbQuest : null;
-  if (!q || !q.who) return '';
-  const n = (v) => (typeof v === 'number' && isFinite(v)) ? String(v) : '';
-  return n(q.tx) + '|' + n(q.ty) + '|' + n(q.top) + '|' + String(q.who);
+export function wb_quest_step() {
+  const n = (typeof window !== 'undefined') ? window.__wbQuestStep : null;
+  return typeof n === 'number' ? n : -1;
 }
-export function wb_take_quest_focus() {
-  if (typeof window === 'undefined' || !window.__wbQuestFocus) return false;
-  window.__wbQuestFocus = false;
-  return true;
+export function wb_pop_face() {
+  const q = (typeof window !== 'undefined') && window.__wbFaceAsk;
+  return Array.isArray(q) && q.length ? String(q.shift() || '') : '';
+}
+export function wb_put_face(name, url) {
+  if (typeof window !== 'undefined' && typeof window.__wbFaceGot === 'function') window.__wbFaceGot(name, url);
 }
 "#)]
 extern "C" {
-    fn wb_quest_target() -> String;
-    fn wb_take_quest_focus() -> bool;
+    /// How many steps of the main quest whoever's being played has done, or -1.
+    fn wb_quest_step() -> i32;
+    /// Somebody the page wants a picture of, to go beside what they say.
+    fn wb_pop_face() -> String;
+    fn wb_put_face(name: &str, url: &str);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn wb_quest_target() -> String {
+fn wb_quest_step() -> i32 {
+    -1
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_face() -> String {
     String::new()
 }
-
 #[cfg(not(target_arch = "wasm32"))]
-fn wb_take_quest_focus() -> bool {
-    false
+fn wb_put_face(_name: &str, _url: &str) {}
+
+/// Something of the main quest's lying on the ground, or a print on the way to it.
+#[derive(Component)]
+pub struct QuestSign;
+
+/// Which part of the forest there are signs of the quest in, and for somebody how far along.
+type Shown = Option<(&'static str, i32)>;
+
+/// Out of doors, what lies flat on the ground is drawn under everybody's feet.
+const ON_THE_GROUND: f32 = 1.2;
+/// How far apart a dog's prints are, and a giant's, along the way they went.
+const PAWS: f32 = 8.0;
+const STRIDE: f32 = 64.0;
+
+/// The way from one tile to another by the trails, as points every `every` units with which way
+/// they're heading there.
+fn along(world: &worldbox_core::World, trail: &Trail, every: f32) -> Vec<(Vec2, Vec2)> {
+    let mut way = vec![trail.from];
+    way.extend(travel::path(world, trail.from, trail.to));
+    // (Eased round the corners, as a dog would go.)
+    let raw: Vec<Vec2> = way.iter().map(|&(x, y)| tile_to_world(x as f32 + 0.5, y as f32 + 0.5)).collect();
+    let points: Vec<Vec2> = (0..raw.len())
+        .map(|i| {
+            let near = &raw[i.saturating_sub(3)..(i + 4).min(raw.len())];
+            near.iter().sum::<Vec2>() / near.len() as f32
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut left = every;
+    for w in points.windows(2) {
+        let (mut at, len) = (0.0, w[0].distance(w[1]));
+        while len - at >= left {
+            at += left;
+            left = every;
+            out.push((w[0].lerp(w[1], at / len), (w[1] - w[0]) / len));
+        }
+        left -= len - at;
+    }
+    out
 }
 
-#[derive(Component)]
-pub struct QuestPin;
-
-#[derive(Component)]
-pub struct QuestSeeker;
-
-#[derive(Resource, Default)]
-pub struct QuestMarker {
-    who: String,
-    /// The spot on the ground, and where the pin floats (over the roof or sign).
-    target: Option<Vec2>,
-    pin_at: Option<Vec2>,
-    poll: f32,
+/// Lays out what there is of the quest to be seen in this part of the forest: Sawdust's prints, the
+/// ones beside them, and what's at the end of them. Only whoever's looking for him sees any of it.
+pub fn sync_quest_signs(
+    mut commands: Commands,
+    sandbox: Res<SandboxRes>,
+    mut images: ResMut<Assets<Image>>,
+    signs: Query<Entity, With<QuestSign>>,
+    mut shown: Local<Shown>,
+    mut art_of: Local<Vec<Handle<Image>>>,
+) {
+    let who = wb_pop_face();
+    if !who.is_empty() {
+        if let Ok(Some(png)) = crate::local::selfie::render_portrait_png(&sandbox.world, &who) {
+            wb_put_face(&who, &crate::local::data_url(&png));
+        }
+    }
+    let step = wb_quest_step();
+    // (The name of the world changes before the world does: it's the forest when it looks like it.)
+    let woods = crate::nephilim::in_deep_woods().filter(|_| step >= 0 && worldbox_core::village::deep_woods::is_deep_woods(&sandbox.world));
+    let now = woods.map(|w| (w, step));
+    if *shown == now {
+        return;
+    }
+    *shown = now;
+    for e in &signs {
+        commands.entity(e).despawn();
+    }
+    let Some((slug, step)) = now else { return };
+    if art_of.is_empty() {
+        let earth = [('O', [38, 28, 18, 150]), ('o', [38, 28, 18, 95])];
+        art_of.push(art(&mut images, &[".O.O.", "O.O.O", ".OOO.", "OOOOO", ".O.O."], &earth));
+        art_of.push(art(
+            &mut images,
+            &["..O.O.O.O...", ".OO.O.O.OO..", ".oOOOOOOOOo.", ".OOOOOOOOOO.", ".OOOOOOOOOo.", "..OOOOOOOO..", "..oOOOOOO...", "...OOOOOO...", "...OOOOOo...", "...OOOOO....", "..OOOOOO....", "..OOOOOOo...", "..OOOOOO....", "...oOOo....."],
+            &earth,
+        ));
+    }
+    for trail in quest::trails(Spot::from_slug(slug).unwrap_or(Spot::TOWN), step as usize) {
+        let mut print = |at: Vec2, to: Vec2, side: f32, size: Vec2, which: usize| {
+            let across = Vec2::new(-to.y, to.x) * side;
+            commands.spawn((
+                QuestSign,
+                Sprite { image: art_of[which].clone(), custom_size: Some(size), ..default() },
+                Transform::from_translation((at + across).extend(ON_THE_GROUND)).with_rotation(Quat::from_rotation_z(to.y.atan2(to.x) - std::f32::consts::FRAC_PI_2)),
+            ));
+        };
+        for (i, (at, to)) in along(&sandbox.world, &trail, PAWS).into_iter().enumerate() {
+            print(at, to, if i % 2 == 0 { 1.3 } else { -1.3 }, Vec2::splat(2.6), 0);
+        }
+        // (Something else came as far as the stones, and went on with him.)
+        if trail.lies.is_none() || step >= 3 {
+            for (i, (at, to)) in along(&sandbox.world, &trail, STRIDE).into_iter().enumerate() {
+                print(at, to, if i % 2 == 0 { 7.0 } else { -7.0 }, Vec2::new(17.0, 20.0), 1);
+            }
+        }
+        if let Some(Ok(p)) = trail.lies.map(|a| worldbox_core::parse_pixel_art(a, worldbox_core::MAX_STRUCT_ART_DIM)) {
+            let at = tile_to_world(trail.to.0 as f32 + 0.5, trail.to.1 as f32 + 0.5);
+            let size = Vec2::new(p.width as f32, p.height as f32) * worldbox_core::village::scale::KEEPSAKE;
+            let image = crate::sprites::make_rgba_image(&mut images, p.width, p.height, p.pixels.clone());
+            commands.spawn((QuestSign, Sprite { image, custom_size: Some(size), ..default() }, Transform::from_translation(at.extend(ON_THE_GROUND + 0.02))));
+        }
+    }
 }
-
-/// Above the world and its people, below a building's opened-up inside (z 18+).
-const PIN_Z: f32 = 12.0;
 
 fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
     Vec2::new(
@@ -91,166 +179,4 @@ fn art(images: &mut Assets<Image>, rows: &[&str], colours: &[(char, [u8; 4])]) -
     );
     img.sampler = ImageSampler::nearest();
     images.add(img)
-}
-
-const OUTLINE: [u8; 4] = [43, 26, 12, 255];
-
-pub fn setup_quest_marker(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    // A gold map pin with a "!" on it.
-    let pin = art(
-        &mut images,
-        &[
-            "...OOOOO...",
-            "..OhhGGGO..",
-            ".OhGGdGGGO.",
-            "OhGGGdGGGGO",
-            "OGGGGdGGGGO",
-            "OGGGGdGGGsO",
-            "OGGGGGGGGsO",
-            "OGGGGdGGGsO",
-            ".OGGGGGGsO.",
-            "..OGGGGsO..",
-            "...OGGsO...",
-            "....OGO....",
-            ".....O.....",
-        ],
-        &[('O', OUTLINE), ('G', [242, 201, 76, 255]), ('h', [255, 243, 176, 255]), ('s', [196, 140, 30, 255]), ('d', [90, 42, 10, 255])],
-    );
-    // A magnifying glass in a round cream badge with a little tail: they're out looking.
-    let glass = art(
-        &mut images,
-        &[
-            "....OOOOOOO....",
-            "..OOcccccccOO..",
-            ".OcccOOOOcccsO.",
-            ".OccOLLLLOccsO.",
-            "OccOLWWLLLOccsO",
-            "OccOLWLLLLOccsO",
-            "OccOLLLLLLOccsO",
-            "OccOLLLLLLOccsO",
-            "OcccOLLLLOccssO",
-            ".OcccOOOOBBcsO.",
-            ".OcccccccOBBsO.",
-            "..OOssccssOBO..",
-            "....OOOsOOOO...",
-            "......OsO......",
-            ".......O.......",
-        ],
-        &[('O', OUTLINE), ('c', [255, 246, 222, 255]), ('s', [214, 196, 160, 255]), ('L', [150, 210, 248, 255]),
-          ('W', [255, 255, 255, 255]), ('B', [122, 75, 42, 255])],
-    );
-    commands.insert_resource(QuestMarker::default());
-    commands.spawn((
-        QuestPin,
-        Sprite { image: pin, custom_size: Some(Vec2::new(11.0, 13.0) * 1.3), ..default() },
-        Transform::from_xyz(0.0, 0.0, PIN_Z),
-        Visibility::Hidden,
-    ));
-    commands.spawn((
-        QuestSeeker,
-        Sprite { image: glass, custom_size: Some(Vec2::new(15.0, 15.0)), ..default() },
-        Transform::from_xyz(0.0, 0.0, PIN_Z),
-        Visibility::Hidden,
-    ));
-}
-
-#[allow(clippy::type_complexity)]
-pub fn sync_quest_marker(
-    time: Res<Time>,
-    mut sandbox: ResMut<SandboxRes>,
-    pool: Res<UnitVisualPool>,
-    mut marker: ResMut<QuestMarker>,
-    mut pin_q: Query<(&mut Transform, &mut Visibility), (With<QuestPin>, Without<QuestSeeker>)>,
-    mut seek_q: Query<(&mut Transform, &mut Visibility), (With<QuestSeeker>, Without<QuestPin>)>,
-    mut gizmos: Gizmos,
-) {
-    marker.poll -= time.delta_secs();
-    if marker.poll <= 0.0 {
-        marker.poll = 0.25;
-        let raw = wb_quest_target();
-        let mut parts = raw.splitn(4, '|');
-        let tx = parts.next().and_then(|v| v.parse::<f32>().ok());
-        let ty = parts.next().and_then(|v| v.parse::<f32>().ok());
-        let top = parts.next().and_then(|v| v.parse::<f32>().ok());
-        marker.who = parts.next().unwrap_or("").to_string();
-        marker.target = match (tx, ty) {
-            (Some(x), Some(y)) => Some(tile_to_world(x, y)),
-            _ => None,
-        };
-        marker.pin_at = match (tx, top.or(ty)) {
-            (Some(x), Some(y)) => Some(tile_to_world(x, y)),
-            _ => None,
-        };
-    }
-    let t = time.elapsed_secs();
-
-    // Where the character is: their drawn spot, or over the building they're inside.
-    let who = marker.who.clone();
-    let seeker_at = if who.is_empty() {
-        None
-    } else {
-        sandbox
-            .world
-            .units
-            .iter()
-            .find(|u| u.name.eq_ignore_ascii_case(&who))
-            .map(|u| match u.inside_home {
-                // Inside: over the building's roof.
-                Some((hx, hy)) => tile_to_world(hx as f32 + 0.5, hy as f32) + Vec2::new(0.0, 22.0),
-                None => pool
-                    .map
-                    .get(&u.id)
-                    .map(|v| Vec2::new(v.vis_wx, v.vis_wy))
-                    .unwrap_or_else(|| tile_to_world(u.x, u.y) + Vec2::new(0.0, 2.0)),
-            })
-    };
-
-    if wb_take_quest_focus() {
-        sandbox.pending_focus_tile = marker.target.or(seeker_at);
-    }
-
-    if let Ok((mut tf, mut vis)) = pin_q.get_single_mut() {
-        match (marker.target, marker.pin_at) {
-            (Some(p), Some(top)) => {
-                let bob = (t * 3.2).sin() * 1.6;
-                tf.translation = Vec3::new(top.x, top.y + 18.0 + bob, PIN_Z);
-                *vis = Visibility::Visible;
-                // A ring on the ground that breathes, so the spot reads from far out.
-                let r = 9.0 + (t * 2.0).sin().abs() * 3.0;
-                let col = Color::srgba(1.0, 0.82, 0.3, 0.85);
-                let ground = p;
-                gizmos.ellipse_2d(Isometry2d::from_translation(ground), Vec2::new(r, r * 0.55), col);
-                gizmos.ellipse_2d(Isometry2d::from_translation(ground), Vec2::new(r * 0.6, r * 0.33), col.with_alpha(0.5));
-            }
-            _ => *vis = Visibility::Hidden,
-        }
-    }
-
-    if let Ok((mut tf, mut vis)) = seek_q.get_single_mut() {
-        match seeker_at {
-            Some(p) => {
-                let sway = (t * 2.4).sin() * 0.12;
-                tf.translation = Vec3::new(p.x, p.y + 18.0 + (t * 4.0).sin().abs() * 1.5, PIN_Z);
-                tf.rotation = Quat::from_rotation_z(sway);
-                *vis = Visibility::Visible;
-                // A faint dotted trail from the character towards the spot.
-                if let Some(goal) = marker.target {
-                    let d = goal - p;
-                    let len = d.length();
-                    if len > 24.0 {
-                        let dir = d / len;
-                        let step = 7.0;
-                        let shift = (t * 10.0) % step;
-                        let mut s = 10.0 + shift;
-                        while s < (len - 12.0).min(220.0) {
-                            let a = p + dir * s;
-                            gizmos.line_2d(a, a + dir * 2.5, Color::srgba(1.0, 0.86, 0.4, 0.75));
-                            s += step;
-                        }
-                    }
-                }
-            }
-            None => *vis = Visibility::Hidden,
-        }
-    }
 }

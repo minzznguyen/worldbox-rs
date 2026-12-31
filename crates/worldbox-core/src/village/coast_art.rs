@@ -94,9 +94,10 @@ pub(super) fn keepers_house() -> String {
         c.vline(x - 1, 28, 43, OUT);
     }
     c.rect(20, 29, 9, 15, OUT);
-    c.rect(21, 30, 7, 14, BLUE);
-    c.rect(22, 31, 5, 4, GLASS);
-    c.vline(24, 31, 34, WHITE);
+    c.rect(21, 30, 7, 2, GLASS);
+    c.rect(21, 33, 7, 11, BLUE);
+    c.rect(22, 34, 5, 3, GLASS);
+    c.vline(24, 34, 36, WHITE);
     c.set(26, 38, LAMP);
     c.rect(18, 43, 14, 3, OUT);
     c.hline(19, 30, 44, STONE);

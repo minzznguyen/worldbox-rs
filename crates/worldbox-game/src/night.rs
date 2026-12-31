@@ -12,6 +12,7 @@ use worldbox_core::daytime;
 use worldbox_core::village::casino_town::{self, CasinoThing};
 use worldbox_core::village::coast::{coast_props, CoastThing};
 use worldbox_core::village::crater::{CRATER_X, CRATER_Y};
+use worldbox_core::village::ghost_town::{is_ghost_town, LIT_LAMP};
 use worldbox_core::village::summer_camp::{left_behind, Left};
 use worldbox_core::{TileKind, World, WORLD_H, WORLD_W};
 
@@ -104,10 +105,14 @@ fn lights(world: &World, coast: Option<usize>, camp: bool) -> Vec<Light> {
     if world.tile(CRATER_X as usize, CRATER_Y as usize) == TileKind::Abyss {
         add(CRATER_X, CRATER_Y, 26.0, 0.8, EMBER);
     }
+    if is_ghost_town(world) {
+        // One lamp in the whole town still comes on.
+        add(LIT_LAMP.0 + 0.8, LIT_LAMP.1 - 2.2, 8.0, 0.9, LAMP);
+    }
     if camp {
         for p in left_behind(world) {
             match p.what {
-                Left::Lamp => add(p.x, p.y, 7.0, 0.85, LAMP),
+                Left::Lamp => add(p.x, p.y, 5.5, 0.85, LAMP),
                 Left::Fort => add(p.x, p.y, 4.5, 0.7, LAMP),
                 Left::FireRing if p.x < 150.0 => add(p.x, p.y - 0.6, 4.0, 0.55, EMBER),
                 _ => {}
@@ -117,9 +122,9 @@ fn lights(world: &World, coast: Option<usize>, camp: bool) -> Vec<Light> {
     if let Some(part) = coast {
         for p in coast_props(part, world) {
             match p.thing {
-                CoastThing::Lamp => add(p.x, p.y, 6.5, 0.9, LAMP),
+                CoastThing::Lamp => add(p.x, p.y, 5.5, 0.9, LAMP),
                 CoastThing::BaitShack => add(p.x, p.y, 4.5, 0.6, WINDOW),
-                CoastThing::Lighthouse => add(p.x, p.y - 8.0, 11.0, 0.7, [255.0, 238.0, 190.0]),
+                CoastThing::Lighthouse => add(p.x, p.y - 7.0, 11.0, 0.7, [255.0, 238.0, 190.0]),
                 _ => {}
             }
         }
@@ -330,7 +335,7 @@ pub fn fall_of_night(
         let k = if cs.anim_fps > 0 { ((t * cs.anim_fps as f32) as usize + cs.id as usize) % (1 + cs.anim_frames.len()) } else { 0 };
         let art = if k == 0 { &cs.art } else { &cs.anim_frames[k - 1] };
         if !sky.pictures.contains_key(art) {
-            let picture = shine(art, neon || cs.name.contains("Bar")).map(|(w, h, raw)| image_of(&mut images, w, h, raw));
+            let picture = shine(art, neon || cs.rooms().contains("Bar")).map(|(w, h, raw)| image_of(&mut images, w, h, raw));
             sky.pictures.insert(art.clone(), picture);
         }
         let picture = sky.pictures[art].clone();

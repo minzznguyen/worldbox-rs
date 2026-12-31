@@ -13,7 +13,7 @@ pub const WOOD: &str = ART_WOOD;
 pub const STONE: &str = ART_STONE;
 pub const BOAT: &str = ART_BOAT;
 
-/// Same mapping as the game's inspector (worldbox-game ui.rs `item_kind_art`).
+/// The picture for each of the plain things people carry (the notebook's, and the inspector's).
 pub fn item_kind_art(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::WoodenSword | ItemKind::StoneSword | ItemKind::IronSword | ItemKind::DiamondSword => {
@@ -48,6 +48,14 @@ pub fn icon_data_url(art: &str) -> String {
     }
     c.insert(art.to_string(), url.clone());
     url
+}
+
+/// The same for a picture that's already been drawn, known by `name` (its size is part of it).
+pub fn pixels_data_url(name: &str, w: usize, h: usize, px: &[[u8; 4]]) -> String {
+    static CACHE: OnceLock<Mutex<HashMap<(String, usize), String>>> = OnceLock::new();
+    let key = (name.to_string(), w);
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
+    cache.entry(key).or_insert_with(|| png_of(w, h, px).map(|b| format!("data:image/png;base64,{}", base64(&b))).unwrap_or_default()).clone()
 }
 
 fn png_of(w: usize, h: usize, px: &[[u8; 4]]) -> Option<Vec<u8>> {

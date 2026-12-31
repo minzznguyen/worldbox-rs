@@ -45,6 +45,16 @@ const RUINS: [Ruin; 9] = [
     Ruin { name: "Engine Shed", x: 128, y: 95, footprint: 4, outside: art::engine_shed_exterior, inside: art::engine_shed_interior },
 ];
 
+/// What one of the buildings looks like: its picture, and any others it goes through.
+pub(super) fn picture(name: &str) -> Option<(String, Vec<String>)> {
+    let pic = (RUINS.iter().find(|r| r.name == name)?.outside)();
+    // Eyes in the dark: a second shut, then three open.
+    Some(match pic.shut {
+        Some(shut) => (shut, vec![pic.open; 3]),
+        None => (pic.open, Vec::new()),
+    })
+}
+
 /// The main street, which the trail in runs down to, and the mud lanes from it to the doors.
 const LANES: [&[(isize, isize)]; 7] = [
     &[(85, 66), (92, 70), (105, 75), (120, 76), (131, 80), (146, 84), (160, 85)],
@@ -216,12 +226,7 @@ pub(super) fn build_logging_town(world: &mut World) {
         paint_lane(world, TileKind::Path, lane, 1.1);
     }
     for r in &RUINS {
-        let pic = (r.outside)();
-        // Eyes in the dark: a second shut, then three open.
-        let (base, frames) = match pic.shut {
-            Some(shut) => (shut, vec![pic.open; 3]),
-            None => (pic.open, Vec::new()),
-        };
+        let (base, frames) = picture(r.name).expect("one of them");
         world
             .place_custom_structure(
                 COMPANY.to_string(),

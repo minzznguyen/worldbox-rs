@@ -1,8 +1,8 @@
 //! Cold Crown, a ski resort on a mountain (ski_mountain.rs) that lies across four worlds: the
 //! village and its nursery slopes in Deer Creek, the yard and the old mine in Old Mine, the halfway
 //! station in Willow Marsh and the summit in Hop Fields. The guests left in a hurry some winters
-//! ago. The Nephilim came up out of the mine, and like it here (the game draws them, and the lifts
-//! that nobody turned off, from what is set out here).
+//! ago. The Nephilim came up out of the mine, and like it here (the game draws them, and what's
+//! left of the lifts, from what is set out here). None of the lifts will ever go again.
 //!
 //! Places are given on the whole mountain's map, 480 tiles by 300; [`local`] turns them into one
 //! world's own tiles.
@@ -56,8 +56,15 @@ const PLACES: [Place; 10] = [
     Place { name: "Summit Hut", x: 292, y: 57, footprint: 4, outside: art::summit, inside: || art::wrecked_room(10) },
 ];
 
+/// What one of the buildings looks like: its picture, and any others it goes through.
+pub(super) fn picture(name: &str) -> Option<(String, Vec<String>)> {
+    let pic = (PLACES.iter().find(|p| p.name == name)?.outside)();
+    // Eyes in the dark: a second shut, then three open.
+    Some((pic.shut, vec![pic.open; 3]))
+}
+
 /// Where the ways into each world meet, in its own tiles.
-fn hub(which: Which) -> (isize, isize) {
+pub(super) fn hub(which: Which) -> (isize, isize) {
     match which {
         (0, 0) => (160, 119),
         (1, 0) => (78, 92),
@@ -107,16 +114,16 @@ pub struct Lift {
     pub to: Spot2,
     /// Cabins rather than open chairs.
     pub cabins: bool,
-    /// Still going round, with nobody at the switch.
-    pub running: bool,
+    /// Which of its towers have snapped, counting from the bottom. The cable's down either side of them.
+    pub snapped: &'static [usize],
 }
 
 pub const LIFTS: [Lift; 5] = [
-    Lift { name: "Cold Crown Gondola", from: (166.0, 249.0), to: (166.0, 110.0), cabins: true, running: true },
-    Lift { name: "Summit Gondola", from: (172.0, 106.0), to: (285.0, 52.0), cabins: true, running: true },
-    Lift { name: "Snaggletooth Chair", from: (74.0, 246.0), to: (96.0, 78.0), cabins: false, running: true },
-    Lift { name: "Giants Stair Chair", from: (322.0, 256.0), to: (306.0, 70.0), cabins: false, running: false },
-    Lift { name: "Broken Horn Chair", from: (392.0, 258.0), to: (416.0, 84.0), cabins: false, running: true },
+    Lift { name: "Cold Crown Gondola", from: (166.0, 249.0), to: (166.0, 110.0), cabins: true, snapped: &[1, 5] },
+    Lift { name: "Summit Gondola", from: (172.0, 106.0), to: (285.0, 52.0), cabins: true, snapped: &[1, 4] },
+    Lift { name: "Snaggletooth Chair", from: (74.0, 246.0), to: (96.0, 78.0), cabins: false, snapped: &[1, 6] },
+    Lift { name: "Giants Stair Chair", from: (322.0, 256.0), to: (306.0, 70.0), cabins: false, snapped: &[1, 7] },
+    Lift { name: "Broken Horn Chair", from: (392.0, 258.0), to: (416.0, 84.0), cabins: false, snapped: &[1, 6] },
 ];
 
 /// Tiles between one lift tower and the next.
@@ -136,6 +143,11 @@ impl Lift {
     pub fn towers(&self) -> Vec<Spot2> {
         let n = (self.length() / TOWER_GAP).round().max(1.0) as usize;
         (0..=n).map(|i| self.at(i as f32 / n as f32)).collect()
+    }
+
+    /// Whether the cable's come down between a tower and the next one up.
+    pub fn is_down(&self, span: usize) -> bool {
+        self.snapped.iter().any(|&t| t == span || t == span + 1)
     }
 }
 
@@ -168,8 +180,10 @@ pub enum ResortThing {
     Net,
     OreCart,
     IceSpikes,
-    /// A chair off the dead lift.
+    /// A chair off one of the lifts.
     FallenChair,
+    /// A gondola cabin that came down with its cable, on its side with the glass gone.
+    FallenCabin,
     Sled,
     Boulder,
 }
@@ -188,7 +202,7 @@ const fn prop(thing: ResortThing, x: f32, y: f32, flip: bool) -> ResortProp {
 }
 
 use ResortThing::*;
-const FIXED: [ResortProp; 52] = [
+const FIXED: [ResortProp; 62] = [
     // The village.
     prop(WelcomeSign, 146.0, 276.0, false),
     prop(GiantSnowman, 118.0, 279.0, false),
@@ -208,6 +222,10 @@ const FIXED: [ResortProp; 52] = [
     prop(FrozenBones, 32.0, 252.0, true),
     prop(Sled, 152.0, 262.0, false),
     prop(Net, 176.0, 248.0, false),
+    prop(FallenCabin, 160.0, 236.0, false),
+    prop(FallenCabin, 170.0, 215.0, true),
+    prop(FallenChair, 72.0, 239.0, false),
+    prop(FallenChair, 79.0, 212.0, true),
     // The yard at Old Mine.
     prop(Snowcat, 356.0, 278.0, false),
     prop(Snowcat, 384.0, 279.0, true),
@@ -222,8 +240,9 @@ const FIXED: [ResortProp; 52] = [
     prop(IceSpikes, 409.0, 243.0, true),
     prop(Boulder, 450.0, 266.0, false),
     prop(Boulder, 396.0, 247.0, true),
-    prop(FallenChair, 317.0, 240.0, false),
-    prop(FallenChair, 325.0, 222.0, true),
+    prop(FallenChair, 313.0, 240.0, false),
+    prop(FallenChair, 325.0, 224.0, true),
+    prop(FallenChair, 390.0, 219.0, false),
     prop(Net, 340.0, 252.0, false),
     // Halfway up.
     prop(SkiRack, 153.0, 117.0, false),
@@ -236,11 +255,16 @@ const FIXED: [ResortProp; 52] = [
     prop(LostSkis, 170.0, 122.0, false),
     prop(Snowcat, 186.0, 119.0, true),
     prop(Net, 112.0, 112.0, false),
+    prop(FallenCabin, 170.0, 141.0, true),
+    prop(FallenCabin, 188.0, 107.0, false),
+    prop(FallenChair, 99.0, 85.0, true),
     // The top.
     prop(IceSpikes, 278.0, 56.0, false),
     prop(IceSpikes, 304.0, 58.0, true),
-    prop(FallenChair, 312.0, 92.0, true),
+    prop(FallenChair, 312.0, 94.0, true),
     prop(FallenChair, 304.0, 108.0, false),
+    prop(FallenCabin, 253.0, 69.0, true),
+    prop(FallenChair, 406.0, 117.0, false),
     prop(FrozenBones, 326.0, 104.0, false),
     prop(Boulder, 352.0, 112.0, false),
     prop(Snowcat, 336.0, 88.0, false),
@@ -369,8 +393,7 @@ pub(super) fn build_resort(world: &mut World, which: Which) {
         }
     }
     for p in PLACES.iter().filter(|p| (p.x / WORLD_W, p.y / WORLD_H) == which) {
-        let pic = (p.outside)();
-        // Eyes in the dark: a second shut, then three open.
+        let (base, frames) = picture(p.name).expect("one of them");
         world
             .place_custom_structure(
                 COMPANY.to_string(),
@@ -378,8 +401,8 @@ pub(super) fn build_resort(world: &mut World, which: Which) {
                 p.x % WORLD_W,
                 p.y % WORLD_H,
                 p.footprint,
-                pic.shut,
-                vec![pic.open; 3],
+                base,
+                frames,
                 1,
                 "none".to_string(),
                 Some((p.inside)()),
@@ -401,9 +424,9 @@ pub(super) fn build_resort(world: &mut World, which: Which) {
 /// What the news says when you first come into one of its worlds.
 pub(super) fn event(which: Which) -> &'static str {
     match which {
-        (0, 0) => "* Halfway up Cold Crown. The gondola still stops here every few minutes and opens its doors for nobody. Something has been at the kitchen of the Midway Grill, and one of the chalets is buried to its chimney, with a light moving about inside.",
-        (1, 0) => "* The top of Cold Crown, above the last of the trees. The Nephilim like it up here: they sit out the storms round the Summit Hut, and when the wind drops they come down the runs on skis made of whole trees.",
-        (0, 1) => "* Welcome to Cold Crown, the resort village at the foot of the mountain. The guests left in one night and never sent for their skis. The lifts are still running. The Nephilim have the lodge now, and the rink, and all of the runs.",
+        (0, 0) => "* Halfway up Cold Crown. The gondola came down in a storm, and its cabins are lying where they fell. Something has been at the kitchen of the Midway Grill, and one of the chalets is buried to its chimney, with a light moving about inside.",
+        (1, 0) => "* The top of Cold Crown, above the last of the trees. The Nephilim like it up here: they sit out the storms round the Summit Hut, and when the wind drops they walk the empty runs, looking down at the valley.",
+        (0, 1) => "* Welcome to Cold Crown, the resort village at the foot of the mountain. The guests left in one night and never sent for their skis. The lifts are wrecked, their towers snapped and their cables down in the snow. The Nephilim have the lodge now, and the rink, and all of the runs.",
         _ => "* The back yard of Cold Crown, where the snowcats were kept. The resort was built over an old mine, and somebody opened it up again to see how deep it went. That is where the Nephilim came out.",
     }
 }
@@ -466,6 +489,27 @@ mod tests {
         for (i, r) in RUNS.iter().enumerate() {
             let line = run_on_map(i);
             assert!(line.first().unwrap().1 + 60.0 < line.last().unwrap().1, "{} goes down", r.name);
+        }
+    }
+
+    #[test]
+    fn every_lift_is_broken_on_every_map_it_crosses() {
+        for l in &LIFTS {
+            let feet = l.towers();
+            for which in RESORT_SLUGS.map(|r| r.1) {
+                let here: Vec<usize> = (0..feet.len()).filter(|&i| local(which, feet[i].0, feet[i].1).is_some()).collect();
+                assert!(here.len() < 2 || here.iter().any(|i| l.snapped.contains(i)), "{} stands whole in {which:?}", l.name);
+            }
+            // (The stations at either end are still up.)
+            assert!(!l.snapped.contains(&0) && !l.snapped.contains(&(feet.len() - 1)), "{}", l.name);
+            assert!((0..feet.len() - 1).any(|s| l.is_down(s)) && (0..feet.len() - 1).any(|s| !l.is_down(s)), "{}", l.name);
+        }
+        for (slug, which) in RESORT_SLUGS {
+            let w = World::generate_area(4242, Spot::from_slug(slug).unwrap());
+            let fallen: Vec<_> = resort_props(which).into_iter().filter(|p| matches!(p.thing, FallenChair | FallenCabin)).collect();
+            assert!(fallen.len() >= 3, "{slug}: {}", fallen.len());
+            let off: Vec<_> = fallen.iter().filter(|p| w.tile(p.x as usize, p.y as usize) != TileKind::Snow).collect();
+            assert!(off.is_empty(), "{slug}: not on the snow: {off:?}");
         }
     }
 

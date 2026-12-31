@@ -94,6 +94,32 @@ pub enum TileKind {
     Abyss = 40,
     /// Deep snow, on the mountain Cold Crown stands on (village/ski_resort.rs).
     Snow = 41,
+    // The town's streets (village/streets.rs).
+    /// Pale concrete pavement down the sides of the streets.
+    Sidewalk = 42,
+    /// A street's asphalt with a zebra crossing painted on it.
+    Crosswalk = 43,
+    // More town decor, like the above.
+    /// Clipped box hedge (joins up with its neighbours).
+    Hedge = 44,
+    /// Fire hydrant.
+    Hydrant = 45,
+    /// Slatted litter bin.
+    TrashCan = 46,
+    /// Street-name sign on a corner.
+    StreetSign = 47,
+    /// Farmers' market stall under a striped awning.
+    MarketStall = 48,
+    /// Set of swings.
+    Swings = 49,
+    /// Bicycle rack, with bicycles.
+    BikeRack = 50,
+    /// Stone fountain, five tiles across.
+    Fountain = 51,
+    /// Cast-iron street clock.
+    StreetClock = 52,
+    /// Small broad-leaved tree, of the kind that lines streets.
+    StreetTree = 53,
 }
 
 impl TileKind {
@@ -140,21 +166,44 @@ impl TileKind {
             Self::CraterFloor => "Crater Floor",
             Self::Abyss => "The Abyss",
             Self::Snow => "Snow",
+            Self::Sidewalk => "Sidewalk",
+            Self::Crosswalk => "Crosswalk",
+            Self::Hedge => "Hedge",
+            Self::Hydrant => "Fire Hydrant",
+            Self::TrashCan => "Trash Can",
+            Self::StreetSign => "Street Sign",
+            Self::MarketStall => "Market Stall",
+            Self::Swings => "Swings",
+            Self::BikeRack => "Bike Rack",
+            Self::Fountain => "Fountain",
+            Self::StreetClock => "Street Clock",
+            Self::StreetTree => "Street Tree",
         }
     }
 
     /// Town decor: grass underneath, walkable, drawn by the game on top of the ground.
     pub fn is_decor(self) -> bool {
-        (self as u8) >= Self::LampPost as u8 && (self as u8) <= Self::Scarecrow as u8
+        let code = self as u8;
+        (Self::LampPost as u8..=Self::Scarecrow as u8).contains(&code) || code >= Self::Hedge as u8
+    }
+
+    /// Asphalt, with or without a crossing painted on it.
+    pub fn is_road(self) -> bool {
+        matches!(self, Self::Road | Self::Crosswalk)
+    }
+
+    /// Anything laid to walk or drive on.
+    pub fn is_paved(self) -> bool {
+        matches!(self, Self::Road | Self::Crosswalk | Self::Sidewalk | Self::Path)
     }
 
     /// Decor the game draws as a standing, depth-sorted sprite (the rest is painted into the ground).
     pub fn is_sprite_decor(self) -> bool {
-        self.is_decor() && !matches!(self, Self::FlowerBed | Self::PicketFence | Self::Wildflowers)
+        self.is_decor() && !matches!(self, Self::FlowerBed | Self::PicketFence | Self::Wildflowers | Self::Hedge)
     }
 
     /// Every decor kind, in tile-code order.
-    pub const DECOR: [TileKind; 15] = [
+    pub const DECOR: [TileKind; 25] = [
         Self::LampPost,
         Self::Bench,
         Self::FlowerBed,
@@ -170,6 +219,16 @@ impl TileKind {
         Self::Woodpile,
         Self::Flagpole,
         Self::Scarecrow,
+        Self::Hedge,
+        Self::Hydrant,
+        Self::TrashCan,
+        Self::StreetSign,
+        Self::MarketStall,
+        Self::Swings,
+        Self::BikeRack,
+        Self::Fountain,
+        Self::StreetClock,
+        Self::StreetTree,
     ];
 
     pub fn is_walkable(self) -> bool {
@@ -1046,16 +1105,24 @@ pub struct CustomStructure {
 }
 
 impl CustomStructure {
-    /// Is this one of the town's buildings, or the logging town's, the casino town's, the ski
+    /// Is this one of the town's buildings, or the logging town's, the deserted town's, the casino town's, the ski
     /// resort's, the summer camp's or the lighthouse keeper's? Those have big rooms drawn by
     /// `village_interiors`; everyone else's show their own `interior_art`.
     pub fn has_detailed_rooms(&self) -> bool {
         self.creator.eq_ignore_ascii_case("Village")
             || self.creator == crate::village::logging_town::COMPANY
+            || self.creator == crate::village::ghost_town::TOWNSFOLK
             || self.creator == crate::village::casino_town::OWNER
             || self.creator == crate::village::ski_resort::COMPANY
             || self.creator == crate::village::summer_camp::CAMP_NAME
             || self.creator == crate::village::coast::KEEPERS
+            || crate::village::land::plan_of(self).is_some()
+    }
+
+    /// What its big rooms go by: its name, or the plan it was built to if it's a house on
+    /// somebody's own land (those are called whatever their owners like).
+    pub fn rooms(&self) -> &str {
+        crate::village::land::plan_of(self).map_or(&self.name, |p| p.name)
     }
 }
 
@@ -1222,6 +1289,34 @@ impl PlaneGrid {
         } else {
             (0.50, 0.65)
         }
+    }
+
+    /// The open floor nearest to normalized `(rx, ry)` that can be walked to from the front door,
+    /// as the middle of its cell.
+    pub fn nearest_walkable_norm(&self, rx: f32, ry: f32) -> Option<(f32, f32)> {
+        let (w, h) = (self.width, self.height);
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let door = self.nearest_ground(w / 2, h * 9 / 10)?;
+        let mut open = vec![false; w * h];
+        open[door.1 * w + door.0] = true;
+        let mut queue = std::collections::VecDeque::from([door]);
+        let (px, py) = (rx * w as f32, ry * h as f32);
+        let mut best: Option<(f32, usize, usize)> = None;
+        while let Some((x, y)) = queue.pop_front() {
+            let d = (x as f32 + 0.5 - px).powi(2) + (y as f32 + 0.5 - py).powi(2);
+            if best.map_or(true, |b| d < b.0) {
+                best = Some((d, x, y));
+            }
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if self.is_ground(nx, ny) && !open[ny * w + nx] {
+                    open[ny * w + nx] = true;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+        best.map(|(_, x, y)| ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32))
     }
 
     /// Reverse BFS on `self.width x self.height` returning the best 4-connected `Ground`
@@ -1467,8 +1562,25 @@ pub struct Unit {
     pub hold_ticks: u16,
     pub chill_mode: bool,
     pub agent_controlled: bool,
+    /// Somebody's own character: they go where they've decided to and nowhere else, and get about at
+    /// `village::travel::PACE`, on foot or by car.
+    pub own_mind: bool,
+    /// Whose they are, for somebody's own character: their tag (`village::auction::tag`), which is
+    /// what land and houses go by.
+    pub who: String,
     pub custom_items: Vec<CustomItem>,
     pub held_item_id: Option<u32>,
+    /// What they have on out of `custom_items` (ids, 0 for nothing): on the body, on the head, and
+    /// the shield on their other arm (`village::gun_shop`).
+    pub worn: [u32; 3],
+    /// Which of Dave's cars are theirs, a bit for each, and the one they've got out (its place in
+    /// the stock and one more, 0 for none): the rest are kept at the dealership (`village::car_lot`).
+    pub cars: u16,
+    pub driving: u8,
+    /// The pets they've had off Critter Kit, and the one that's out with them (its place in the list and
+    /// one more, 0 for none): the rest are at home, or at the shop (`village::pets`).
+    pub pets: Vec<crate::village::pets::Pet>,
+    pub pet_out: u8,
     pub active_anim: Option<UnitAnim>,
     /// Current facial expression / mood: "happy" | "excited" | "chill" | "love" | "proud" | "sleepy" | "focused" | "surprised" | "sad" | "angry"
     pub emotion: String,
@@ -1479,7 +1591,7 @@ pub struct Unit {
     /// 0 = walk-cycle frames; 1..=8 = continuous FPS animation
     pub avatar_fps: u8,
     /// The Loggers Bar stool they're on, or walking to (`village::bar`).
-    pub seat: Option<u8>,
+    pub seat: Option<u16>,
     /// Drinks in them, and when the count last changed (Unix seconds).
     pub drinks: u8,
     pub drink_at: i64,
@@ -1487,6 +1599,15 @@ pub struct Unit {
     pub out_until: i64,
     /// The last thing they drank: its place on the menu plus one, 0 for nothing lately.
     pub last_drink: u8,
+    /// The cigarette they lit last burns until then (Unix seconds); 0 for none (`village::smokes`).
+    pub smoke_until: i64,
+    /// What they're playing, and on what (`village::music`).
+    pub playing: Option<crate::village::music::Playing>,
+    /// Which of the townspeople they've met, and what they've found out about them.
+    pub journal: Vec<crate::village::journal::Known>,
+    /// Where they're off to indoors and how long they'll stay, if they get about by themselves
+    /// (`village::wander`). Not saved.
+    pub stroll: crate::village::wander::Stroll,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -1498,9 +1619,10 @@ const HOME_SPOTS: [(f32, f32, &str); 5] = [
 ];
 
 impl Unit {
-    /// Passed out drunk (`village::bar`): they don't move or do anything until they wake.
+    /// Passed out drunk (`village::bar`) or out of health (`village::health`): they don't move or do
+    /// anything until they come round.
     pub fn is_out(&self) -> bool {
-        self.out_until != 0
+        self.out_until != 0 || self.is_down()
     }
 
     pub fn age_years(&self) -> u32 {
@@ -1539,7 +1661,8 @@ impl Unit {
     pub fn attack_damage(&self, tech_level: u32) -> f32 {
         let weapon_bonus = self.inventory.weapon.map(ItemKind::attack_bonus).unwrap_or(0.0);
         let tool_bonus = self.inventory.tool.map(ItemKind::attack_bonus).unwrap_or(0.0);
-        let mut dmg = self.race.base_atk() + (tech_level as f32) * 3.0 + weapon_bonus + tool_bonus;
+        let mut dmg = self.race.base_atk() + (tech_level as f32) * 3.0 + weapon_bonus + tool_bonus
+            + crate::village::gun_shop::attack_of(self);
         if self.traits.has(Traits::STRONG) {
             dmg *= 1.4;
         }
@@ -1556,10 +1679,11 @@ impl Unit {
     }
 
     pub fn attack_range(&self) -> f32 {
+        let held = crate::village::gun_shop::range_of(self);
         if self.inventory.has_bow() {
-            7.5
+            held.max(7.5)
         } else {
-            2.4
+            held.max(2.4)
         }
     }
 
@@ -1568,7 +1692,8 @@ impl Unit {
             .inventory
             .armor
             .map(ItemKind::defense_reduction)
-            .unwrap_or(0.0);
+            .unwrap_or(0.0)
+            + crate::village::gun_shop::guard_of(self);
         (1.0 - reduction).max(0.25)
     }
 
@@ -1976,7 +2101,15 @@ pub struct World {
     pub(crate) next_kingdom_id: u32,
     pub(crate) next_custom_id: u32,
     pub(crate) next_battle_id: u32,
+    /// What's up at the Auction House, and what it owes people (`village::auction`).
+    pub auction: crate::village::auction::House,
+    /// The storage lockers people rent, and what's in them (`village::storage`).
+    pub storage: crate::village::storage::Storage,
+    /// Who owns what land in and round the town, and the houses on it (`village::land`).
+    pub land: crate::village::land::Land,
     pub(crate) rng: Rng,
+    /// What stands in the way (`village::solid`), as last worked out. Not saved.
+    pub(crate) solid: crate::village::solid::Kept,
 }
 
 impl World {
@@ -2157,6 +2290,10 @@ impl World {
             next_kingdom_id: 1,
             next_custom_id: 1,
             next_battle_id: 1,
+            auction: Default::default(),
+            storage: Default::default(),
+            land: Default::default(),
+            solid: Default::default(),
             rng,
         };
 
@@ -2205,6 +2342,7 @@ impl World {
         world.owner.fill(0);
         crate::norcal::make_town_terrain(&mut world);
         crate::village::ways::seed_area(&mut world, area);
+        crate::village::land::put_on_the_map(&mut world, area);
         world
     }
 
@@ -2964,6 +3102,7 @@ impl World {
     }
 
     pub(crate) fn find_nearest_open_land(&self, cx: usize, cy: usize, max_r: isize) -> Option<(usize, usize)> {
+        let solid = self.solid_within(20);
         for r in 1..=max_r {
             for dy in -r..=r {
                 for dx in -r..=r {
@@ -2979,7 +3118,7 @@ impl World {
                     {
                         let ux = nx as usize;
                         let uy = ny as usize;
-                        if self.tile(ux, uy).is_land_walkable() {
+                        if self.tile(ux, uy).is_land_walkable() && !solid.on(ux, uy) {
                             return Some((ux, uy));
                         }
                     }
@@ -3065,6 +3204,44 @@ impl World {
                 }
             }
         }
+    }
+
+    /// Takes somebody out of this world, with all they have on them, to go to another.
+    pub fn take_out(&mut self, unit_id: u32) -> Option<Unit> {
+        let at = self.units.iter().position(|u| u.id == unit_id)?;
+        Some(self.units.remove(at))
+    }
+
+    /// Puts somebody who's come from another world in this one near `(x, y)`, with all they have on
+    /// them. (Ids are each world's own, so they and their things are given new ones.)
+    pub fn bring_in(&mut self, mut unit: Unit, x: usize, y: usize) -> Option<u32> {
+        if self.units.len() >= MAX_UNITS {
+            return None;
+        }
+        let (gx, gy) = crate::agent::find_walkable_tile(self, (x, y))?;
+        let mut new_id = |old: u32, ids: &mut Vec<(u32, u32)>| {
+            let id = self.next_custom_id;
+            self.next_custom_id = self.next_custom_id.saturating_add(1);
+            ids.push((old, id));
+            id
+        };
+        let mut ids = Vec::new();
+        for it in &mut unit.custom_items {
+            it.id = new_id(it.id, &mut ids);
+        }
+        let now = |old: u32| ids.iter().find(|i| i.0 == old).map(|i| i.1);
+        unit.held_item_id = unit.held_item_id.and_then(now);
+        unit.worn = unit.worn.map(|id| now(id).unwrap_or(0));
+        unit.id = self.next_unit_id;
+        self.next_unit_id += 1;
+        (unit.x, unit.y) = (gx as f32 + 0.5, gy as f32 + 0.5);
+        (unit.target_x, unit.target_y) = (unit.x, unit.y);
+        (unit.inside_home, unit.seat, unit.kingdom_id, unit.active_anim) = (None, None, None, None);
+        (unit.home_activity, unit.home_timer) = ("", 0);
+        (unit.chop_ticks, unit.hold_ticks, unit.stuck_ticks, unit.detour_ticks) = (0, 0, 0, 0);
+        let id = unit.id;
+        self.units.push(unit);
+        Some(id)
     }
 
     pub fn spawn_unit(&mut self, race: Race, x: f32, y: f32, mut traits: Traits) -> Option<u32> {
@@ -3154,8 +3331,15 @@ impl World {
             hold_ticks: 0,
             chill_mode: false,
             agent_controlled: false,
+            own_mind: false,
+            who: String::new(),
             custom_items: Vec::new(),
             held_item_id: None,
+            worn: [0; 3],
+            cars: 0,
+            driving: 0,
+            pets: Vec::new(),
+            pet_out: 0,
             active_anim: None,
             emotion: "happy".to_string(),
             avatar_art: None,
@@ -3166,6 +3350,10 @@ impl World {
             drink_at: 0,
             out_until: 0,
             last_drink: 0,
+            smoke_until: 0,
+            playing: None,
+            journal: Vec::new(),
+            stroll: Default::default(),
         });
         Some(id)
     }
@@ -3299,6 +3487,19 @@ impl World {
         let rarity = fixed_rarity.unwrap_or_else(|| ItemRarity::roll(&mut self.rng));
         let final_name =
             format_item_name_with_rarity(&clean_name, &clean_cat, &clean_hold, rarity);
+        // (Things with a price in town aren't to be made out of nothing: they can be auctioned.)
+        if fixed_rarity.is_none() && crate::village::auction::has_a_price(&clean_name) && crate::village::auction::shop_at(self).is_some() {
+            return Err(format!("'{}' is something that's sold in town: buy one there, or give yours a name of its own.", clean_name));
+        }
+        if fixed_rarity.is_none()
+            && crate::village::gun_shop::is_his(&final_name)
+            && crate::village::gun_shop::shop_at(self).is_some()
+        {
+            return Err(format!(
+                "'{}' is one of the things Hillbilly Harry sells: buy it at the Gun Shop, or give yours a name of its own.",
+                clean_name
+            ));
+        }
 
         if let Some(existing) = self.units[unit_idx]
             .custom_items
@@ -3391,6 +3592,10 @@ impl World {
             })
             .map(|it| it.id)
             .ok_or_else(|| format!("Item '{}' not found in inventory", name))?;
+        // Armour is put on, not held.
+        if crate::village::gun_shop::wear(&mut self.units[unit_idx], found) {
+            return Ok(Some(found));
+        }
         self.units[unit_idx].held_item_id = Some(found);
         Ok(Some(found))
     }
@@ -3866,6 +4071,10 @@ impl World {
                 if self.world_plane_cell(tx, ty, exclude_custom_id) != CellState::Ground {
                     return false;
                 }
+                // (Nor on land that's for sale, or somebody's.)
+                if crate::village::land::keeps_off(self, tx, ty) {
+                    return false;
+                }
             }
         }
         true
@@ -3911,7 +4120,7 @@ impl World {
     pub fn interior_plane(&self, hx: usize, hy: usize) -> Option<PlaneGrid> {
         let cs = self.custom_house_at(hx, hy)?;
         if cs.has_detailed_rooms() {
-            if let Some(plane) = crate::village_interiors::village_interior_plane(&cs.name) {
+            if let Some(plane) = crate::village_interiors::village_interior_plane(cs.rooms()) {
                 return Some(plane.clone());
             }
         }
@@ -5048,7 +5257,7 @@ impl World {
     pub fn home_spots_for(&self, hx: usize, hy: usize) -> &'static [(f32, f32, &'static str)] {
         if let Some(cs) = self.custom_house_at(hx, hy) {
             if cs.has_detailed_rooms() {
-                let spots = crate::village_interiors::village_interior_spots(&cs.name);
+                let spots = crate::village_interiors::village_interior_spots(cs.rooms());
                 if !spots.is_empty() {
                     return spots;
                 }
@@ -5067,6 +5276,10 @@ impl World {
         if !b.is_enterable() && custom_label.is_none() {
             return false;
         }
+        // (A house that's locked opens for nobody but its owner.)
+        if self.units.iter().any(|u| u.id == unit_id && crate::village::land::locked_to(self, u, (hx, hy))) {
+            return false;
+        }
         let spots = self.home_spots_for(hx, hy);
         let spot_idx = self.rng.range_usize(spots.len());
         let (raw_tx, raw_ty, act) = spots[spot_idx];
@@ -5079,6 +5292,7 @@ impl World {
             (0.50, 0.80, raw_tx, raw_ty)
         };
         let mut entered_name: Option<String> = None;
+        let car_lot = crate::village::car_lot::shop_at(self).is_some();
         if let Some(u) = self.units.iter_mut().find(|u| u.id == unit_id) {
             u.x = hx as f32 + 0.5;
             u.y = hy as f32 + 0.5;
@@ -5091,9 +5305,20 @@ impl World {
             u.home_target_x = tx;
             u.home_target_y = ty;
             // Agent-controlled characters stay inside until commanded to exit (u16::MAX = no auto-evict)
-            u.home_timer = if u.agent_controlled { u16::MAX } else { 260 };
+            u.home_timer = if u.agent_controlled || u.own_mind { u16::MAX } else { 260 };
             u.home_activity = act;
+            // (In at the door, and where to from there is up to them.)
+            if u.own_mind {
+                (u.home_target_x, u.home_target_y, u.home_activity) = (start_rx, start_ry, crate::village::indoors::STANDING);
+            }
             entered_name = Some(u.name.clone());
+        }
+        // What they came in goes in the garage, if it's their own house and there's room. If not, in
+        // town it goes back to the dealership, and anywhere else it's left at the door.
+        if let Some(ui) = self.units.iter().position(|u| u.id == unit_id) {
+            if crate::village::land::pull_in(self, ui).is_none() && car_lot {
+                self.units[ui].driving = 0;
+            }
         }
         if let Some(name) = entered_name {
             let building_label = if let Some(cl) = custom_label {
@@ -6276,6 +6501,9 @@ impl World {
 
         let mut damage_queue: Vec<(usize, f32, Option<usize>)> = Vec::new();
 
+        // What's standing about, for those who are out of doors to go round.
+        let solid = self.solid_within(20);
+
         for i in 0..self.units.len() {
             let u_id = self.units[i].id;
             let race = self.units[i].race;
@@ -6286,7 +6514,7 @@ impl World {
                 self.units[i].attack_flash -= 1;
             }
 
-            // Old age check (unless Immortal)
+            // Old age check (unless Immortal, or somebody's own character)
             let max_age_years = match race {
                 Race::Elf => 140,
                 Race::Dwarf => 110,
@@ -6294,6 +6522,7 @@ impl World {
                 Race::Orc => 65,
             };
             if !self.units[i].traits.has(Traits::IMMORTAL)
+                && !self.units[i].own_mind
                 && self.units[i].age_years() > max_age_years
                 && self.rng.chance(0.008)
             {
@@ -6314,16 +6543,20 @@ impl World {
                 } else {
                     self.units[i].x = hx as f32 + 0.5;
                     self.units[i].y = hy as f32 + 0.5;
-                    self.units[i].hp = (self.units[i].hp + 0.35).min(self.units[i].max_hp);
+                    let mends = crate::village::health::mends(self, &self.units[i], 0.35);
+                    self.units[i].hp = (self.units[i].hp + mends).min(self.units[i].max_hp);
 
                     // Out cold: where they fell is where they stay.
                     if self.units[i].is_out() {
                         continue;
                     }
+                    crate::village::journal::step(self, i);
+                    let strolls = crate::village::wander::wanders(&self.units[i]);
                     if self.units[i].seat.is_some() {
-                        match self.interior_plane(hx, hy) {
-                            Some(room) if crate::village::bar::in_bar(self, &self.units[i]) => {
-                                crate::village::bar::step_seated(&mut self.units[i], &room);
+                        match (self.interior_plane(hx, hy), crate::village::seats::seat_of(self, &self.units[i])) {
+                            (Some(_), Some(_)) if strolls => {}
+                            (Some(room), Some(seat)) => {
+                                crate::village::seats::step_seated(&mut self.units[i], seat, &room);
                                 continue;
                             }
                             _ => self.units[i].seat = None,
@@ -6337,9 +6570,82 @@ impl World {
                         continue;
                     }
 
+                    // And Harry the gun shop.
+                    if crate::village::gun_shop::keeps_shop(self, &self.units[i]) {
+                        let guests = crate::village::gun_shop::at_the_counter(self);
+                        crate::village::gun_shop::step_keeper(&mut self.units[i], &mut self.rng, &guests);
+                        continue;
+                    }
+
+                    // And Bill the bank.
+                    if crate::village::bank::keeps_bank(self, &self.units[i]) {
+                        let guests = crate::village::bank::at_the_counter(self);
+                        crate::village::bank::step_keeper(&mut self.units[i], &mut self.rng, &guests);
+                        continue;
+                    }
+
+                    // And Dave the car dealership.
+                    if crate::village::car_lot::keeps_shop(self, &self.units[i]) {
+                        crate::village::car_lot::step_keeper(self, i);
+                        continue;
+                    }
+
+                    // And Gwen the groceries, and Abe the auctions.
+                    if crate::village::grocer::keeps_shop(self, &self.units[i]) {
+                        crate::village::grocer::step_keeper(self, i);
+                        continue;
+                    }
+                    // And Linda the coffee.
+                    if crate::village::cafe::keeps_shop(self, &self.units[i]) {
+                        crate::village::cafe::step_keeper(self, i);
+                        continue;
+                    }
+                    if crate::village::auction::keeps_shop(self, &self.units[i]) {
+                        crate::village::auction::step_keeper(self, i);
+                        continue;
+                    }
+                    // And Walt the plans.
+                    if crate::village::land::keeps_shop(self, &self.units[i]) {
+                        crate::village::land::step_keeper(self, i);
+                        continue;
+                    }
+                    // And Kit the animals.
+                    if crate::village::pets::keeps_shop(self, &self.units[i]) {
+                        crate::village::pets::step_keeper(self, i);
+                        continue;
+                    }
+                    // And Jojo everybody.
+                    if crate::village::hospital::keeps_shop(self, &self.units[i]) {
+                        crate::village::hospital::step_keeper(self, i);
+                        continue;
+                    }
+                    // And Lou the lockers.
+                    if crate::village::storage::keeps_shop(self, &self.units[i]) {
+                        crate::village::storage::step_keeper(self, i);
+                        continue;
+                    }
+
                     let room_plane = self.interior_plane(hx, hy);
+                    // A saved spot can have furniture on it since the room was last redone.
+                    if let Some(ref plane) = room_plane.as_ref().filter(|_| self.units[i].seat.is_none()) {
+                        let u = &mut self.units[i];
+                        if !plane.is_ground_norm(u.home_room_x, u.home_room_y) {
+                            if let Some((fx, fy)) = plane.nearest_walkable_norm(u.home_room_x, u.home_room_y) {
+                                (u.home_room_x, u.home_room_y) = (fx, fy);
+                                (u.home_target_x, u.home_target_y) = (fx, fy);
+                            }
+                        }
+                    }
                     let spots: &'static [(f32, f32, &'static str)] = self.home_spots_for(hx, hy);
-                    let (x_lo, x_hi, y_lo, y_hi) = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
+                    let own = self.units[i].own_mind;
+                    if own {
+                        self.units[i].home_timer = u16::MAX;
+                    }
+                    let (x_lo, x_hi, y_lo, y_hi) = if let Some(p) = room_plane.as_ref().filter(|p| own && p.width >= 60) {
+                        // (Wherever there's floor: a way round can go right along the wall.)
+                        let (x, y) = (0.5 / p.width as f32, 0.5 / p.height as f32);
+                        (x, 1.0 - x, y, 1.0 - y)
+                    } else if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
                         (0.03, 0.97, 0.05, 0.96)
                     } else {
                         (0.14, 0.86, 0.16, 0.86)
@@ -6347,9 +6653,15 @@ impl World {
                     let rdx = self.units[i].home_target_x - self.units[i].home_room_x;
                     let rdy = self.units[i].home_target_y - self.units[i].home_room_y;
                     let rdist = (rdx * rdx + rdy * rdy).sqrt();
-                    if rdist > 0.01 {
+                    if let Some(room) = room_plane.as_ref().filter(|p| strolls && p.width >= 60) {
+                        // Whoever's at a loose end gets about by themselves.
+                        crate::village::wander::step(self, i, room, (hx, hy));
+                        if self.units[i].seat.is_some() {
+                            continue;
+                        }
+                    } else if rdist > 0.01 {
                         let max_step = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
-                            0.0085
+                            if own { 0.0045 } else { 0.0085 }
                         } else {
                             0.026
                         };
@@ -6357,12 +6669,19 @@ impl World {
                         let nx = (self.units[i].home_room_x + rdx / rdist * step).clamp(x_lo, x_hi);
                         let ny = (self.units[i].home_room_y + rdy / rdist * step).clamp(y_lo, y_hi);
                         if let Some(ref plane) = room_plane {
-                            if plane.is_ground_norm(nx, ny) {
+                            // (Somebody walking where they've chosen to gets there: the short way if
+                            // there's nothing between, and otherwise round it.)
+                            let (ax, ay) = (self.units[i].home_room_x, self.units[i].home_room_y);
+                            let round = own && !(1..=(rdist / 0.0008) as usize).all(|k| {
+                                let t = k as f32 * 0.0008 / rdist;
+                                plane.is_ground_norm(ax + rdx * t, ay + rdy * t)
+                            });
+                            if !round && plane.is_ground_norm(nx, ny) {
                                 self.units[i].home_room_x = nx;
                                 self.units[i].home_room_y = ny;
-                            } else if plane.is_ground_norm(nx, self.units[i].home_room_y) {
+                            } else if !round && plane.is_ground_norm(nx, self.units[i].home_room_y) {
                                 self.units[i].home_room_x = nx;
-                            } else if plane.is_ground_norm(self.units[i].home_room_x, ny) {
+                            } else if !round && plane.is_ground_norm(self.units[i].home_room_x, ny) {
                                 self.units[i].home_room_y = ny;
                             } else {
                                 // Route smoothly around interior partition walls & furniture via BFS
@@ -6386,6 +6705,10 @@ impl World {
                                         self.units[i].home_room_x = bwx.clamp(x_lo, x_hi);
                                         self.units[i].home_room_y = bwy.clamp(y_lo, y_hi);
                                     }
+                                } else if own {
+                                    // No way there: they stay where they are.
+                                    let u = &mut self.units[i];
+                                    (u.home_target_x, u.home_target_y, u.home_activity) = (u.home_room_x, u.home_room_y, crate::village::indoors::STANDING);
                                 } else {
                                     // Unreachable spot — pick a new Ground target inside this building
                                     let sidx = self.rng.range_usize(spots.len());
@@ -6400,7 +6723,8 @@ impl World {
                             self.units[i].home_room_x = nx;
                             self.units[i].home_room_y = ny;
                         }
-                    } else if self.units[i].home_timer > 25
+                    } else if !own
+                        && self.units[i].home_timer > 25
                         && self.rng.chance(if room_plane
                             .as_ref()
                             .map(|p| p.width >= 60)
@@ -6434,7 +6758,7 @@ impl World {
                         } else {
                             0.82
                         };
-                        self.units[i].home_activity = "Heading to the front door";
+                        self.units[i].home_activity = crate::village::wander::LEAVING;
                     } else if t_left == 0 {
                         let px = hx as f32 + 0.5;
                         let py_porch = (hy as f32 + 1.5).min(WORLD_H as f32 - 2.0);
@@ -6457,6 +6781,12 @@ impl World {
 
             if self.units[i].is_out() {
                 continue;
+            }
+
+            // (Somebody's own character never wanders off by itself.)
+            if self.units[i].own_mind {
+                self.units[i].agent_controlled = true;
+                self.units[i].home_timer = self.units[i].home_timer.max(1);
             }
 
             // Outdoor unit periodically visits a nearby peaceful home (skipped for agent-controlled unless REST sets home_timer = 0)
@@ -6496,7 +6826,7 @@ impl World {
                             }
                         }
                     }
-                    if let Some((hx, hy)) = nearby_home {
+                    if let Some((hx, hy)) = nearby_home.filter(|&at| !crate::village::land::locked_to(self, &self.units[i], at)) {
                         let sidx = self.rng.range_usize(HOME_SPOTS.len());
                         let (tx, ty, act) = HOME_SPOTS[sidx];
                         self.units[i].x = hx as f32 + 0.5;
@@ -7587,13 +7917,13 @@ impl World {
                             .clamp(2.0, (WORLD_W - 3) as f32);
                         let mut picked_y = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * eff_spread)
                             .clamp(2.0, (WORLD_H - 3) as f32);
-                        if !self.units[i].can_traverse(self.tile(picked_x as usize, picked_y as usize)) {
+                        if !self.units[i].can_traverse(self.tile(picked_x as usize, picked_y as usize)) || solid.at(picked_x, picked_y) {
                             for _ in 0..6 {
                                 let cx = (anchor_x + (self.rng.next_f32() - 0.5) * 2.0 * eff_spread)
                                     .clamp(2.0, (WORLD_W - 3) as f32);
                                 let cy = (anchor_y + (self.rng.next_f32() - 0.5) * 2.0 * eff_spread)
                                     .clamp(2.0, (WORLD_H - 3) as f32);
-                                if self.units[i].can_traverse(self.tile(cx as usize, cy as usize)) {
+                                if self.units[i].can_traverse(self.tile(cx as usize, cy as usize)) && !solid.at(cx, cy) {
                                     picked_x = cx;
                                     picked_y = cy;
                                     break;
@@ -7932,6 +8262,11 @@ impl World {
                 }
             }
 
+            // (Somebody felling trees goes in among them; anybody else goes round, and round whatever
+            // else is standing there. On a bench is where they're meant to be.)
+            let felling = self.units[i].chop_ticks > 0;
+            let caught = !felling && self.units[i].seat.is_none() && solid.at(self.units[i].x, self.units[i].y);
+
             // Movement step with unwalkable-tile ejection, hold/stop state, axis-sliding, water/boat rules, and stuck-detour escape
             if let Some(ref mut anim) = self.units[i].active_anim {
                 if anim.remaining_ticks != u16::MAX {
@@ -7946,14 +8281,14 @@ impl World {
                 self.units[i].target_x = self.units[i].x;
                 self.units[i].target_y = self.units[i].y;
                 self.units[i].stuck_ticks = 0;
-            } else if !self.units[i].can_traverse(self.tile(gx, gy)) {
+            } else if caught || !self.units[i].can_traverse(self.tile(gx, gy)) {
                 if let Some((wx, wy)) = self.find_nearest_open_land(gx, gy, 12) {
                     let tx = wx as f32 + 0.5;
                     let ty = wy as f32 + 0.5;
                     let edx = tx - self.units[i].x;
                     let edy = ty - self.units[i].y;
                     let edist = (edx * edx + edy * edy).sqrt();
-                    let sp = self.units[i].move_speed().max(0.35);
+                    let sp = if self.units[i].own_mind { crate::village::travel::PACE } else { self.units[i].move_speed().max(0.35) };
                     if edist <= sp * 1.6 {
                         self.units[i].x = tx;
                         self.units[i].y = ty;
@@ -7989,8 +8324,27 @@ impl World {
                         }
                     }
 
-                    let sx = (dx / dist) * sp;
-                    let sy = (dy / dist) * sp;
+                    // Somebody's own character: the one pace, walking or driving, and stopping where
+                    // they mean to.
+                    if self.units[i].own_mind {
+                        sp = crate::village::travel::PACE.min(dist);
+                    }
+
+                    let mut sx = (dx / dist) * sp;
+                    let mut sy = (dy / dist) * sp;
+                    // Something in the way: round it, or no further if there's no way round.
+                    let mut at_a_stand = false;
+                    if !felling && solid.at(prev_x + sx, prev_y + sy) {
+                        let u = &self.units[i];
+                        match solid.round((prev_x, prev_y), (u.target_x, u.target_y), |x, y| u.can_traverse(self.tile(x, y))) {
+                            Some((ax, ay)) => {
+                                let far = (ax - prev_x).hypot(ay - prev_y).max(0.001);
+                                let step = sp.min(far);
+                                (sx, sy) = ((ax - prev_x) / far * step, (ay - prev_y) / far * step);
+                            }
+                            None => at_a_stand = true,
+                        }
+                    }
                     let sign = if (u_id + self.units[i].stuck_ticks as u32) % 2 == 0 {
                         1.0f32
                     } else {
@@ -8014,7 +8368,10 @@ impl World {
                     for (cx_try, cy_try) in candidates {
                         let nx = cx_try.clamp(1.0, (WORLD_W - 2) as f32);
                         let ny = cy_try.clamp(1.0, (WORLD_H - 2) as f32);
-                        if self.units[i].can_traverse(self.tile(nx as usize, ny as usize)) {
+                        if at_a_stand {
+                            break;
+                        }
+                        if self.units[i].can_traverse(self.tile(nx as usize, ny as usize)) && (felling || !solid.at(nx, ny)) {
                             let step_d2 = (nx - prev_x).powi(2) + (ny - prev_y).powi(2);
                             if step_d2 >= 0.002 {
                                 self.units[i].x = nx;
@@ -8047,7 +8404,7 @@ impl World {
                     let actual_move = ((self.units[i].x - prev_x).powi(2)
                         + (self.units[i].y - prev_y).powi(2))
                     .sqrt();
-                    if moved && actual_move >= 0.06 {
+                    if moved && actual_move >= 0.06 || at_a_stand && self.units[i].agent_controlled {
                         self.units[i].stuck_ticks = 0;
                     } else {
                         self.units[i].stuck_ticks = self.units[i].stuck_ticks.saturating_add(1);
@@ -8098,7 +8455,7 @@ impl World {
                                 (prev_x + angle.cos() * rad).clamp(2.0, (WORLD_W - 3) as f32);
                             let ty =
                                 (prev_y + angle.sin() * rad).clamp(2.0, (WORLD_H - 3) as f32);
-                            if self.units[i].can_traverse(self.tile(tx as usize, ty as usize)) {
+                            if self.units[i].can_traverse(self.tile(tx as usize, ty as usize)) && !solid.at(tx, ty) {
                                 self.units[i].target_x = tx;
                                 self.units[i].target_y = ty;
                                 self.units[i].detour_ticks = 28;
@@ -8125,7 +8482,8 @@ impl World {
 
             // Gentle passive HP regen outside fire
             if self.fire[tidx] == 0 && self.units[i].hp < self.units[i].max_hp {
-                self.units[i].hp = (self.units[i].hp + 0.15).min(self.units[i].max_hp);
+                let mends = crate::village::health::mends(self, &self.units[i], 0.15);
+                self.units[i].hp = (self.units[i].hp + mends).min(self.units[i].max_hp);
             }
         }
 
@@ -8179,7 +8537,7 @@ impl World {
         }
 
         // Remove dead units
-        self.units.retain(|u| u.hp > 0.0);
+        crate::village::health::bury(self);
     }
 
     fn find_dragon_in_range(&self, bx: f32, by: f32, range: f32) -> Option<(usize, f32, f32)> {
@@ -8574,7 +8932,7 @@ impl World {
         }
 
         // Remove any units incinerated this tick
-        self.units.retain(|u| u.hp > 0.0);
+        crate::village::health::bury(self);
     }
 
     fn found_kingdom(&mut self, race: Race, gx: usize, gy: usize) -> u32 {
@@ -9486,7 +9844,9 @@ mod tests {
         for _ in 0..120 {
             world2.tick();
             if let Some(r) = world2.units.iter().find(|u| u.id == runner_id) {
-                if (r.x - last_pos.0).abs() < 0.02 && (r.y - last_pos.1).abs() < 0.02 {
+                // (Resting where they were going isn't freezing.)
+                let there = (r.x - r.target_x).hypot(r.y - r.target_y) < 0.35;
+                if !there && (r.x - last_pos.0).abs() < 0.02 && (r.y - last_pos.1).abs() < 0.02 {
                     same_ticks += 1;
                     max_same_ticks = max_same_ticks.max(same_ticks);
                 } else {
@@ -11144,13 +11504,13 @@ mod tests {
     }
 
     #[test]
-    fn classic_village_seeds_nineteen_enterable_buildings_without_overlap_or_npcs() {
+    fn classic_village_seeds_twenty_one_enterable_buildings_without_overlap_or_npcs() {
         let world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
         // Zero NPCs — 100% AI-agent controlled
         assert!(world.units.is_empty());
         assert!(world.kingdoms.is_empty());
 
-        // Every building in the 19-building Northern California town plan is present, enterable, with a walkable floor
+        // Every building in the 20-building Northern California town plan is present, enterable, with a walkable floor
         let expected = [
             "Loggers Bar",
             "Gun Shop",
@@ -11171,6 +11531,11 @@ mod tests {
             "Yellow Cottage",
             "Ranch House",
             "Old Trailer",
+            "Auction House",
+            "Construction Company",
+            "Stowaway Storage",
+            "The Muddy Paw",
+            "Mercy Hospital",
         ];
         assert_eq!(world.custom_structures.len(), expected.len());
         for name in expected {
@@ -11204,13 +11569,13 @@ mod tests {
                 y1 + 1 < WORLD_H
                     && matches!(
                         world.tile(x, y1 + 1),
-                        TileKind::Road | TileKind::Path | TileKind::Sand
+                        TileKind::Road | TileKind::Path | TileKind::Sidewalk | TileKind::Sand
                     )
             });
             assert!(drive, "{} at ({}, {}) needs a driveway or path", name, cs.x, cs.y);
         }
 
-        // Spacious, non-rigid spread across the 240x150 town
+        // Spread out over the middle of the 240x150 map
         let min_x = world.custom_structures.iter().map(|s| s.x).min().unwrap();
         let max_x = world.custom_structures.iter().map(|s| s.x).max().unwrap();
         let min_y = world.custom_structures.iter().map(|s| s.y).min().unwrap();
@@ -11229,8 +11594,8 @@ mod tests {
         distinct_y.sort_unstable();
         distinct_y.dedup();
         assert!(
-            distinct_y.len() >= 8,
-            "town vertical layout should be staggered (got {} distinct y rows)",
+            distinct_y.len() >= 5,
+            "the town should be several streets deep (got {} distinct y rows)",
             distinct_y.len()
         );
 

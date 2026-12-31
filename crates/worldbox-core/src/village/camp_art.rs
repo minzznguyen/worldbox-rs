@@ -284,7 +284,7 @@ pub(super) fn mess_hall() -> Blinking {
         window(c, 5, 31, 7, 7, Pane::Dark);
         eyes(c, 7, 34, open);
         window(c, 34, 31, 6, 7, Pane::Whole);
-        doorway(c, 18, 30, 12, 14, GREEN);
+        doorway(c, 18, 32, 12, 12, GREEN);
         c.vline(24, 30, 43, OUT);
         for y in (32..43isize).step_by(3) {
             c.hline(26, 29, y, LOG_DK);
@@ -326,7 +326,7 @@ pub(super) fn office() -> Blinking {
             }
         }
         window(c, 33, 29, 6, 7, Pane::Whole);
-        doorway(c, 21, 29, 9, 15, GREEN);
+        doorway(c, 21, 32, 9, 12, GREEN);
         steps(c, 20, 30, 43);
         // The post box, stuffed.
         c.rect(40, 34, 6, 6, OUT);
@@ -406,7 +406,7 @@ pub(super) fn canteen() -> Blinking {
             c.set(x, 22, OUT);
         }
         // The door at the side.
-        doorway(c, 37, 29, 6, 15, GREEN);
+        doorway(c, 37, 32, 6, 12, GREEN);
         board(c, 21, 17, "CANTEEN", CREAM, RED, -2);
         for x in [10isize, 17, 24] {
             c.rect(x, 43, 4, 2, RED);
@@ -439,7 +439,7 @@ pub(super) fn craft_hut() -> Blinking {
             c.set(x + 1, y - 2, col);
             c.set(x + 3, y, col);
         }
-        doorway(c, 21, 29, 8, 15, OWN);
+        doorway(c, 21, 32, 8, 12, OWN);
         c.rect(30, 30, 3, 4, OUT);
         c.set(31, 31, if open { MUSTARD } else { LOG });
         // Wind chimes, one lot of which still work.
@@ -581,7 +581,7 @@ pub(super) fn otter_cabin() -> Blinking {
         window(c, 9, 26, 7, 7, Pane::Whole);
         window(c, 33, 26, 6, 7, Pane::Dark);
         eyes(c, 34, 29, open);
-        doorway(c, 20, 25, 9, 14, CREAM);
+        doorway(c, 20, 27, 9, 12, CREAM);
         // The lake: over the sills of the doors, bright where it moves.
         for y in 37..48isize {
             for x in 0..48isize {

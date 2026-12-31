@@ -1,4 +1,2 @@
 
-export function wb_open_bar_menu() {
-  if (typeof window !== 'undefined' && typeof window.__wbOpenBarMenu === 'function') window.__wbOpenBarMenu();
-}
+export function wb_report_casino(s) { if (typeof window !== 'undefined') window.__wbCasino = String(s); }

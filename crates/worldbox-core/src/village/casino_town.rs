@@ -33,6 +33,12 @@ const LOTS: [Lot; 8] = [
     Lot { name: "Lucky Otter Riverboat", x: 74, y: 111, footprint: 4, house: House::Riverboat },
 ];
 
+/// What one of the buildings looks like: its picture, and any others it goes through.
+pub(super) fn picture(name: &str) -> Option<(String, Vec<String>)> {
+    let mut frames = art::exterior(LOTS.iter().find(|l| l.name == name)?.house);
+    Some((frames.remove(0), frames))
+}
+
 /// The strip: its first row (it is two wide), and its two ends.
 pub const STRIP_ROW: usize = 79;
 pub const STRIP: (usize, usize) = (80, 170);
@@ -207,8 +213,7 @@ pub(super) fn build_casino_town(world: &mut World) {
         paint_lane(world, TileKind::Path, lane, 1.2);
     }
     for l in &LOTS {
-        let mut frames = art::exterior(l.house);
-        let first = frames.remove(0);
+        let (first, frames) = picture(l.name).expect("one of them");
         world
             .place_custom_structure(
                 OWNER.to_string(),

@@ -64,7 +64,7 @@ fn sea_window(r: &mut HiResRoom, tx: isize, tw: isize) {
 }
 
 /// The foot of the iron stair up the tower, seen from over it: wedges winding up out of the dark.
-fn spiral_stair(r: &mut HiResRoom, cx: f32, cy: f32, rad: f32) {
+pub(super) fn spiral_stair(r: &mut HiResRoom, cx: f32, cy: f32, rad: f32) {
     let t = (rad / 16.0).ceil() as isize;
     r.mark_tiles(cx as isize / 16 - t + 1, cy as isize / 16 - t + 1, t * 2 - 1, t * 2 - 1, CellState::Occupied);
     if !r.render_pixels {
@@ -103,7 +103,7 @@ fn spiral_stair(r: &mut HiResRoom, cx: f32, cy: f32, rad: f32) {
     r.ellipse_px(cx - 3.0, cy - 4.0, 6.0, 5.0, BRASS_LT);
 }
 
-fn gear(r: &mut HiResRoom, cx: f32, cy: f32, rad: f32) {
+pub(super) fn gear(r: &mut HiResRoom, cx: f32, cy: f32, rad: f32) {
     for k in 0..(rad * 0.9) as usize {
         let a = k as f32 / (rad * 0.9).floor() * std::f32::consts::TAU;
         r.ellipse_px(cx + a.cos() * rad, cy + a.sin() * rad, 2.6, 2.6, OUT);
@@ -120,7 +120,7 @@ fn gear(r: &mut HiResRoom, cx: f32, cy: f32, rad: f32) {
 }
 
 /// The clockwork that turns the light, in its glass-fronted case, the weights on their chains.
-fn clockwork(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn clockwork(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 5, 2, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -207,7 +207,7 @@ fn great_lens(r: &mut HiResRoom, tx: isize, ty: isize) {
 }
 
 /// The whole coast on a table, with a pair of brass dividers walking down it.
-fn chart_table(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn chart_table(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 12, 5, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -336,7 +336,7 @@ fn coil(r: &mut HiResRoom, cx: f32, cy: f32) {
 }
 
 /// Somebody's whole life at sea, in a box at the foot of the bed.
-fn sea_chest(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn sea_chest(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 4, 2, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -356,7 +356,7 @@ fn sea_chest(r: &mut HiResRoom, tx: isize, ty: isize) {
 }
 
 /// A ship in a bottle.
-fn bottled_ship(r: &mut HiResRoom, x: isize, y: isize) {
+pub(super) fn bottled_ship(r: &mut HiResRoom, x: isize, y: isize) {
     if !r.render_pixels {
         return;
     }

@@ -4,15 +4,18 @@
 //! Scenery only, drawn by each viewer's page, like the logging town (camp.rs).
 
 use bevy::prelude::*;
+use worldbox_core::village::scale::Scaled;
 use worldbox_core::village::casino_town::{
     is_casino_town, off_the_river, river_half_width, CasinoThing, DOCK, OWNER, PARKING, PLAZA, PROPS,
     STRIP, STRIP_ROW, TOWN_NAME,
 };
+use worldbox_core::village::wander;
 use worldbox_core::village::resident_art::{staff, Step, SECURITY, STAFF, WAITRESS};
 use worldbox_core::village_interiors::{casino_people, casino_slots, village_interior_plane};
-use worldbox_core::{custom_structure_tile_rect, CellState, PlaneGrid, TileKind, World, WORLD_H};
+use worldbox_core::{custom_structure_tile_rect, PlaneGrid, TileKind, World};
 
 use crate::nephilim::{fbm, hash, image_of, tile_to_world, Sheet, OUTLINE};
+use crate::sprites::{AVATAR_TALL, INDOORS_SCALE};
 use crate::SandboxRes;
 
 #[cfg(target_arch = "wasm32")]
@@ -27,14 +30,12 @@ fn wb_report_casino(_s: &str) {}
 
 /// Pixels per tile of the ground picture.
 const PX: f32 = 10.0;
-/// World units per pixel for the things standing about, and for the people.
-const THING_SCALE: f32 = 0.9;
-const PERSON_SCALE: f32 = 0.8;
+/// And for the people, who stand as tall as the characters who come in.
+const PERSON_SCALE: f32 = AVATAR_TALL * INDOORS_SCALE / 32.0;
 /// How many pictures the things that move have.
 const FRAMES: usize = 4;
 /// The room fills this many world units when it's open, and stands in front of everything.
 const ROOM: Vec2 = Vec2::new(800.0, 500.0);
-const ROOM_FRONT_Z: f32 = 21.0;
 
 type Rgb = [u8; 3];
 const GOLD: Rgb = [240, 194, 78];
@@ -92,7 +93,7 @@ fn frames_of(thing: CasinoThing) -> usize {
 }
 
 /// One of the things, as a picture; `k` is which of its pictures.
-fn draw_thing(thing: CasinoThing, k: usize) -> Sheet {
+pub(crate) fn draw_thing(thing: CasinoThing, k: usize) -> Sheet {
     let v = Vec2::new;
     match thing {
         CasinoThing::WelcomeSign => {
@@ -534,8 +535,9 @@ pub struct Worker {
     kind: usize,
     /// In tiles of the room.
     pos: Vec2,
-    goal: Vec2,
-    /// Their post, which they never wander far from.
+    /// The corners still to go round on the way to wherever they're off to.
+    way: Vec<Vec2>,
+    /// Their post, which most of them never wander far from.
     home: Vec2,
     wait: f32,
     step: f32,
@@ -619,8 +621,8 @@ pub fn sync_casino(
                 let wait = 2.0 + unit(&mut rng) * 12.0;
                 kids.spawn((
                     person(&people[kind][0]),
-                    Transform::from_xyz(0.0, 0.0, ROOM_FRONT_Z),
-                    Worker { kind, pos, goal: pos, home: pos, wait, step: 0.0, left: i % 2 == 0, rng },
+                    Transform::from_xyz(0.0, 0.0, crate::buildings::room_depth(y as f32)),
+                    Worker { kind, pos, way: Vec::new(), home: pos, wait, step: 0.0, left: i % 2 == 0, rng },
                 ));
             }
             for (i, (x, y)) in casino_slots(&name).into_iter().enumerate() {
@@ -629,7 +631,7 @@ pub fn sync_casino(
                 let at = Vec2::new((px.x / 1280.0 - 0.5) * ROOM.x, (0.5 - px.y / 800.0) * ROOM.y);
                 kids.spawn((
                     Sprite { image: light.clone(), custom_size: Some(Vec2::new(10.0, 3.75)), ..default() },
-                    Transform::from_xyz(at.x, at.y, ROOM_FRONT_Z - 0.5),
+                    Transform::from_xyz(at.x, at.y, crate::buildings::room_depth(y as f32)),
                     SlotLight(i as i32),
                 ));
             }
@@ -650,7 +652,7 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, world: &World) -
     for p in &PROPS {
         if !pictures.iter().any(|x| x.0 == p.thing) {
             let sheets: Vec<Sheet> = (0..frames_of(p.thing)).map(|k| draw_thing(p.thing, k)).collect();
-            let size = Vec2::new(sheets[0].w as f32, sheets[0].h as f32) * THING_SCALE;
+            let size = Vec2::new(sheets[0].w as f32, sheets[0].h as f32) * p.thing.per_px();
             let frames = sheets.iter().map(|s| image_of(images, s.w, s.h, s.finish())).collect();
             pictures.push((p.thing, frames, size));
         }
@@ -680,7 +682,7 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, world: &World) -
                 let at = tile_to_world(p.x, p.y);
                 let mut e = kids.spawn((
                     Sprite { image: frames[0].clone(), custom_size: Some(size), flip_x: p.flip, ..default() },
-                    Transform::from_xyz(at.x, at.y + size.y * 0.5 - 2.0, 2.0 + p.y / WORLD_H as f32 * 0.5),
+                    Transform::from_xyz(at.x, at.y + size.y * 0.5 - 2.0, crate::render::depth(p.y)),
                 ));
                 if frames.len() > 1 {
                     e.insert(Flicker { frames, phase: i });
@@ -690,19 +692,68 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, world: &World) -
         .id()
 }
 
-/// Can someone walk straight from `a` to `b`?
-fn clear_way(a: Vec2, b: Vec2, ok: impl Fn(Vec2) -> bool) -> bool {
-    let n = ((b - a).length() / 0.35).ceil().max(1.0) as i32;
-    (0..=n).all(|i| ok(a.lerp(b, i as f32 / n as f32)))
-}
+impl Worker {
+    /// Gets on with it for `dt` seconds, among the others standing about (`folk`); `true` while
+    /// they're walking.
+    fn step(&mut self, dt: f32, room: &PlaneGrid, folk: &[(f32, f32)]) -> bool {
+        let Some(&to) = self.way.first() else {
+            self.wait -= dt;
+            if self.wait <= 0.0 {
+                self.wait = 2.0 + unit(&mut self.rng) * 9.0;
+                self.set_off(room, folk);
+            }
+            return false;
+        };
+        let (gap, left) = (to - self.pos, (to - self.pos).length());
+        let step = (2.3 * dt).min(left);
+        if left > 0.0001 {
+            self.pos += gap / left * step;
+        }
+        self.step += step;
+        if gap.x.abs() > 0.1 {
+            self.left = gap.x < 0.0;
+        }
+        if left - step < 0.02 {
+            self.way.remove(0);
+        }
+        true
+    }
 
-fn free_floor(plane: &PlaneGrid, p: Vec2) -> bool {
-    let ok = |x: f32, y: f32| {
-        x >= 0.0 && y >= 0.0 && (x as usize) < plane.width && (y as usize) < plane.height
-            && plane.cells[y as usize * plane.width + x as usize] == CellState::Ground
-    };
-    // Clear of the front door as well.
-    p.y < 46.5 && ok(p.x - 0.4, p.y) && ok(p.x + 0.4, p.y)
+    /// Somewhere to go: anywhere in the building for the waitresses and security, and about their
+    /// post for everybody else, who're soon back at it.
+    fn set_off(&mut self, room: &PlaneGrid, folk: &[(f32, f32)]) {
+        let rounds = self.kind == WAITRESS || self.kind == SECURITY;
+        let here = (self.pos.x, self.pos.y);
+        let places = wander::stops(room, here);
+        for _ in 0..10 {
+            let back = !rounds && self.pos.distance(self.home) > 0.5 && unit(&mut self.rng) < 0.55;
+            let to = if back {
+                self.home
+            } else {
+                let near: Vec<&(f32, f32)> = places
+                    .iter()
+                    .filter(|p| {
+                        let (off, far) = (Vec2::from(**p).distance(self.home), Vec2::from(**p).distance(self.pos));
+                        far > 0.9 && if rounds { true } else { off < 5.5 } && folk.iter().all(|f| Vec2::from(*f).distance(Vec2::from(**p)) > 1.6)
+                    })
+                    .collect();
+                if near.is_empty() {
+                    break;
+                }
+                let p = near[(unit(&mut self.rng) * near.len() as f32) as usize % near.len()];
+                Vec2::new(p.0 + unit(&mut self.rng) * 0.6 - 0.3, p.1 + unit(&mut self.rng) * 0.4)
+            };
+            let Some(way) = wander::way(room, here, (to.x, to.y), folk) else { continue };
+            let way: Vec<Vec2> = way.into_iter().map(Vec2::from).collect();
+            let far: f32 = std::iter::once(&self.pos).chain(&way).zip(&way).map(|(a, b)| a.distance(*b)).sum();
+            // (Not all the way round the tables, to get to the other side of their own.)
+            if back || rounds || far < 8.0 {
+                self.way = way;
+                return;
+            }
+        }
+        self.left = !self.left;
+    }
 }
 
 /// Runs the lights and walks the people about. The street hides while a room fills the view.
@@ -752,40 +803,18 @@ pub fn animate_casino(
     }
 
     let plane = scene.room.as_deref().and_then(village_interior_plane);
+    // Whoever's standing about in there, to go round
+    let mut folk: Vec<(f32, f32)> = workers.iter().filter(|(g, ..)| g.way.is_empty()).map(|(g, ..)| (g.pos.x, g.pos.y)).collect();
+    if let Some(at) = crate::buildings::active_expanded_home(&sandbox) {
+        let guests = sandbox.world.units.iter().filter(|u| u.hp > 0.0 && u.inside_home == Some(at) && u.seat.is_none());
+        folk.extend(guests.map(|u| (u.home_room_x * 80.0, u.home_room_y * 50.0)));
+    }
     let mut within = 0;
     for (mut g, mut tf, mut sprite) in &mut workers {
         within += 1;
-        let to = g.goal - g.pos;
-        let dist = to.length();
-        let walking = dist > 0.08;
-        if walking {
-            let step = (2.6 * dt).min(dist);
-            g.pos += to / dist * step;
-            g.step += step;
-            if to.x.abs() > 0.1 {
-                g.left = to.x < 0.0;
-            }
-        } else {
-            g.wait -= dt;
-            if g.wait <= 0.0 {
-                let Worker { kind, pos, home, .. } = *g;
-                g.wait = 2.0 + unit(&mut g.rng) * 14.0;
-                // Everybody but the waitresses and security stays at their post.
-                let stays = kind != WAITRESS && kind != SECURITY;
-                if stays {
-                    g.left = !g.left;
-                } else {
-                    for _ in 0..14 {
-                        let goal = home + Vec2::new((unit(&mut g.rng) * 2.0 - 1.0) * 8.0, (unit(&mut g.rng) * 2.0 - 1.0) * 5.0);
-                        let ok = plane.is_some_and(|p| clear_way(pos, goal, |q| free_floor(p, q)));
-                        if ok {
-                            g.goal = goal;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        let me = (g.pos.x, g.pos.y);
+        let others: Vec<(f32, f32)> = folk.iter().copied().filter(|f| *f != me).collect();
+        let walking = plane.is_some_and(|room| g.step(dt, room, &others));
         let pose = if !walking { 0 } else { [0, 1, 0, 2][(g.step * 2.6) as usize % 4] };
         let bob = if !walking && (t * 1.3 + g.home.x).sin() > 0.4 { -0.4 } else { 0.0 };
         if let Some(p) = scene.people.get(g.kind) {
@@ -794,11 +823,11 @@ pub fn animate_casino(
             }
         }
         sprite.flip_x = g.left;
-        let tall = 32.0 * PERSON_SCALE * 0.5 - 1.5;
+        let tall = 32.0 * PERSON_SCALE * 0.5 - 0.9;
         tf.translation = Vec3::new(
             (g.pos.x / 80.0 - 0.5) * ROOM.x,
             (0.5 - g.pos.y / 50.0) * ROOM.y + tall + bob,
-            ROOM_FRONT_Z + g.pos.y / 50.0 * 0.6,
+            crate::buildings::room_depth(g.pos.y),
         );
     }
     *report_in -= dt;
@@ -841,16 +870,37 @@ mod tests {
     }
 
     #[test]
-    fn people_go_round_the_furniture() {
-        for name in ["Golden Bear Casino", "I Do Chapel", "Lucky Otter Riverboat"] {
-            let plane = village_interior_plane(name).unwrap();
-            let moving = casino_people(name)
+    fn the_staff_get_about_and_go_round_the_furniture() {
+        for name in ["Golden Bear Casino", "Royal Flush Hotel", "I Do Chapel", "Starlight Theater", "High Roller Poker Club", "All-Night Buffet", "Last Chance Pawn", "Lucky Otter Riverboat"] {
+            let room = village_interior_plane(name).unwrap();
+            let mut staff: Vec<Worker> = casino_people(name)
                 .iter()
-                .filter(|p| free_floor(plane, Vec2::new(p.1 as f32 + 0.5, p.2 as f32 + 0.8)))
-                .count();
-            assert!(moving * 2 > casino_people(name).len(), "{name}: {moving} can move");
+                .enumerate()
+                .map(|(i, &(kind, x, y))| {
+                    let pos = Vec2::new(x as f32 + 0.5, y as f32 + 0.8);
+                    Worker { kind, pos, way: Vec::new(), home: pos, wait: 1.0, step: 0.0, left: false, rng: 77 + i as u64 * 9_999 }
+                })
+                .collect();
+            assert!(!staff.is_empty());
+            let mut been = vec![std::collections::HashSet::new(); staff.len()];
+            for _ in 0..6_000 {
+                for i in 0..staff.len() {
+                    let folk: Vec<(f32, f32)> = staff.iter().enumerate().filter(|(j, w)| *j != i && w.way.is_empty()).map(|(_, w)| (w.pos.x, w.pos.y)).collect();
+                    let w = &mut staff[i];
+                    let was = w.pos;
+                    w.step(0.1, room, &folk);
+                    assert!(was.distance(w.pos) < 0.24, "{name}: {i} jumped");
+                    assert!(room.is_ground(w.pos.x as usize, w.pos.y as usize), "{name}: {i} is in the furniture at {:?}", w.pos);
+                    assert!(w.kind == WAITRESS || w.kind == SECURITY || w.pos.distance(w.home) < 9.0, "{name}: {i} has left their post");
+                    if w.way.is_empty() {
+                        been[i].insert((w.pos.x as i32, w.pos.y as i32));
+                    }
+                }
+            }
+            for (i, b) in been.iter().enumerate() {
+                assert!(b.len() >= if staff[i].kind == WAITRESS || staff[i].kind == SECURITY { 25 } else { 5 }, "{name}: {i} ({}) only stood in {} places", staff[i].kind, b.len());
+            }
         }
         assert!(casino_slots("Golden Bear Casino").len() > 30);
-        assert!(!clear_way(Vec2::ZERO, Vec2::new(9.0, 0.0), |p| p.x < 4.0));
     }
 }

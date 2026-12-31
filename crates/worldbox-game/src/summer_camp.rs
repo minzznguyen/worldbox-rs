@@ -9,6 +9,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 use bevy::utils::Instant;
+use worldbox_core::village::scale::Scaled;
 use worldbox_core::village::summer_camp::{
     is_camp, left_behind, off_lake, on_beach, on_boards, open_ground, Left, DOCK, DOCK_HEAD, JETTY, LAKE,
 };
@@ -535,7 +536,7 @@ impl Pictures {
             return (i.clone(), *s);
         }
         let s = weathered(draw_left(t), 1170);
-        let made = (image_of(images, s.w, s.h, s.finish()), v(s.w as f32, s.h as f32) * THING_SCALE);
+        let made = (image_of(images, s.w, s.h, s.finish()), v(s.w as f32, s.h as f32) * t.per_px());
         self.things.push((t, made.0.clone(), made.1));
         made
     }
@@ -560,11 +561,10 @@ impl Pictures {
     fn local(&mut self, images: &mut Assets<Image>, who: Local) -> Film {
         let n = LOCALS.iter().find(|x| x.0 == who).map_or(1, |x| x.1);
         let scale = match who {
-            Local::Loon | Local::Chick => 0.62,
-            Local::Butterfly(_) | Local::Dragonfly | Local::Frog => 0.46,
-            Local::Turtle => 0.56,
-            Local::Ball => 0.5,
-            _ => 0.6,
+            // (The smallest a little bigger than life, to be seen at all.)
+            Local::Owl => 0.34,
+            Local::Butterfly(_) | Local::Dragonfly | Local::Raccoon | Local::Crow | Local::Turtle | Local::Loon => 0.3,
+            Local::Chick | Local::Frog | Local::Ball => 0.26,
         };
         self.sheets(images, &format!("{who:?}"), n, scale, |k| draw_local(who, k))
     }
@@ -634,8 +634,8 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, pics: &mut Pictu
     for (n, p) in left.iter().enumerate() {
         let (n, at) = (n as i32, v(p.x, p.y));
         match p.what {
-            Left::Flagpole => live(Way::Reel(5.0), at, 0.0, pics.sheets(images, "flag", 4, THING_SCALE, flagpole), depth(p.y)),
-            Left::WashingLine => live(Way::Reel(2.4), at, 0.0, pics.sheets(images, "washing", 4, THING_SCALE, washing), depth(p.y)),
+            Left::Flagpole => live(Way::Reel(5.0), at, 0.0, pics.sheets(images, "flag", 4, p.what.per_px(), flagpole), depth(p.y)),
+            Left::WashingLine => live(Way::Reel(2.4), at, 0.0, pics.sheets(images, "washing", 4, p.what.per_px(), washing), depth(p.y)),
             Left::Float | Left::Raft | Left::TurtleLog | Left::SunkCanoe => {
                 let high = if p.what == Left::Float { 0.9 } else if p.what == Left::SunkCanoe { 0.3 } else { 0.7 };
                 live(Way::Bob(high), at, r(n, 1), one(pics.thing(images, p.what)), depth(p.y));
@@ -653,37 +653,38 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, pics: &mut Pictu
             }
         }
         // What goes with each of them.
+        let big = p.what.big();
         match p.what {
             Left::Swings => {
-                let film = pics.sheets(images, "swing", SWINGS, THING_SCALE, swing);
-                live(Way::Swing, at + v(-0.27, 0.0), 0.0, film, depth(p.y) + 0.0003);
+                let film = pics.sheets(images, "swing", SWINGS, p.what.per_px(), swing);
+                live(Way::Swing, at + v(-0.27, 0.0) * big, 0.0, film, depth(p.y) + 0.0003);
             }
             Left::Lamp => {
                 let film = pics.soft(images, "halo", (56, 56), [255, 214, 128], 1, halo);
-                live(Way::Flicker, at + v(0.6, -4.2), 0.0, film, crate::night::SHINING_Z);
+                live(Way::Flicker, at + v(0.6, -4.2) * big, 0.0, film, crate::night::SHINING_Z);
             }
             Left::Fort => {
                 let film = pics.soft(images, "halo", (56, 56), [255, 214, 128], 1, halo);
-                live(Way::Hearth, at + v(0.0, -1.2), 0.0, film, crate::night::SHINING_Z);
+                live(Way::Hearth, at + v(0.0, -1.2) * big, 0.0, film, crate::night::SHINING_Z);
             }
             Left::FireRing if p.x < 150.0 => {
-                live(Way::Ember, at + v(0.0, -1.0), 0.0, pics.soft(images, "ember", (24, 14), [255, 122, 48], 1, halo), crate::night::SHINING_Z);
+                live(Way::Ember, at + v(0.0, -1.0) * big, 0.0, pics.soft(images, "ember", (24, 14), [255, 122, 48], 1, halo), crate::night::SHINING_Z);
                 for k in 0..5 {
                     let film = pics.soft(images, "puff", (18, 18), [206, 204, 200], 1, |_, x, y| {
                         let d = x.hypot(y) + (fbm(x * 3.0, y * 3.0, 1171) - 0.5) * 0.7;
                         if d < 0.55 { 0.62 } else if d < 0.8 { 0.34 } else { 0.0 }
                     });
-                    live(Way::Smoke(k), at + v(0.0, -1.4), k as f32 / 5.0, film, ALOFT - 0.004);
+                    live(Way::Smoke(k), at + v(0.0, -1.4) * big, k as f32 / 5.0, film, ALOFT - 0.004);
                 }
             }
-            Left::Arch => live(Way::Perch, at + v(3.1, -5.15), 0.2, pics.local(images, Local::Owl), depth(p.y) + 0.0004),
-            Left::LifeguardChair => live(Way::Loiter, at + v(-0.6, -6.7), 0.4, pics.local(images, Local::Crow), depth(p.y) + 0.0004),
+            Left::Arch => live(Way::Perch, at + v(3.1, -5.15) * big, 0.2, pics.local(images, Local::Owl), depth(p.y) + 0.0004),
+            Left::LifeguardChair => live(Way::Loiter, at + v(-0.6, -6.7) * big, 0.4, pics.local(images, Local::Crow), depth(p.y) + 0.0004),
             Left::Picnic(k) if k == 0 && p.x < 100.0 || p.x > 140.0 && k == 0 => {
-                live(Way::Rummage, at + v(if p.flip { -1.6 } else { 1.7 }, 0.35), r(n, 2), pics.local(images, Local::Raccoon), depth(p.y + 0.35));
+                live(Way::Rummage, at + v(if p.flip { -1.6 } else { 1.7 } * big, 0.35), r(n, 2), pics.local(images, Local::Raccoon), depth(p.y + 0.35));
             }
             Left::TurtleLog => {
                 for (k, dx) in [-2.6f32, -0.9, 1.4].into_iter().enumerate() {
-                    live(Way::Bask, at + v(dx, -1.05), r(k as i32, 3), pics.local(images, Local::Turtle), depth(p.y) + 0.0004 + k as f32 * 0.00001);
+                    live(Way::Bask, at + v(dx, -1.05) * big, r(k as i32, 3), pics.local(images, Local::Turtle), depth(p.y) + 0.0004 + k as f32 * 0.00001);
                 }
             }
             _ => {}
@@ -729,11 +730,11 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, pics: &mut Pictu
         live(Way::Dart, *at, r(n as i32, 8), pics.local(images, Local::Dragonfly), ALOFT);
     }
     for (n, at) in [v(184.6, 112.4), v(197.6, 112.8)].into_iter().enumerate() {
-        let film = pics.sheets(images, "otter", 2, 0.66, |k| draw_beast(Beast::Otter, k));
+        let film = pics.sheets(images, "otter", 2, crate::coast_life::beast_px(Beast::Otter), |k| draw_beast(Beast::Otter, k));
         live(Way::Reel(1.1), at, n as f32 * 0.4, film, 0.59);
     }
     for (n, at) in [v(119.6, 113.4), v(180.4, 124.6)].into_iter().enumerate() {
-        let film = pics.sheets(images, "heron", 3, 0.62, |k| draw_beast(Beast::Heron, k));
+        let film = pics.sheets(images, "heron", 3, crate::coast_life::beast_px(Beast::Heron), |k| draw_beast(Beast::Heron, k));
         live(Way::Stalk, at, 0.3 + n as f32 * 0.4, film, 0.0);
     }
 

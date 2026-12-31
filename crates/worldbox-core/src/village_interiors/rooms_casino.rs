@@ -78,7 +78,7 @@ fn plan(render: bool, pal: &RoomPalette, floor: FloorStyle, north: &[isize], sou
 // ---------------------------------------------------------------------------
 
 /// A pool of coloured light on the floor.
-fn glow(r: &mut HiResRoom, cx: isize, cy: isize, rx: isize, ry: isize, col: Rgba, strength: f32) {
+pub(super) fn glow(r: &mut HiResRoom, cx: isize, cy: isize, rx: isize, ry: isize, col: Rgba, strength: f32) {
     if !r.render_pixels {
         return;
     }
@@ -105,7 +105,7 @@ fn words(r: &mut HiResRoom, cx: isize, y: isize, s: &str, col: Rgba, scale: isiz
 }
 
 /// A lit sign on the wall, tubes glowing on black, with bulbs round it. Its top edge is `y`.
-fn neon(r: &mut HiResRoom, cx: isize, y: isize, s: &str, col: Rgba) {
+pub(super) fn neon(r: &mut HiResRoom, cx: isize, y: isize, s: &str, col: Rgba) {
     if !r.render_pixels {
         return;
     }
@@ -124,21 +124,23 @@ fn neon(r: &mut HiResRoom, cx: isize, y: isize, s: &str, col: Rgba) {
 }
 
 /// A chandelier's light on the floor, and the thing itself hanging over it.
-fn chandelier(r: &mut HiResRoom, tx: isize, ty: isize) {
-    let (cx, cy) = (tx * 16 + 8, ty * 16);
-    glow(r, cx, cy + 34, 88, 52, [255, 222, 140, 255], 0.28);
-    if !r.render_pixels {
-        return;
-    }
-    r.vline_px(cx, cy - 28, cy - 12, GOLD_DK);
-    for (half, y) in [(22isize, 0isize), (13, -8)] {
-        r.rect_px(cx - half - 1, cy + y - 1, half * 2 + 3, 5, OUT);
-        r.rect_px(cx - half, cy + y, half * 2 + 1, 3, GOLD);
-        for x in (cx - half..=cx + half).step_by(if half > 20 { 11 } else { 13 }) {
-            r.rect_px(x - 1, cy + y - 5, 3, 5, BULB);
-            r.rect_px(x - 1, cy + y + 4, 2, 4, [196, 232, 250, 255]);
+pub(super) fn chandelier(r: &mut HiResRoom, tx: isize, ty: isize) {
+    r.hanging(|r| {
+        let (cx, cy) = (tx * 16 + 8, ty * 16);
+        glow(r, cx, cy + 34, 88, 52, [255, 222, 140, 255], 0.28);
+        if !r.render_pixels {
+            return;
         }
-    }
+        r.vline_px(cx, cy - 28, cy - 12, GOLD_DK);
+        for (half, y) in [(22isize, 0isize), (13, -8)] {
+            r.rect_px(cx - half - 1, cy + y - 1, half * 2 + 3, 5, OUT);
+            r.rect_px(cx - half, cy + y, half * 2 + 1, 3, GOLD);
+            for x in (cx - half..=cx + half).step_by(if half > 20 { 11 } else { 13 }) {
+                r.rect_px(x - 1, cy + y - 5, 3, 5, BULB);
+                r.rect_px(x - 1, cy + y + 4, 2, 4, [196, 232, 250, 255]);
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -337,18 +339,22 @@ fn craps(r: &mut HiResRoom, tx: isize, ty: isize) {
 }
 
 /// A poker table, eight tiles by five with its chairs.
-fn poker(r: &mut HiResRoom, tx: isize, ty: isize, felt: Rgba) {
+pub(super) fn poker(r: &mut HiResRoom, tx: isize, ty: isize, felt: Rgba) {
     r.mark_tiles(tx, ty, 8, 5, CellState::Occupied);
+    let (x, y) = (tx * 16, ty * 16);
+    const CHAIRS: [(isize, isize); 5] = [(34, 9), (64, 7), (94, 9), (9, 38), (119, 38)];
+    for (cx, cy) in CHAIRS {
+        r.seat("poker chair", x + cx, y + cy);
+    }
     if !r.render_pixels {
         return;
     }
-    let (x, y) = (tx * 16, ty * 16);
     let chair = |r: &mut HiResRoom, cx: isize, cy: isize| {
         r.round_rect_px(cx - 8, cy - 7, 16, 15, 4, OUT);
         r.round_rect_px(cx - 6, cy - 5, 12, 11, 3, RED_DK);
         r.rect_px(cx - 4, cy - 4, 8, 3, RED);
     };
-    for (cx, cy) in [(34isize, 9isize), (64, 7), (94, 9), (9, 38), (119, 38)] {
+    for (cx, cy) in CHAIRS {
         chair(r, x + cx, y + cy);
     }
     let (cx, cy) = ((x + 64) as f32, (y + 38) as f32);
@@ -441,7 +447,7 @@ fn golden_bear(r: &mut HiResRoom, tx: isize, ty: isize) {
 // ---------------------------------------------------------------------------
 
 /// Heavy curtains in a row along the wall, `tw` tiles of them and `h` pixels deep.
-fn drapes(r: &mut HiResRoom, tx: isize, y: isize, tw: isize, h: isize, col: Rgba) {
+pub(super) fn drapes(r: &mut HiResRoom, tx: isize, y: isize, tw: isize, h: isize, col: Rgba) {
     if !r.render_pixels {
         return;
     }
@@ -460,7 +466,7 @@ fn drapes(r: &mut HiResRoom, tx: isize, y: isize, tw: isize, h: isize, col: Rgba
 }
 
 /// A stage of polished boards with footlights; the front edge can't be crossed but for the steps.
-fn stage(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize, steps: &[isize]) {
+pub(super) fn stage(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize, steps: &[isize]) {
     r.fill_floor(tx, ty, tw, th, FloorStyle::DeckPlanks { a: [186, 126, 74, 255], b: [172, 114, 66, 255], seam: [116, 72, 42, 255] });
     let (x, y, w) = (tx * 16, (ty + th) * 16, tw * 16);
     r.mark_tiles(tx, ty + th, tw, 1, CellState::Occupied);
@@ -481,10 +487,11 @@ fn stage(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize, steps: &
 }
 
 /// A row of red plush seats.
-fn seats(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
+pub(super) fn seats(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
     r.mark_tiles(tx, ty, tw, 1, CellState::Occupied);
     for i in 0..tw {
         let (x, y) = ((tx + i) * 16, ty * 16 - 4);
+        r.seat("theater seat", x + 8, y + 8);
         r.round_rect_px(x, y, 16, 20, 4, OUT);
         r.round_rect_px(x + 2, y + 2, 12, 11, 3, RED);
         r.rect_px(x + 4, y + 3, 8, 2, shade(RED, 34));
@@ -494,7 +501,7 @@ fn seats(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
 }
 
 /// A counter of hot trays under a glass shelf.
-fn buffet_line(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, seed: usize) {
+pub(super) fn buffet_line(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, seed: usize) {
     r.mark_tiles(tx, ty, tw, 2, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -536,7 +543,7 @@ fn buffet_line(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, seed: usize) 
 }
 
 /// A tiered cake, two tiles square.
-fn cake(r: &mut HiResRoom, tx: isize, ty: isize, icing: Rgba) {
+pub(super) fn cake(r: &mut HiResRoom, tx: isize, ty: isize, icing: Rgba) {
     r.mark_tiles(tx, ty, 3, 2, CellState::Occupied);
     let (cx, y) = (tx * 16 + 24, ty * 16);
     r.ellipse_px(cx as f32, (y + 24) as f32, 24.0, 9.0, OUT);
@@ -555,7 +562,7 @@ fn cake(r: &mut HiResRoom, tx: isize, ty: isize, icing: Rgba) {
 }
 
 /// An arch of flowers, seven tiles across, to stand under.
-fn flower_arch(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn flower_arch(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 1, 1, CellState::Occupied);
     r.mark_tiles(tx + 6, ty, 1, 1, CellState::Occupied);
     if !r.render_pixels {
@@ -592,33 +599,36 @@ fn flower_arch(r: &mut HiResRoom, tx: isize, ty: isize) {
 }
 
 /// A swimming pool with a stone lip, lane shadows and light on the water.
-fn pool(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize) {
-    r.mark_tiles(tx, ty, tw, th, CellState::Occupied);
-    if !r.render_pixels {
-        return;
-    }
-    let (x, y, w, h) = (tx * 16, ty * 16, tw * 16, th * 16);
-    r.round_rect_px(x, y, w, h, 18, OUT);
-    r.round_rect_px(x + 2, y + 2, w - 4, h - 4, 17, [236, 228, 212, 255]);
-    r.round_rect_px(x + 8, y + 8, w - 16, h - 16, 14, [22, 104, 150, 255]);
-    r.round_rect_px(x + 10, y + 14, w - 20, h - 24, 12, [64, 186, 220, 255]);
-    for i in 0..(tw * th * 2) as usize {
-        let k = tile_hash(i, 77);
-        let (px, py) = (x + 18 + (k % (w - 48) as usize) as isize, y + 20 + ((k >> 9) % (h - 42) as usize) as isize);
-        r.rect_px(px, py, 10, 2, [150, 230, 246, 255]);
-        r.rect_px(px + 7, py + 2, 8, 2, [120, 216, 238, 255]);
-    }
-    // A rubber ring, gone adrift.
-    let (cx, cy) = ((x + w * 2 / 3) as f32, (y + h / 2) as f32);
-    r.ellipse_px(cx, cy, 15.0, 12.0, OUT);
-    r.ellipse_px(cx, cy, 13.0, 10.0, PINK);
-    r.ellipse_px(cx - 3.0, cy - 4.0, 5.0, 2.0, WHITE);
-    r.ellipse_px(cx, cy, 6.0, 4.5, OUT);
-    r.ellipse_px(cx, cy + 0.5, 4.5, 3.2, [64, 186, 220, 255]);
+pub(super) fn pool(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize) {
+    r.lying(|r| {
+        r.mark_tiles(tx, ty, tw, th, CellState::Occupied);
+        if !r.render_pixels {
+            return;
+        }
+        let (x, y, w, h) = (tx * 16, ty * 16, tw * 16, th * 16);
+        r.round_rect_px(x, y, w, h, 18, OUT);
+        r.round_rect_px(x + 2, y + 2, w - 4, h - 4, 17, [236, 228, 212, 255]);
+        r.round_rect_px(x + 8, y + 8, w - 16, h - 16, 14, [22, 104, 150, 255]);
+        r.round_rect_px(x + 10, y + 14, w - 20, h - 24, 12, [64, 186, 220, 255]);
+        for i in 0..(tw * th * 2) as usize {
+            let k = tile_hash(i, 77);
+            let (px, py) = (x + 18 + (k % (w - 48) as usize) as isize, y + 20 + ((k >> 9) % (h - 42) as usize) as isize);
+            r.rect_px(px, py, 10, 2, [150, 230, 246, 255]);
+            r.rect_px(px + 7, py + 2, 8, 2, [120, 216, 238, 255]);
+        }
+        // A rubber ring, gone adrift.
+        let (cx, cy) = ((x + w * 2 / 3) as f32, (y + h / 2) as f32);
+        r.ellipse_px(cx, cy, 15.0, 12.0, OUT);
+        r.ellipse_px(cx, cy, 13.0, 10.0, PINK);
+        r.ellipse_px(cx - 3.0, cy - 4.0, 5.0, 2.0, WHITE);
+        r.ellipse_px(cx, cy, 6.0, 4.5, OUT);
+        r.ellipse_px(cx, cy + 0.5, 4.5, 3.2, [64, 186, 220, 255]);
+    });
 }
 
-fn lounger(r: &mut HiResRoom, tx: isize, ty: isize, towel: Rgba) {
+pub(super) fn lounger(r: &mut HiResRoom, tx: isize, ty: isize, towel: Rgba) {
     r.mark_tiles(tx, ty, 2, 3, CellState::Occupied);
+    r.seat("sun lounger", tx * 16 + 16, ty * 16 + 20);
     let (x, y) = (tx * 16, ty * 16);
     r.round_rect_px(x + 3, y, 26, 46, 4, OUT);
     r.round_rect_px(x + 5, y + 2, 22, 42, 3, WHITE);
@@ -630,7 +640,7 @@ fn lounger(r: &mut HiResRoom, tx: isize, ty: isize, towel: Rgba) {
 }
 
 /// A tub shaped like a heart, four tiles square.
-fn heart_tub(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn heart_tub(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 4, 4, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -716,7 +726,7 @@ fn pledges(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, seed: usize) {
 }
 
 /// A safe with a dial, two tiles square.
-fn safe(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn safe(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 2, 2, CellState::Occupied);
     let (x, y) = (tx * 16, ty * 16 - 6);
     r.round_rect_px(x + 1, y, 30, 38, 3, OUT);
@@ -829,7 +839,7 @@ fn helm(r: &mut HiResRoom, tx: isize, ty: isize) {
 }
 
 /// A mirror ringed with bulbs over a dressing table, three tiles by two.
-fn dressing_table(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn dressing_table(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 3, 2, CellState::Occupied);
     let (x, y) = (tx * 16, ty * 16);
     r.round_rect_px(x + 5, y - 22, 38, 32, 4, OUT);
@@ -878,7 +888,7 @@ pub(super) const GOLDEN_BEAR_SPOTS: [(f32, f32, &str); 5] = [
     (0.78, 0.72, "Cashing in a very small win"),
 ];
 pub(super) const GOLDEN_BEAR_PEOPLE: [Person; 14] = [
-    (DEALER, 9, 4), (DEALER_TWO, 25, 4), (DEALER_TWO, 7, 14), (DEALER, 20, 14), (DEALER_TWO, 33, 14), (DEALER, 50, 4), (DEALER_TWO, 69, 4), (DEALER_TWO, 61, 29), (DEALER, 69, 29), (DEALER, 62, 42), (WAITRESS, 29, 38), (WAITRESS, 68, 20), (SECURITY, 45, 21), (SECURITY, 48, 46),
+    (DEALER, 9, 5), (DEALER_TWO, 25, 5), (DEALER_TWO, 7, 15), (DEALER, 20, 15), (DEALER_TWO, 33, 15), (DEALER, 50, 5), (DEALER_TWO, 69, 5), (DEALER_TWO, 61, 29), (DEALER, 69, 29), (DEALER, 62, 43), (WAITRESS, 29, 38), (WAITRESS, 68, 20), (SECURITY, 45, 21), (SECURITY, 48, 46),
 ];
 
 pub(super) fn build_golden_bear(render: bool) -> HiResRoom {
@@ -946,7 +956,7 @@ pub(super) const HOTEL_SPOTS: [(f32, f32, &str); 5] = [
     (0.82, 0.72, "Nursing a coffee in the lounge"),
 ];
 pub(super) const HOTEL_PEOPLE: [Person; 6] = [
-    (DEALER, 37, 29), (DEALER_TWO, 42, 29), (SECURITY, 33, 45), (WAITRESS, 66, 34), (WAITRESS, 22, 30), (DEALER, 46, 10),
+    (DEALER, 37, 30), (DEALER_TWO, 42, 30), (SECURITY, 33, 45), (WAITRESS, 66, 34), (WAITRESS, 22, 30), (DEALER, 46, 10),
 ];
 
 pub(super) fn build_hotel(render: bool) -> HiResRoom {
@@ -1032,7 +1042,7 @@ pub(super) const CHAPEL_SPOTS: [(f32, f32, &str); 5] = [
     (0.78, 0.72, "Signing the licence"),
 ];
 pub(super) const CHAPEL_PEOPLE: [Person; 6] = [
-    (SINGER, 40, 6), (DEALER_TWO, 63, 29), (WAITRESS, 8, 45), (CHEF, 15, 28), (SECURITY, 56, 20), (DEALER, 71, 29),
+    (SINGER, 40, 6), (DEALER_TWO, 63, 30), (WAITRESS, 8, 45), (CHEF, 15, 29), (SECURITY, 56, 20), (DEALER, 71, 30),
 ];
 
 pub(super) fn build_chapel(render: bool) -> HiResRoom {
@@ -1116,7 +1126,7 @@ pub(super) const THEATER_SPOTS: [(f32, f32, &str); 5] = [
     (0.80, 0.74, "Peeking into the dressing room"),
 ];
 pub(super) const THEATER_PEOPLE: [Person; 8] = [
-    (SINGER, 40, 6), (DANCER, 30, 7), (DANCER_TWO, 50, 7), (DEALER, 21, 7), (SECURITY, 76, 14), (DEALER_TWO, 12, 29), (DEALER, 46, 28), (WAITRESS, 32, 36),
+    (SINGER, 40, 6), (DANCER, 30, 7), (DANCER_TWO, 50, 7), (DEALER, 21, 7), (SECURITY, 76, 14), (DEALER_TWO, 12, 30), (DEALER, 46, 28), (WAITRESS, 32, 36),
 ];
 
 pub(super) fn build_theater(render: bool) -> HiResRoom {
@@ -1220,7 +1230,7 @@ pub(super) const CLUB_SPOTS: [(f32, f32, &str); 5] = [
     (0.80, 0.86, "Ordering something with an umbrella in it"),
 ];
 pub(super) const CLUB_PEOPLE: [Person; 10] = [
-    (DEALER, 10, 4), (DEALER_TWO, 28, 4), (DEALER_TWO, 10, 13), (DEALER, 28, 13), (DEALER, 59, 6), (DEALER_TWO, 66, 32), (DEALER, 35, 29), (SECURITY, 45, 20), (SECURITY, 44, 45), (WAITRESS, 60, 41),
+    (DEALER, 10, 5), (DEALER_TWO, 28, 5), (DEALER_TWO, 10, 14), (DEALER, 28, 14), (DEALER, 59, 7), (DEALER_TWO, 66, 33), (DEALER, 35, 30), (SECURITY, 45, 20), (SECURITY, 44, 45), (WAITRESS, 60, 41),
 ];
 
 pub(super) fn build_club(render: bool) -> HiResRoom {
@@ -1287,7 +1297,7 @@ pub(super) const BUFFET_SPOTS: [(f32, f32, &str); 5] = [
     (0.80, 0.86, "Wondering if it is morning"),
 ];
 pub(super) const BUFFET_PEOPLE: [Person; 6] = [
-    (CHEF, 66, 9), (CHEF, 72, 13), (CHEF, 33, 9), (WAITRESS, 40, 37), (WAITRESS, 60, 38), (DEALER_TWO, 45, 29),
+    (CHEF, 66, 10), (CHEF, 72, 13), (CHEF, 33, 10), (WAITRESS, 40, 37), (WAITRESS, 60, 38), (DEALER_TWO, 45, 30),
 ];
 
 pub(super) fn build_buffet(render: bool) -> HiResRoom {
@@ -1365,7 +1375,7 @@ pub(super) const PAWN_SPOTS: [(f32, f32, &str); 5] = [
     (0.80, 0.84, "Haggling over a trophy"),
 ];
 pub(super) const PAWN_PEOPLE: [Person; 4] = [
-    (BROKER, 40, 29), (DEALER_TWO, 8, 28), (DEALER, 43, 13), (SECURITY, 74, 13),
+    (BROKER, 40, 29), (DEALER_TWO, 8, 29), (DEALER, 43, 13), (SECURITY, 74, 13),
 ];
 
 pub(super) fn build_pawn(render: bool) -> HiResRoom {
@@ -1426,7 +1436,7 @@ pub(super) const RIVERBOAT_SPOTS: [(f32, f32, &str); 5] = [
     (0.80, 0.72, "Leaning on the rail with a cold drink"),
 ];
 pub(super) const RIVERBOAT_PEOPLE: [Person; 8] = [
-    (SINGER, 14, 5), (SECURITY, 40, 9), (BROKER, 60, 12), (DEALER, 14, 28), (DEALER_TWO, 10, 42), (DEALER, 21, 42), (WAITRESS, 42, 38), (DEALER_TWO, 64, 32),
+    (SINGER, 14, 5), (SECURITY, 40, 9), (BROKER, 60, 12), (DEALER, 14, 29), (DEALER_TWO, 10, 43), (DEALER, 21, 43), (WAITRESS, 42, 38), (DEALER_TWO, 64, 32),
 ];
 
 pub(super) fn build_riverboat(render: bool) -> HiResRoom {

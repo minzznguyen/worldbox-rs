@@ -113,7 +113,7 @@ fn leaf(r: &mut HiResRoom, x: isize, y: isize, k: usize) {
 }
 
 /// A tussock of grass, its foot at (x, y).
-fn grass(r: &mut HiResRoom, x: f32, y: f32, tall: f32, salt: usize) {
+pub(super) fn grass(r: &mut HiResRoom, x: f32, y: f32, tall: f32, salt: usize) {
     for k in 0..6 {
         let lean = (k as f32 - 2.5) * 2.6 + roll(k, salt) * 3.0;
         let up = tall * (0.6 + roll(k, salt + 9) * 0.5);
@@ -123,7 +123,7 @@ fn grass(r: &mut HiResRoom, x: f32, y: f32, tall: f32, salt: usize) {
 }
 
 /// A fern, its crown at (x, y) and its fronds `s` long.
-fn fern(r: &mut HiResRoom, x: f32, y: f32, s: f32) {
+pub(super) fn fern(r: &mut HiResRoom, x: f32, y: f32, s: f32) {
     if !r.render_pixels {
         return;
     }
@@ -149,7 +149,7 @@ fn fern(r: &mut HiResRoom, x: f32, y: f32, s: f32) {
     }
 }
 
-fn flower(r: &mut HiResRoom, x: f32, y: f32, col: Rgba) {
+pub(super) fn flower(r: &mut HiResRoom, x: f32, y: f32, col: Rgba) {
     stroke(r, &[(x, y), (x + 1.0, y - 11.0)], 1.0, 0.8, LEAF_DK);
     for (dx, dy) in [(-3.0f32, 0.0f32), (3.0, 0.0), (0.0, -3.0), (0.0, 3.0)] {
         r.ellipse_px(x + 1.0 + dx, y - 13.0 + dy, 2.2, 2.2, col);
@@ -158,7 +158,7 @@ fn flower(r: &mut HiResRoom, x: f32, y: f32, col: Rgba) {
 }
 
 /// Foxgloves: a spire of bells.
-fn foxglove(r: &mut HiResRoom, x: f32, y: f32, tall: f32) {
+pub(super) fn foxglove(r: &mut HiResRoom, x: f32, y: f32, tall: f32) {
     if !r.render_pixels {
         return;
     }
@@ -344,31 +344,33 @@ fn banner(r: &mut HiResRoom, x: isize, y: isize, s: &str, col: Rgba) {
 }
 
 /// Paper flags on a string along the wall, some of them still up.
-fn bunting(r: &mut HiResRoom, x0: isize, x1: isize, y: isize, salt: usize) {
-    if !r.render_pixels {
-        return;
-    }
-    let n = (x1 - x0) / 16;
-    for x in x0..x1 {
-        let t = (x - x0) as f32 / (x1 - x0) as f32;
-        r.rect_px(x, y + ((t * std::f32::consts::PI).sin() * 9.0) as isize, 1, 1, CREAM);
-    }
-    for k in 0..n {
-        if roll(k as usize, salt) < 0.24 {
-            continue;
+pub(super) fn bunting(r: &mut HiResRoom, x0: isize, x1: isize, y: isize, salt: usize) {
+    r.hanging(|r| {
+        if !r.render_pixels {
+            return;
         }
-        let x = x0 + k * 16 + 3;
-        let t = (x + 4 - x0) as f32 / (x1 - x0) as f32;
-        let top = y + ((t * std::f32::consts::PI).sin() * 9.0) as isize;
-        let c = BLANKETS[(k as usize + salt) % 6];
-        for d in 0..9isize {
-            r.rect_px(x + d / 2, top + d, 10 - d, 1, if d == 8 { OUT } else { c });
+        let n = (x1 - x0) / 16;
+        for x in x0..x1 {
+            let t = (x - x0) as f32 / (x1 - x0) as f32;
+            r.rect_px(x, y + ((t * std::f32::consts::PI).sin() * 9.0) as isize, 1, 1, CREAM);
         }
-    }
+        for k in 0..n {
+            if roll(k as usize, salt) < 0.24 {
+                continue;
+            }
+            let x = x0 + k * 16 + 3;
+            let t = (x + 4 - x0) as f32 / (x1 - x0) as f32;
+            let top = y + ((t * std::f32::consts::PI).sin() * 9.0) as isize;
+            let c = BLANKETS[(k as usize + salt) % 6];
+            for d in 0..9isize {
+                r.rect_px(x + d / 2, top + d, 10 - d, 1, if d == 8 { OUT } else { c });
+            }
+        }
+    });
 }
 
 /// A child's drawing, pinned up.
-fn drawing(r: &mut HiResRoom, x: isize, y: isize, k: usize) {
+pub(super) fn drawing(r: &mut HiResRoom, x: isize, y: isize, k: usize) {
     if !r.render_pixels {
         return;
     }
@@ -472,7 +474,7 @@ fn bunk(r: &mut HiResRoom, tx: isize, ty: isize, top: Rgba, low: Rgba) {
 }
 
 /// A camper's trunk, stickers and all.
-fn trunk(r: &mut HiResRoom, tx: isize, ty: isize, col: Rgba) {
+pub(super) fn trunk(r: &mut HiResRoom, tx: isize, ty: isize, col: Rgba) {
     r.mark_tiles(tx, ty, 3, 2, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -495,29 +497,32 @@ fn trunk(r: &mut HiResRoom, tx: isize, ty: isize, col: Rgba) {
 }
 
 /// A sleeping bag, its owner's head at `a`. Walked over.
-fn bag(r: &mut HiResRoom, a: (f32, f32), b: (f32, f32), col: Rgba) {
+fn bag(r: &mut HiResRoom, a: (f32, f32), b: (f32, f32), wide: f32, col: Rgba) {
     if !r.render_pixels {
         return;
     }
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = (dx * dx + dy * dy).sqrt();
     let (nx, ny) = (-dy / len, dx / len);
-    stroke(r, &[(a.0 + 4.0, a.1 + 6.0), (b.0 + 4.0, b.1 + 6.0)], 18.0, 14.0, [54, 42, 36, 255]);
-    stroke(r, &[a, b], 18.0, 14.0, OUT);
-    stroke(r, &[a, b], 16.0, 12.0, col);
+    stroke(r, &[(a.0 + 2.0, a.1 + 3.0), (b.0 + 2.0, b.1 + 3.0)], wide, wide * 0.78, [54, 42, 36, 255]);
+    stroke(r, &[a, b], wide, wide * 0.78, OUT);
+    stroke(r, &[a, b], wide - 1.6, wide * 0.78 - 1.6, col);
     for k in 1..7 {
         let t = k as f32 / 7.0;
-        let (px, py, s) = (a.0 + dx * t, a.1 + dy * t, 14.0 - 4.0 * t);
-        stroke(r, &[(px - nx * s, py - ny * s), (px + nx * s, py + ny * s)], 1.2, 1.2, shade(col, -34));
+        let (px, py, s) = (a.0 + dx * t, a.1 + dy * t, wide * (0.78 - 0.22 * t));
+        stroke(r, &[(px - nx * s, py - ny * s), (px + nx * s, py + ny * s)], 0.7, 0.7, shade(col, -34));
     }
-    r.ellipse_px(a.0, a.1, 14.0, 12.0, OUT);
-    r.ellipse_px(a.0, a.1, 12.0, 10.0, shade(col, 40));
-    r.ellipse_px(a.0 - dx / len * 2.0, a.1 - dy / len * 2.0, 9.0, 7.5, CREAM);
+    r.ellipse_px(a.0, a.1, wide * 0.78, wide * 0.67, OUT);
+    r.ellipse_px(a.0, a.1, wide * 0.78 - 1.4, wide * 0.67 - 1.4, shade(col, 40));
+    r.ellipse_px(a.0 - dx / len * 2.0, a.1 - dy / len * 2.0, wide * 0.5, wide * 0.42, CREAM);
 }
 
 /// One of the mess hall's long tables, a bench down each side, still laid.
 fn mess_table(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, salt: usize) {
     r.mark_tiles(tx, ty, tw, 4, CellState::Occupied);
+    for y in [ty * 16 + 4, ty * 16 + 56] {
+        super::furniture::seats_along(r, "bench", tx, y, tw);
+    }
     if !r.render_pixels {
         return;
     }
@@ -608,16 +613,17 @@ fn paddle(r: &mut HiResRoom, a: (f32, f32), b: (f32, f32), col: Rgba) {
         return;
     }
     let at = |t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-    stroke(r, &[a, b], 2.6, 2.6, OUT);
-    stroke(r, &[at(0.7), b], 5.0, 7.0, OUT);
-    stroke(r, &[a, b], 1.4, 1.4, PINE_LT);
-    stroke(r, &[at(0.72), b], 3.6, 5.4, col);
-    stroke(r, &[at(0.86), at(0.9)], 5.0, 5.4, CREAM);
+    stroke(r, &[a, b], 1.6, 1.6, OUT);
+    stroke(r, &[at(0.7), b], 3.2, 4.2, OUT);
+    stroke(r, &[a, b], 0.8, 0.8, PINE_LT);
+    stroke(r, &[at(0.72), b], 2.2, 3.2, col);
+    stroke(r, &[at(0.86), at(0.9)], 2.8, 3.0, CREAM);
 }
 
 /// An upright piano, half its keys gone.
-fn piano(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn piano(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 6, 3, CellState::Occupied);
+    r.seat("piano stool", tx * 16 + 47, ty * 16 + 42);
     if !r.render_pixels {
         return;
     }
@@ -660,7 +666,7 @@ fn chore_wheel(r: &mut HiResRoom, cx: f32, cy: f32) {
 }
 
 /// An easel's worth of poster paint, dried up in its pots.
-fn paint_pots(r: &mut HiResRoom, x: isize, y: isize, n: isize) {
+pub(super) fn paint_pots(r: &mut HiResRoom, x: isize, y: isize, n: isize) {
     if !r.render_pixels {
         return;
     }
@@ -787,45 +793,48 @@ fn bough(r: &mut HiResRoom, x0: f32, x1: f32, deep: f32, salt: usize) {
 
 /// A raccoon sitting up with something in its paws, its seat at (x, y).
 fn raccoon(r: &mut HiResRoom, x: f32, y: f32, left: bool, find: Rgba) {
-    if !r.render_pixels {
-        return;
-    }
-    const FUR: Rgba = [128, 126, 128, 255];
-    let s = if left { -1.0 } else { 1.0 };
-    r.ellipse_px(x + 4.0, y + 2.0, 21.0, 6.0, [46, 40, 38, 255]);
-    let tail = |t: f32| (x - s * (8.0 + t * 26.0), y - 4.0 - (t * 2.6).sin() * 11.0);
-    for (g, inner) in [(2.0f32, false), (0.0, true)] {
-        for k in 0..=24 {
-            let t = k as f32 / 24.0;
-            let (px, py) = tail(t);
-            let c = if !inner { OUT } else if (t * 6.4) as usize % 2 == 0 { [66, 60, 64, 255] } else { [172, 168, 164, 255] };
-            r.ellipse_px(px, py, 7.0 - t * 2.4 + g, 6.4 - t * 2.4 + g, c);
+    r.at_size(0.5, x, y, |r| {
+        r.stood_on(x - 14.0, x + 14.0, y, 16.0);
+        if !r.render_pixels {
+            return;
         }
-    }
-    limb(r, &[(x, y - 9.0), (x + s, y - 22.0)], 13.0, 9.6, FUR);
-    r.ellipse_px(x + s * 3.0, y - 11.0, 7.0, 9.0, [176, 172, 166, 255]);
-    let (hx, hy) = (x + s * 3.0, y - 36.0);
-    for e in [-9.0f32, 9.0] {
-        r.ellipse_px(hx + e, hy - 9.0, 5.0, 5.4, OUT);
-        r.ellipse_px(hx + e, hy - 8.4, 3.0, 3.4, [178, 174, 168, 255]);
-    }
-    r.ellipse_px(hx, hy, 15.0, 12.0, OUT);
-    r.ellipse_px(hx, hy, 13.0, 10.0, FUR);
-    r.ellipse_px(hx, hy - 4.6, 10.0, 3.0, [208, 204, 196, 255]);
-    for e in [-6.0f32, 6.0] {
-        r.ellipse_px(hx + e, hy + 0.4, 5.4, 4.0, [40, 34, 38, 255]);
-        r.ellipse_px(hx + e * 0.9, hy, 1.8, 1.8, [250, 236, 190, 255]);
-    }
-    r.ellipse_px(hx, hy + 5.0, 5.0, 4.0, [214, 210, 202, 255]);
-    r.ellipse_px(hx, hy + 3.4, 2.4, 1.7, OUT);
-    // What it has found, held in both paws.
-    let (fx, fy) = (x + s * 8.0, y - 18.0);
-    r.ellipse_px(fx, fy, 6.4, 5.4, OUT);
-    r.ellipse_px(fx, fy, 5.0, 4.0, find);
-    for p in [-5.0f32, 5.0] {
-        r.ellipse_px(fx + p, fy + 3.0, 3.4, 3.0, OUT);
-        r.ellipse_px(fx + p, fy + 3.0, 2.2, 1.9, [70, 64, 68, 255]);
-    }
+        const FUR: Rgba = [128, 126, 128, 255];
+        let s = if left { -1.0 } else { 1.0 };
+        r.ellipse_px(x + 4.0, y + 2.0, 21.0, 6.0, [46, 40, 38, 255]);
+        let tail = |t: f32| (x - s * (8.0 + t * 26.0), y - 4.0 - (t * 2.6).sin() * 11.0);
+        for (g, inner) in [(2.0f32, false), (0.0, true)] {
+            for k in 0..=24 {
+                let t = k as f32 / 24.0;
+                let (px, py) = tail(t);
+                let c = if !inner { OUT } else if (t * 6.4) as usize % 2 == 0 { [66, 60, 64, 255] } else { [172, 168, 164, 255] };
+                r.ellipse_px(px, py, 7.0 - t * 2.4 + g, 6.4 - t * 2.4 + g, c);
+            }
+        }
+        limb(r, &[(x, y - 9.0), (x + s, y - 22.0)], 13.0, 9.6, FUR);
+        r.ellipse_px(x + s * 3.0, y - 11.0, 7.0, 9.0, [176, 172, 166, 255]);
+        let (hx, hy) = (x + s * 3.0, y - 36.0);
+        for e in [-9.0f32, 9.0] {
+            r.ellipse_px(hx + e, hy - 9.0, 5.0, 5.4, OUT);
+            r.ellipse_px(hx + e, hy - 8.4, 3.0, 3.4, [178, 174, 168, 255]);
+        }
+        r.ellipse_px(hx, hy, 15.0, 12.0, OUT);
+        r.ellipse_px(hx, hy, 13.0, 10.0, FUR);
+        r.ellipse_px(hx, hy - 4.6, 10.0, 3.0, [208, 204, 196, 255]);
+        for e in [-6.0f32, 6.0] {
+            r.ellipse_px(hx + e, hy + 0.4, 5.4, 4.0, [40, 34, 38, 255]);
+            r.ellipse_px(hx + e * 0.9, hy, 1.8, 1.8, [250, 236, 190, 255]);
+        }
+        r.ellipse_px(hx, hy + 5.0, 5.0, 4.0, [214, 210, 202, 255]);
+        r.ellipse_px(hx, hy + 3.4, 2.4, 1.7, OUT);
+        // What it has found, held in both paws.
+        let (fx, fy) = (x + s * 8.0, y - 18.0);
+        r.ellipse_px(fx, fy, 6.4, 5.4, OUT);
+        r.ellipse_px(fx, fy, 5.0, 4.0, find);
+        for p in [-5.0f32, 5.0] {
+            r.ellipse_px(fx + p, fy + 3.0, 3.4, 3.0, OUT);
+            r.ellipse_px(fx + p, fy + 3.0, 2.2, 1.9, [70, 64, 68, 255]);
+        }
+    });
 }
 
 /// A barn owl on its perch, its feet at (x, y).
@@ -866,6 +875,7 @@ fn owl(r: &mut HiResRoom, x: f32, y: f32, s: f32, asleep: bool) {
 
 /// A fox curled nose to tail, or a cub if `s` is small.
 fn fox(r: &mut HiResRoom, x: f32, y: f32, s: f32, left: bool, awake: bool) {
+    r.stood_on(x - 24.0 * s, x + 24.0 * s, y, 22.0 * s);
     if !r.render_pixels {
         return;
     }
@@ -907,128 +917,137 @@ fn fox(r: &mut HiResRoom, x: f32, y: f32, s: f32, left: bool, awake: bool) {
 
 /// The bear in Bear Cabin, asleep on every mattress it could find. Its middle is at (x, y).
 fn bear(r: &mut HiResRoom, x: f32, y: f32) {
-    r.mark_tiles(x as isize / 16 - 7, y as isize / 16 - 4, 14, 8, CellState::Occupied);
-    if !r.render_pixels {
-        return;
-    }
-    const FUR: Rgba = [78, 58, 50, 255];
-    // The mattresses, any way up, and the blankets off all of them.
-    for (dx, dy, w, h, c) in [(-126isize, -44isize, 104isize, 58isize, CREAM), (10, -56, 112, 60, [198, 206, 214, 255]), (-104, 8, 118, 56, [214, 206, 214, 255]), (4, 4, 116, 58, CREAM)] {
-        let (mx, my) = (x as isize + dx, y as isize + dy);
-        r.round_rect_px(mx + 5, my + 8, w, h, 6, [48, 38, 34, 255]);
-        r.round_rect_px(mx, my, w, h, 6, OUT);
-        r.round_rect_px(mx + 2, my + 2, w - 4, h - 4, 5, shade(c, -26));
-        for sx in (mx + 10..mx + w - 8).step_by(14) {
-            r.rect_px(sx, my + 3, 4, h - 6, shade(BLUE, 50));
+    r.at_size(0.62, x, y, |r| {
+        r.mark_tiles(x as isize / 16 - 7, y as isize / 16 - 4, 14, 8, CellState::Occupied);
+        if !r.render_pixels {
+            return;
         }
-    }
-    bag(r, (x - 96.0, y + 52.0), (x - 20.0, y + 66.0), RED);
-    r.ellipse_px(x + 6.0, y + 34.0, 104.0, 28.0, [40, 32, 30, 255]);
-    // Back and haunch: one great hill of fur.
-    r.ellipse_px(x, y - 6.0, 100.0, 54.0, OUT);
-    r.ellipse_px(x, y - 6.0, 97.0, 51.0, shade(FUR, -18));
-    r.ellipse_px(x - 6.0, y - 14.0, 88.0, 41.0, FUR);
-    r.ellipse_px(x - 18.0, y - 30.0, 54.0, 19.0, shade(FUR, 16));
-    for k in 0..150 {
-        let a = roll(k, 71) * std::f32::consts::TAU;
-        let d = roll(k, 72).sqrt();
-        let (px, py) = (x + a.cos() * d * 90.0, y - 8.0 + a.sin() * d * 45.0);
-        stroke(r, &[(px, py), (px + 5.0, py + 7.0)], 1.3, 0.7, if k % 3 == 0 { shade(FUR, 28) } else { shade(FUR, -26) });
-    }
-    limb(r, &[(x - 74.0, y + 16.0), (x - 40.0, y + 38.0), (x - 8.0, y + 40.0)], 21.0, 15.0, FUR);
-    for k in 0..4 {
-        r.ellipse_px(x + 2.0 + k as f32 * 1.2, y + 31.0 + k as f32 * 5.0, 5.0, 3.6, shade(FUR, 30));
-    }
-    // The head on a foreleg.
-    limb(r, &[(x + 92.0, y + 14.0), (x + 70.0, y + 42.0), (x + 36.0, y + 46.0)], 18.0, 14.0, FUR);
-    let (hx, hy) = (x + 62.0, y + 14.0);
-    for (ex, ey) in [(-26.0f32, -23.0f32), (22.0, -25.0)] {
-        r.ellipse_px(hx + ex, hy + ey, 12.0, 11.0, OUT);
-        r.ellipse_px(hx + ex, hy + ey, 10.0, 9.0, FUR);
-        r.ellipse_px(hx + ex, hy + ey + 2.0, 5.4, 4.8, [150, 112, 90, 255]);
-    }
-    r.ellipse_px(hx, hy, 37.0, 30.0, OUT);
-    r.ellipse_px(hx, hy, 34.6, 27.6, FUR);
-    r.ellipse_px(hx - 4.0, hy - 10.0, 24.0, 13.0, shade(FUR, 14));
-    r.ellipse_px(hx - 4.0, hy + 14.0, 19.0, 13.0, OUT);
-    r.ellipse_px(hx - 4.0, hy + 13.6, 17.4, 11.6, [186, 150, 112, 255]);
-    r.ellipse_px(hx - 4.0, hy + 7.0, 7.6, 5.0, OUT);
-    r.ellipse_px(hx - 6.0, hy + 5.6, 2.4, 1.4, [120, 110, 112, 255]);
-    stroke(r, &[(hx - 4.0, hy + 11.0), (hx - 4.0, hy + 18.0), (hx + 4.0, hy + 21.0)], 1.2, 1.0, OUT);
-    for ex in [-19.0f32, 12.0] {
-        stroke(r, &[(hx + ex, hy - 3.0), (hx + ex + 4.0, hy - 0.6), (hx + ex + 9.0, hy - 3.0)], 1.5, 1.5, OUT);
-    }
-    // Snoring.
-    for (dx, dy, s) in [(30isize, -52isize, 2isize), (52, -76, 3), (82, -108, 4)] {
-        letters(r, hx as isize + dx, hy as isize + dy, "Z", s, CREAM);
-    }
+        const FUR: Rgba = [78, 58, 50, 255];
+        // The mattresses, any way up, and the blankets off all of them.
+        for (dx, dy, w, h, c) in [(-126isize, -44isize, 104isize, 58isize, CREAM), (10, -56, 112, 60, [198, 206, 214, 255]), (-104, 8, 118, 56, [214, 206, 214, 255]), (4, 4, 116, 58, CREAM)] {
+            let (mx, my) = (x as isize + dx, y as isize + dy);
+            r.round_rect_px(mx + 5, my + 8, w, h, 6, [48, 38, 34, 255]);
+            r.round_rect_px(mx, my, w, h, 6, OUT);
+            r.round_rect_px(mx + 2, my + 2, w - 4, h - 4, 5, shade(c, -26));
+            for sx in (mx + 10..mx + w - 8).step_by(14) {
+                r.rect_px(sx, my + 3, 4, h - 6, shade(BLUE, 50));
+            }
+        }
+        bag(r, (x - 96.0, y + 52.0), (x - 20.0, y + 66.0), 18.0, RED);
+        r.ellipse_px(x + 6.0, y + 34.0, 104.0, 28.0, [40, 32, 30, 255]);
+        // Back and haunch: one great hill of fur.
+        r.ellipse_px(x, y - 6.0, 100.0, 54.0, OUT);
+        r.ellipse_px(x, y - 6.0, 97.0, 51.0, shade(FUR, -18));
+        r.ellipse_px(x - 6.0, y - 14.0, 88.0, 41.0, FUR);
+        r.ellipse_px(x - 18.0, y - 30.0, 54.0, 19.0, shade(FUR, 16));
+        for k in 0..150 {
+            let a = roll(k, 71) * std::f32::consts::TAU;
+            let d = roll(k, 72).sqrt();
+            let (px, py) = (x + a.cos() * d * 90.0, y - 8.0 + a.sin() * d * 45.0);
+            stroke(r, &[(px, py), (px + 5.0, py + 7.0)], 1.3, 0.7, if k % 3 == 0 { shade(FUR, 28) } else { shade(FUR, -26) });
+        }
+        limb(r, &[(x - 74.0, y + 16.0), (x - 40.0, y + 38.0), (x - 8.0, y + 40.0)], 21.0, 15.0, FUR);
+        for k in 0..4 {
+            r.ellipse_px(x + 2.0 + k as f32 * 1.2, y + 31.0 + k as f32 * 5.0, 5.0, 3.6, shade(FUR, 30));
+        }
+        // The head on a foreleg.
+        limb(r, &[(x + 92.0, y + 14.0), (x + 70.0, y + 42.0), (x + 36.0, y + 46.0)], 18.0, 14.0, FUR);
+        let (hx, hy) = (x + 62.0, y + 14.0);
+        for (ex, ey) in [(-26.0f32, -23.0f32), (22.0, -25.0)] {
+            r.ellipse_px(hx + ex, hy + ey, 12.0, 11.0, OUT);
+            r.ellipse_px(hx + ex, hy + ey, 10.0, 9.0, FUR);
+            r.ellipse_px(hx + ex, hy + ey + 2.0, 5.4, 4.8, [150, 112, 90, 255]);
+        }
+        r.ellipse_px(hx, hy, 37.0, 30.0, OUT);
+        r.ellipse_px(hx, hy, 34.6, 27.6, FUR);
+        r.ellipse_px(hx - 4.0, hy - 10.0, 24.0, 13.0, shade(FUR, 14));
+        r.ellipse_px(hx - 4.0, hy + 14.0, 19.0, 13.0, OUT);
+        r.ellipse_px(hx - 4.0, hy + 13.6, 17.4, 11.6, [186, 150, 112, 255]);
+        r.ellipse_px(hx - 4.0, hy + 7.0, 7.6, 5.0, OUT);
+        r.ellipse_px(hx - 6.0, hy + 5.6, 2.4, 1.4, [120, 110, 112, 255]);
+        stroke(r, &[(hx - 4.0, hy + 11.0), (hx - 4.0, hy + 18.0), (hx + 4.0, hy + 21.0)], 1.2, 1.0, OUT);
+        for ex in [-19.0f32, 12.0] {
+            stroke(r, &[(hx + ex, hy - 3.0), (hx + ex + 4.0, hy - 0.6), (hx + ex + 9.0, hy - 3.0)], 1.5, 1.5, OUT);
+        }
+        // Snoring.
+        for (dx, dy, s) in [(30isize, -52isize, 2isize), (52, -76, 3), (82, -108, 4)] {
+            letters(r, hx as isize + dx, hy as isize + dy, "Z", s, CREAM);
+        }
+    });
 }
 
 /// An otter on its back in the water with a clam on its chest.
 fn otter(r: &mut HiResRoom, x: f32, y: f32, left: bool, find: Rgba) {
-    if !r.render_pixels {
-        return;
-    }
-    const FUR: Rgba = [124, 86, 58, 255];
-    let f = if left { -1.0 } else { 1.0 };
-    ripple(r, x, y + 2.0, 50.0, 19.0);
-    limb(r, &[(x + f * 26.0, y), (x + f * 42.0, y + 3.0), (x + f * 58.0, y - 2.0)], 7.0, 3.0, shade(FUR, -14));
-    limb(r, &[(x - f * 16.0, y), (x + f * 24.0, y + 1.0)], 13.0, 11.0, FUR);
-    r.ellipse_px(x + f * 4.0, y - 1.0, 21.0, 7.4, [196, 162, 122, 255]);
-    for dy in [-9.0f32, 9.0] {
-        limb(r, &[(x + f * 24.0, y + dy * 0.5), (x + f * 35.0, y + dy)], 5.0, 4.4, shade(FUR, -20));
-    }
-    r.ellipse_px(x - f * 2.0, y - 2.0, 7.0, 6.0, OUT);
-    r.ellipse_px(x - f * 2.0, y - 2.0, 5.4, 4.6, find);
-    for dy in [-7.0f32, 6.0] {
-        limb(r, &[(x - f * 12.0, y + dy), (x - f * 4.0, y + dy * 0.6)], 3.6, 3.0, shade(FUR, -12));
-    }
-    let hx = x - f * 28.0;
-    for dy in [-9.0f32, 9.0] {
-        r.ellipse_px(hx - f * 2.0, y + dy, 3.6, 3.4, OUT);
-        r.ellipse_px(hx - f * 2.0, y + dy, 2.2, 2.0, FUR);
-    }
-    r.ellipse_px(hx, y, 13.0, 11.6, OUT);
-    r.ellipse_px(hx, y, 11.4, 10.0, shade(FUR, 10));
-    r.ellipse_px(hx + f * 4.0, y, 6.6, 7.0, [220, 194, 156, 255]);
-    r.ellipse_px(hx + f * 5.0, y, 2.6, 2.2, OUT);
-    for dy in [-5.0f32, 5.0] {
-        r.rect_px((hx - f * 1.0) as isize, (y + dy) as isize - 1, 3, 3, OUT);
-        r.rect_px((hx - f * 1.0) as isize, (y + dy) as isize - 1, 1, 1, [255, 255, 255, 255]);
-    }
+    r.at_size(0.52, x, y, |r| {
+        if !r.render_pixels {
+            return;
+        }
+        const FUR: Rgba = [124, 86, 58, 255];
+        let f = if left { -1.0 } else { 1.0 };
+        ripple(r, x, y + 2.0, 50.0, 19.0);
+        limb(r, &[(x + f * 26.0, y), (x + f * 42.0, y + 3.0), (x + f * 58.0, y - 2.0)], 7.0, 3.0, shade(FUR, -14));
+        limb(r, &[(x - f * 16.0, y), (x + f * 24.0, y + 1.0)], 13.0, 11.0, FUR);
+        r.ellipse_px(x + f * 4.0, y - 1.0, 21.0, 7.4, [196, 162, 122, 255]);
+        for dy in [-9.0f32, 9.0] {
+            limb(r, &[(x + f * 24.0, y + dy * 0.5), (x + f * 35.0, y + dy)], 5.0, 4.4, shade(FUR, -20));
+        }
+        r.ellipse_px(x - f * 2.0, y - 2.0, 7.0, 6.0, OUT);
+        r.ellipse_px(x - f * 2.0, y - 2.0, 5.4, 4.6, find);
+        for dy in [-7.0f32, 6.0] {
+            limb(r, &[(x - f * 12.0, y + dy), (x - f * 4.0, y + dy * 0.6)], 3.6, 3.0, shade(FUR, -12));
+        }
+        let hx = x - f * 28.0;
+        for dy in [-9.0f32, 9.0] {
+            r.ellipse_px(hx - f * 2.0, y + dy, 3.6, 3.4, OUT);
+            r.ellipse_px(hx - f * 2.0, y + dy, 2.2, 2.0, FUR);
+        }
+        r.ellipse_px(hx, y, 13.0, 11.6, OUT);
+        r.ellipse_px(hx, y, 11.4, 10.0, shade(FUR, 10));
+        r.ellipse_px(hx + f * 4.0, y, 6.6, 7.0, [220, 194, 156, 255]);
+        r.ellipse_px(hx + f * 5.0, y, 2.6, 2.2, OUT);
+        for dy in [-5.0f32, 5.0] {
+            r.rect_px((hx - f * 1.0) as isize, (y + dy) as isize - 1, 3, 3, OUT);
+            r.rect_px((hx - f * 1.0) as isize, (y + dy) as isize - 1, 1, 1, [255, 255, 255, 255]);
+        }
+    });
 }
 
-fn squirrel(r: &mut HiResRoom, x: f32, y: f32, left: bool) {
-    if !r.render_pixels {
-        return;
-    }
-    const FUR: Rgba = [168, 100, 60, 255];
-    let f = if left { -1.0 } else { 1.0 };
-    let tail = [(x - f * 7.0, y - 3.0), (x - f * 15.0, y - 13.0), (x - f * 12.0, y - 25.0), (x - f * 5.0, y - 27.0)];
-    stroke(r, &tail, 6.4, 7.4, OUT);
-    stroke(r, &tail, 4.8, 5.8, shade(FUR, 22));
-    limb(r, &[(x, y - 5.0), (x + f * 2.0, y - 13.0)], 6.4, 5.0, FUR);
-    r.ellipse_px(x + f * 4.0, y - 8.0, 3.4, 5.0, CREAM);
-    r.ellipse_px(x + f * 5.0, y - 20.0, 7.0, 6.0, OUT);
-    r.ellipse_px(x + f * 5.0, y - 20.0, 5.6, 4.6, FUR);
-    r.rect_px((x + f * 2.0) as isize - 1, (y - 28.0) as isize, 3, 5, OUT);
-    r.rect_px((x + f * 7.0) as isize, (y - 21.0) as isize, 2, 2, OUT);
-    r.ellipse_px(x + f * 9.0, y - 11.0, 3.4, 3.4, OUT);
-    r.ellipse_px(x + f * 9.0, y - 11.0, 2.2, 2.2, [142, 96, 50, 255]);
+pub(super) fn squirrel(r: &mut HiResRoom, x: f32, y: f32, left: bool) {
+    r.at_size(0.5, x, y, |r| {
+        r.stood_on(x - 9.0, x + 9.0, y, 14.0);
+        if !r.render_pixels {
+            return;
+        }
+        const FUR: Rgba = [168, 100, 60, 255];
+        let f = if left { -1.0 } else { 1.0 };
+        let tail = [(x - f * 7.0, y - 3.0), (x - f * 15.0, y - 13.0), (x - f * 12.0, y - 25.0), (x - f * 5.0, y - 27.0)];
+        stroke(r, &tail, 6.4, 7.4, OUT);
+        stroke(r, &tail, 4.8, 5.8, shade(FUR, 22));
+        limb(r, &[(x, y - 5.0), (x + f * 2.0, y - 13.0)], 6.4, 5.0, FUR);
+        r.ellipse_px(x + f * 4.0, y - 8.0, 3.4, 5.0, CREAM);
+        r.ellipse_px(x + f * 5.0, y - 20.0, 7.0, 6.0, OUT);
+        r.ellipse_px(x + f * 5.0, y - 20.0, 5.6, 4.6, FUR);
+        r.rect_px((x + f * 2.0) as isize - 1, (y - 28.0) as isize, 3, 5, OUT);
+        r.rect_px((x + f * 7.0) as isize, (y - 21.0) as isize, 2, 2, OUT);
+        r.ellipse_px(x + f * 9.0, y - 11.0, 3.4, 3.4, OUT);
+        r.ellipse_px(x + f * 9.0, y - 11.0, 2.2, 2.2, [142, 96, 50, 255]);
+    });
 }
 
-fn frog(r: &mut HiResRoom, x: f32, y: f32) {
-    if !r.render_pixels {
-        return;
-    }
-    r.ellipse_px(x, y, 8.0, 5.6, OUT);
-    r.ellipse_px(x, y, 6.6, 4.4, [110, 168, 74, 255]);
-    for e in [-4.0f32, 4.0] {
-        r.ellipse_px(x + e, y - 5.0, 3.2, 3.0, OUT);
-        r.ellipse_px(x + e, y - 5.0, 2.0, 1.9, [232, 220, 110, 255]);
-        r.rect_px((x + e) as isize, y as isize - 6, 1, 2, OUT);
-        r.ellipse_px(x + e * 1.7, y + 3.0, 3.0, 2.0, [86, 138, 60, 255]);
-    }
+pub(super) fn frog(r: &mut HiResRoom, x: f32, y: f32) {
+    r.at_size(0.55, x, y, |r| {
+        if !r.render_pixels {
+            return;
+        }
+        r.ellipse_px(x, y, 8.0, 5.6, OUT);
+        r.ellipse_px(x, y, 6.6, 4.4, [110, 168, 74, 255]);
+        for e in [-4.0f32, 4.0] {
+            r.ellipse_px(x + e, y - 5.0, 3.2, 3.0, OUT);
+            r.ellipse_px(x + e, y - 5.0, 2.0, 1.9, [232, 220, 110, 255]);
+            r.rect_px((x + e) as isize, y as isize - 6, 1, 2, OUT);
+            r.ellipse_px(x + e * 1.7, y + 3.0, 3.0, 2.0, [86, 138, 60, 255]);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1198,7 +1217,7 @@ pub(super) fn build_camp_office(render_pixels: bool) -> HiResRoom {
                     r.ellipse_px(x, y, 6.6, 4.6, c);
                     r.rect_px(x as isize + 4, y as isize + 1, 9, 3, OUT);
                 }
-                _ => bag(&mut r, (x - 6.0, y), (x + 8.0, y + 2.0), c),
+                _ => bag(&mut r, (x - 6.0, y), (x + 8.0, y + 2.0), 9.0, c),
             }
         }
         // And one bear, facing out.
@@ -1296,7 +1315,7 @@ pub(super) fn build_infirmary(render_pixels: bool) -> HiResRoom {
     r.mark_tiles(74, 38, 3, 4, CellState::Occupied);
     sunlit(&mut r, 520.0, 584.0, 210.0, 118.0, 23);
     for (x, y, t) in [(360.0f32, 560.0f32, 74.0f32), (404.0, 612.0, 92.0), (450.0, 548.0, 82.0), (520.0, 640.0, 104.0), (566.0, 566.0, 78.0), (610.0, 622.0, 90.0), (668.0, 570.0, 70.0), (484.0, 590.0, 66.0), (640.0, 676.0, 84.0)] {
-        foxglove(&mut r, x, y, t);
+        foxglove(&mut r, x, y, t * 0.5);
     }
     motes(&mut r, 330, 120, 360, 420, 31);
     ivy(&mut r, 1, 4, 3);
@@ -1643,16 +1662,16 @@ pub(super) fn build_owl_cabin(render_pixels: bool) -> HiResRoom {
             r.hline_px(x + dx + 6, x + dx + 26, y + dy + 6, shade(c, 24));
         }
     }
-    bag(&mut r, (430.0, 580.0), (520.0, 640.0), GREEN);
-    bag(&mut r, (840.0, 560.0), (770.0, 640.0), BLUE);
-    bag(&mut r, (640.0, 600.0), (640.0, 690.0), MUSTARD);
+    bag(&mut r, (466.0, 600.0), (498.0, 622.0), 9.0, GREEN);
+    bag(&mut r, (816.0, 590.0), (790.0, 620.0), 9.0, BLUE);
+    bag(&mut r, (640.0, 624.0), (640.0, 664.0), 9.0, MUSTARD);
     // Who lives here now.
-    owl(&mut r, 1110.0, 552.0, 1.0, false);
-    owl(&mut r, 1160.0, 322.0, 0.86, true);
-    for (x, s) in [(92.0f32, 0.52f32), (112.0, 0.6), (134.0, 0.5)] {
+    owl(&mut r, 1110.0, 552.0, 0.55, false);
+    owl(&mut r, 1160.0, 322.0, 0.5, true);
+    for (x, s) in [(98.0f32, 0.32f32), (112.0, 0.36), (126.0, 0.31)] {
         owl(&mut r, x, 332.0, s, x < 100.0);
     }
-    owl(&mut r, 248.0, 90.0, 0.92, true);
+    owl(&mut r, 248.0, 90.0, 0.52, true);
     if r.render_pixels {
         // Feathers, and pellets nobody has swept up.
         for k in 0..26usize {
@@ -1701,11 +1720,11 @@ pub(super) fn build_fox_cabin(render_pixels: bool) -> HiResRoom {
     }
     motes(&mut r, 460, 200, 380, 420, 51);
     // The family between the roots.
-    fox(&mut r, 420.0, 604.0, 1.25, false, true);
-    fox(&mut r, 352.0, 654.0, 0.66, true, false);
-    fox(&mut r, 420.0, 668.0, 0.62, false, true);
-    fox(&mut r, 300.0, 610.0, 0.6, false, false);
-    fox(&mut r, 880.0, 640.0, 1.1, true, false);
+    fox(&mut r, 420.0, 604.0, 0.66, false, true);
+    fox(&mut r, 380.0, 628.0, 0.38, true, false);
+    fox(&mut r, 420.0, 640.0, 0.36, false, true);
+    fox(&mut r, 360.0, 604.0, 0.36, false, false);
+    fox(&mut r, 880.0, 640.0, 0.62, true, false);
     if r.render_pixels {
         // Their collection: one of everybody's shoes.
         for k in 0..13usize {
@@ -1840,22 +1859,22 @@ pub(super) fn build_otter_cabin(render_pixels: bool) -> HiResRoom {
         }
     }
     // Paddled in, and tied up.
-    canoe(&mut r, (820.0, 620.0), (1010.0, 690.0), 25.0, RED, true);
-    r.mark_tiles(53, 39, 9, 4, CellState::Occupied);
-    paddle(&mut r, (850.0, 640.0), (950.0, 660.0), MUSTARD);
+    canoe(&mut r, (886.0, 650.0), (992.0, 688.0), 14.0, RED, true);
+    r.mark_tiles(55, 40, 7, 3, CellState::Occupied);
+    paddle(&mut r, (912.0, 660.0), (962.0, 674.0), MUSTARD);
     if r.render_pixels {
-        stroke(&mut r, &[(1008.0, 688.0), (1060.0, 706.0), (1104.0, 640.0)], 1.6, 1.6, CREAM);
+        stroke(&mut r, &[(990.0, 687.0), (1052.0, 702.0), (1104.0, 640.0)], 1.6, 1.6, CREAM);
     }
     // An airbed is a fine thing to be an otter on.
     if r.render_pixels {
-        let (x, y) = (592isize, 236isize);
-        ripple(&mut r, 646.0, 262.0, 78.0, 36.0);
-        r.round_rect_px(x, y, 108, 56, 12, OUT);
+        let (x, y) = (616isize, 245isize);
+        ripple(&mut r, 646.0, 260.0, 46.0, 21.0);
+        r.round_rect_px(x, y, 63, 32, 7, OUT);
         for k in 0..6isize {
-            r.round_rect_px(x + 3 + k * 17, y + 3, 16, 50, 7, if k % 2 == 0 { [232, 120, 96, 255] } else { [246, 214, 150, 255] });
+            r.round_rect_px(x + 2 + k * 10, y + 2, 9, 28, 4, if k % 2 == 0 { [232, 120, 96, 255] } else { [246, 214, 150, 255] });
         }
     }
-    otter(&mut r, 648.0, 258.0, false, CREAM);
+    otter(&mut r, 646.0, 260.0, false, CREAM);
     otter(&mut r, 480.0, 380.0, true, [178, 162, 150, 255]);
     otter(&mut r, 800.0, 420.0, false, RED);
     otter(&mut r, 640.0, 480.0, true, [178, 162, 150, 255]);
@@ -1934,19 +1953,21 @@ pub(super) fn build_boathouse(render_pixels: bool) -> HiResRoom {
         for (x0, x1, flip) in [(64.0f32, 348.0f32, false), (932.0, 1216.0, true)] {
             let (col, out) = (if flip { BLANKETS[(k * 5 + 4) % 6] } else { c }, flip && k == 1);
             if r.render_pixels {
-                for px in [x0 + 40.0, x1 - 40.0] {
-                    r.rect_px(px as isize - 5, y as isize - 30, 10, 62, OUT);
-                    r.rect_px(px as isize - 3, y as isize - 28, 6, 58, PINE_DK);
+                for px in [x0 + 32.0, x0 + 106.0, x1 - 106.0, x1 - 32.0] {
+                    r.rect_px(px as isize - 4, y as isize - 20, 8, 42, OUT);
+                    r.rect_px(px as isize - 2, y as isize - 18, 4, 38, PINE_DK);
                 }
             }
+            // (Two to a rack, end to end.)
+            canoe(&mut r, (x0, y), (x0 + 136.0, y), 14.0, col, false);
             if !out {
-                canoe(&mut r, (x0, y), (x1, y), 26.0, col, false);
+                canoe(&mut r, (x1 - 136.0, y), (x1, y), 14.0, BLANKETS[(k * 2 + 3 + flip as usize) % 6], false);
             }
             r.mark_tiles(x0 as isize / 16, y as isize / 16 - 1, 18, 3, CellState::Occupied);
         }
     }
-    canoe(&mut r, (560.0, 250.0), (730.0, 300.0), 25.0, [206, 196, 166, 255], true);
-    ripple(&mut r, 645.0, 280.0, 110.0, 44.0);
+    canoe(&mut r, (590.0, 262.0), (698.0, 292.0), 14.0, [206, 196, 166, 255], true);
+    ripple(&mut r, 645.0, 280.0, 72.0, 28.0);
     otter(&mut r, 560.0, 130.0, true, CREAM);
     for (k, (x, y)) in [(480.0f32, 200.0f32), (500.0, 226.0), (780.0, 150.0), (800.0, 330.0), (762.0, 344.0)].into_iter().enumerate() {
         lily(&mut r, x, y, 13.0 + (k % 2) as f32 * 5.0, k % 2 == 0);
@@ -1955,22 +1976,22 @@ pub(super) fn build_boathouse(render_pixels: bool) -> HiResRoom {
     board(&mut r, 200, "CANOES", BLUE, CREAM);
     board(&mut r, 1070, "ONE OUT", RED, CREAM);
     // The one being mended.
-    r.mark_tiles(6, 30, 20, 4, CellState::Occupied);
+    r.mark_tiles(12, 30, 9, 3, CellState::Occupied);
     if r.render_pixels {
-        for x in [130isize, 360] {
-            r.rect_px(x, 476, 12, 74, OUT);
-            r.rect_px(x + 2, 478, 8, 70, PINE);
-            r.rect_px(x - 16, 540, 44, 8, OUT);
-            r.rect_px(x - 15, 541, 42, 5, PINE_LT);
+        for x in [214isize, 302] {
+            r.rect_px(x, 484, 8, 44, OUT);
+            r.rect_px(x + 2, 486, 4, 40, PINE);
+            r.rect_px(x - 9, 522, 26, 6, OUT);
+            r.rect_px(x - 8, 523, 24, 3, PINE_LT);
         }
     }
-    canoe(&mut r, (100.0, 506.0), (416.0, 506.0), 30.0, [176, 128, 84, 255], true);
+    canoe(&mut r, (194.0, 502.0), (330.0, 502.0), 15.0, [176, 128, 84, 255], true);
     if r.render_pixels {
         // Ribs showing where the skin is off it.
-        for k in 0..9isize {
-            r.rect_px(214 + k * 12, 482, 3, 48, PINE_LT);
+        for k in 0..7isize {
+            r.rect_px(240 + k * 7, 490, 2, 24, PINE_LT);
         }
-        pool(&mut r, 260.0, 566.0, 110.0, 14.0, [206, 172, 122, 255]);
+        pool(&mut r, 262.0, 540.0, 60.0, 8.0, [206, 172, 122, 255]);
         // Paddles in a rack, life jackets on pegs over the lockers.
         r.rect_px(900, 392, 330, 8, OUT);
         r.rect_px(901, 393, 328, 5, PINE);
@@ -1978,10 +1999,10 @@ pub(super) fn build_boathouse(render_pixels: bool) -> HiResRoom {
     for k in 0..11 {
         if k != 6 {
             let x = 918.0 + k as f32 * 29.0;
-            paddle(&mut r, (x, 386.0), (x + 2.0, 486.0), BLANKETS[k % 6]);
+            paddle(&mut r, (x, 390.0), (x + 1.0, 438.0), BLANKETS[k % 6]);
         }
     }
-    r.mark_tiles(56, 25, 21, 4, CellState::Occupied);
+    r.mark_tiles(56, 25, 21, 2, CellState::Occupied);
     if r.render_pixels {
         for k in 0..5isize {
             let (x, y) = (1016 + k * 30, 606);
@@ -1995,11 +2016,11 @@ pub(super) fn build_boathouse(render_pixels: bool) -> HiResRoom {
         // The ring by the door.
         for a in 0..90 {
             let t = a as f32 / 90.0 * std::f32::consts::TAU;
-            r.ellipse_px(520.0 + t.cos() * 20.0, 700.0 + t.sin() * 13.0, 8.4, 7.4, OUT);
+            r.ellipse_px(520.0 + t.cos() * 12.0, 700.0 + t.sin() * 8.0, 5.4, 4.8, OUT);
         }
         for a in 0..90 {
             let t = a as f32 / 90.0 * std::f32::consts::TAU;
-            r.ellipse_px(520.0 + t.cos() * 20.0, 699.0 + t.sin() * 13.0, 6.6, 5.6, if a / 11 % 2 == 0 { RED } else { CREAM });
+            r.ellipse_px(520.0 + t.cos() * 12.0, 699.4 + t.sin() * 8.0, 4.0, 3.4, if a / 11 % 2 == 0 { RED } else { CREAM });
         }
     }
     fern(&mut r, 1236.0, 744.0, 40.0);

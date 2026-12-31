@@ -287,7 +287,7 @@ pub(super) fn mug() -> Blinking {
         window(c, 6, 30, 9, 8, true);
         eyes(c, 8, 33, open);
         window(c, 34, 30, 8, 8, false);
-        doorway(c, 19, 30, 10, 14);
+        doorway(c, 19, 32, 10, 12);
         c.line(20, 43, 25, 31, WOOD_LT);
         c.line(21, 43, 26, 32, WOOD);
         c.line(22, 43, 27, 33, WOOD_DK);
@@ -326,7 +326,7 @@ pub(super) fn rental() -> Blinking {
         c.set(17, 37, SHADE);
         eyes(c, 10, 34, open);
         c.hline(5, 19, 40, SNOW);
-        doorway(c, 22, 31, 9, 13);
+        doorway(c, 22, 32, 9, 12);
         c.vline(22, 31, 43, TEAL);
         c.vline(23, 33, 43, GLASS);
         skis(c, 33, 27, 16, RED);
@@ -571,7 +571,7 @@ pub(super) fn grill() -> Blinking {
         }
         eyes(c, 15, 31, open);
         c.hline(3, 29, 35, SNOW);
-        doorway(c, 33, 27, 9, 14);
+        doorway(c, 33, 29, 9, 12);
         c.vline(41, 28, 40, WOOD_LT);
         // The deck.
         c.rect(0, 40, 48, 6, OUT);
@@ -660,7 +660,7 @@ pub(super) fn summit() -> Blinking {
             c.rect(x + 7, 29, 2, 7, RED);
         }
         eyes(c, 10, 32, open);
-        doorway(c, 20, 30, 9, 14);
+        doorway(c, 20, 32, 9, 12);
         c.rect(20, 30, 4, 14, RED);
         c.vline(22, 30, 43, WOOD_DK);
         c.set(23, 37, EYE);

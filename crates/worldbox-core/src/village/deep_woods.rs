@@ -1,7 +1,8 @@
 //! The Nephilim Forest: four areas of old-growth redwoods packed trunk to trunk from edge to edge
 //! of the map, broken only by the trails and a few small glades. The Nephilim walk here too (the
 //! game draws them): they stand taller than the trees, so their heads and shoulders show over the
-//! crowns.
+//! crowns. All but the first of the four, Summit Pass, has them in it: that's where it's entered, and
+//! there's nothing to be seen of them there but tracks.
 //!
 //! There is one way in: the highway east from East Highway, which gives out in Summit Pass. The
 //! four are joined to each other by trails, and to nothing else ([`shut`] is what closes the rest).
@@ -16,6 +17,7 @@ pub const FOREST_SLUGS: [&str; 4] = ["quarry-hill", "silver-creek", "summit-pass
 
 /// Where you come in: from the first of these to the second.
 const GATE: (&str, &str) = ("east-highway", "summit-pass");
+pub const FIRST: &str = GATE.1;
 
 /// Is this area part of the forest?
 pub fn in_forest(spot: Spot) -> bool {
@@ -72,6 +74,20 @@ pub fn glade_depth(glades: &[Glade], x: f32, y: f32) -> f32 {
         .fold(f32::MAX, f32::min)
 }
 
+/// Is this world a part of the forest? It goes by the ring of great stones in the big glade.
+pub fn is_deep_woods(world: &World) -> bool {
+    world.custom_structures.is_empty()
+        && FOREST_SLUGS.iter().any(|slug| the_stones(glades(slug)[0]).filter(|&(x, y)| world.tile(x, y) == TileKind::Boulder).count() >= 6)
+}
+
+/// Where the great stones stand in a glade.
+fn the_stones((cx, cy, _, _): Glade) -> impl Iterator<Item = (usize, usize)> {
+    (0..9).map(move |i| {
+        let a = i as f32 / 9.0 * std::f32::consts::TAU + 0.35;
+        ((cx + a.cos() * 7.0) as usize, (cy - 1.5 + a.sin() * 4.0) as usize)
+    })
+}
+
 /// Fills the land with redwoods, leaving the ways through and the glades open.
 pub fn grow_deep_woods(world: &mut World, slug: &str) {
     let glades = glades(slug);
@@ -113,10 +129,7 @@ pub fn grow_deep_woods(world: &mut World, slug: &str) {
         }
     }
     // A ring of great stones in the big glade, where the giants gather.
-    let (cx, cy, _, _) = glades[0];
-    for i in 0..9 {
-        let a = i as f32 / 9.0 * std::f32::consts::TAU + 0.35;
-        let (x, y) = ((cx + a.cos() * 7.0) as usize, (cy - 1.5 + a.sin() * 4.0) as usize);
+    for (x, y) in the_stones(glades[0]) {
         let idx = y * WORLD_W + x;
         if matches!(world.tiles[idx], TileKind::Plains | TileKind::Wildflowers) {
             world.tiles[idx] = TileKind::Boulder;

@@ -588,8 +588,8 @@ const PLACED: [(usize, CoastThing, f32, At, bool); 102] = [
     (1, Lamp, 113.6, Row(119.2), false),
     (1, Lamp, 111.4, Row(100.0), true),
     (1, CrabPots, 100.0, Beach(0.25), true),
-    (1, Boat(0), 118.4, Row(108.0), false),
-    (1, Boat(1), 119.2, Row(117.0), false),
+    (1, Boat(0), 117.8, Row(108.0), false),
+    (1, Boat(1), 118.9, Row(117.0), false),
     (1, Boat(2), 90.0, Beach(0.55), false),
     (1, Boat(2), 82.0, Beach(0.4), true),
     (1, Piling, 104.0, Row(110.0), false),
@@ -640,7 +640,7 @@ const PLACED: [(usize, CoastThing, f32, At, bool); 102] = [
     (4, Kelp(1), 70.0, Out(20.0), false),
     (4, Cypress(1), 204.0, Top(4.0), false),
     // Mill Creek.
-    (5, MillHouse, 188.0, Row(32.6), false),
+    (5, MillHouse, 185.4, Row(32.6), false),
     (5, TrailSign(5), 115.0, Row(55.5), false),
     (5, Bench, 126.0, Row(74.0), false),
     (5, Driftwood(0), 96.0, Beach(0.86), false),
@@ -864,9 +864,9 @@ fn solid(part: usize) -> Option<(usize, usize, usize, usize)> {
         OLD_ORCHARD => Some((105, 115, 109, 116)),
         SUNNY_BLUFFS => {
             let y = (shore(SUNNY_BLUFFS as f32 * W + 146.0).edge - 3.6) as usize;
-            Some((143, y - 2, 148, y - 1))
+            Some((144, y - 1, 147, y - 1))
         }
-        MILL_CREEK => Some((183, 28, 193, 31)),
+        MILL_CREEK => Some((182, 29, 188, 31)),
         _ => None,
     }
 }

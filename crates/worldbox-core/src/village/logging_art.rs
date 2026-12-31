@@ -26,7 +26,7 @@ const RED: u8 = 14;
 const MUD: u8 = 15;
 
 /// A steady scatter: the same number every time for the same spot.
-fn chance(x: isize, y: isize, salt: u32) -> u32 {
+pub(super) fn chance(x: isize, y: isize, salt: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x8DA6_B343) ^ (y as u32).wrapping_mul(0xD816_3841) ^ salt.wrapping_mul(0xCB1A_B31F);
     h ^= h >> 13;
     h = h.wrapping_mul(0x85EB_CA6B);
@@ -143,11 +143,11 @@ pub(super) struct Blinking {
     pub shut: Option<String>,
 }
 
-fn blinking(draw: impl Fn(bool) -> Canvas) -> Blinking {
+pub(super) fn blinking(draw: impl Fn(bool) -> Canvas) -> Blinking {
     Blinking { open: draw(true).encode(), shut: Some(draw(false).encode()) }
 }
 
-fn still(c: Canvas) -> Blinking {
+pub(super) fn still(c: Canvas) -> Blinking {
     Blinking { open: c.encode(), shut: None }
 }
 
@@ -351,12 +351,12 @@ pub(super) fn store_exterior() -> Blinking {
         boarded(&mut c, 8, 29, 9, 9);
         boarded(&mut c, 33, 34, 9, 8);
         // The door stands open.
-        c.rect(19, 28, 10, 16, OUT);
-        c.rect(20, 29, 8, 15, VOID);
-        c.rect(20, 29, 3, 15, PLANK);
-        c.vline(22, 29, 43, DARK);
-        c.set(21, 36, TIN);
-        eyes(&mut c, 24, 33, open);
+        c.rect(19, 31, 10, 13, OUT);
+        c.rect(20, 32, 8, 12, VOID);
+        c.rect(20, 32, 3, 12, PLANK);
+        c.vline(22, 32, 43, DARK);
+        c.set(21, 38, TIN);
+        eyes(&mut c, 24, 35, open);
         boardwalk(&mut c, 1, 46, 44);
         c.rect(9, 40, 5, 5, OUT);
         c.rect(10, 41, 3, 3, RUST_DK);
@@ -719,6 +719,18 @@ fn ruin(salt: u32) -> Canvas {
         }
     }
     c
+}
+
+/// A room left to rot with one of them asleep in it: what stands in for a ruin's own rooms
+/// (village_interiors) where those aren't drawn.
+pub(super) fn plain_ruin(salt: u32) -> String {
+    let mut c = ruin(salt);
+    smashed_bunk(&mut c, 5, 11, false);
+    crate_box(&mut c, 36, 12);
+    floor_hole(&mut c, 33, 33, 10, 8);
+    sleeper(&mut c, 7, 26, salt % 2 == 0);
+    bones(&mut c, 20, 14);
+    c.encode()
 }
 
 fn floor_hole(c: &mut Canvas, x: isize, y: isize, w: isize, h: isize) {

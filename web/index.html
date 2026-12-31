@@ -976,6 +976,9 @@
         ? localStorage.getItem(`wb_way_home:${cur}`) || (join > 0 ? cur.slice(0, join) : cur)
         : cur;
       const slug = String(to || "").replace(/[^a-z0-9-]/g, "");
+      const name = slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+      // (Playing as somebody, you go where they go: they've to be told, or the map clicked.)
+      if (typeof window.__wbStayTogether === "function" && window.__wbStayTogether(slug ? name : "town")) return false;
       if (!slug) {
         if (town === cur) return false;
         applyServerIdToUrl(town);
@@ -984,7 +987,6 @@
       const id = `${town.slice(0, 48 - 2 - slug.length)}__${slug}`;
       if (id === cur) return false;
       localStorage.setItem(`wb_way_home:${id}`, town);
-      const name = slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
       applyServerIdToUrl(id, `${name} (${town})`);
       return true;
     };
@@ -1250,6 +1252,7 @@
     boot();
   </script>
   <script src="./local-play.js?v=__BUILD_SHA__" defer></script>
+  <script src="./music.js?v=__BUILD_SHA__" defer></script>
   <script src="./agent-town.js?v=__BUILD_SHA__" defer></script>
 </body>
 </html>

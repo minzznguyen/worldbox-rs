@@ -27,7 +27,7 @@ pub use pixel_art::{
     MAX_STRUCT_ART_DIM, MAX_VFX_ART_DIM,
 };
 pub use village_interiors::{
-    bar_front, render_village_interior, village_interior_plane, village_interior_spots, INTERIOR_H,
+    render_village_interior, village_interior_plane, village_interior_seats, village_interior_spots, village_room_and_fronts, RoomFront, INTERIOR_H,
     INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W,
 };
 pub use snapshot::{

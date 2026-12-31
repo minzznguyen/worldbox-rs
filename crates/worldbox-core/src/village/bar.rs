@@ -9,9 +9,9 @@
 
 use std::sync::OnceLock;
 
-use super::Canvas;
+use super::{health, seats, Canvas};
 use crate::daytime;
-use crate::world::{ItemRarity, PlaneGrid, Unit, World};
+use crate::world::{ItemRarity, Unit, World};
 
 /// The bar's name in the town plan.
 pub const BAR: &str = "Loggers Bar";
@@ -31,14 +31,14 @@ pub const MAX_BOUGHT: u16 = 12;
 const MAX_CARRIED: u16 = 64;
 
 /// The inside is 80 x 50 tiles; these are the stools along the counter, left to right.
-const ROOM: (f32, f32) = (80.0, 50.0);
+pub(super) const ROOM: (f32, f32) = (80.0, 50.0);
 pub const STOOLS: [(usize, usize); 6] = [(7, 12), (11, 12), (15, 12), (19, 12), (23, 12), (27, 12)];
 
 /// The floor behind the counter, in tiles, from the bottle shelf to the counter: Larry's never
 /// anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (5.6, 5.6, 28.4, 8.92);
 /// Right up against the counter, which hides his legs, and at the shelf behind him.
-const AT_COUNTER: f32 = 8.9;
+pub(super) const AT_COUNTER: f32 = 8.9;
 const AT_SHELF: f32 = 5.7;
 /// How far he walks a tick, in tiles: an amble, and a bit quicker with somebody waiting.
 const AMBLE: f32 = 0.2;
@@ -383,7 +383,7 @@ fn wanted(text: &str) -> Result<usize, String> {
 /// "sober", "a little merry", "tipsy drunk", "drunk" or "passed out".
 pub fn state(u: &Unit) -> &'static str {
     match u.drinks {
-        _ if u.is_out() => "passed out",
+        _ if u.out_until != 0 => "passed out",
         0 => "sober",
         n if n < TIPSY => "a little merry",
         n if n < DRUNK => "tipsy drunk",
@@ -393,7 +393,12 @@ pub fn state(u: &Unit) -> &'static str {
 
 /// Where the bar is in this world, if it has one.
 pub fn bar_at(world: &World) -> Option<(usize, usize)> {
-    world.custom_structures.iter().find(|s| s.name == BAR).map(|s| (s.x, s.y))
+    place_of(world, BAR)
+}
+
+/// Where a building is, by its name in the town plan.
+pub(crate) fn place_of(world: &World, name: &str) -> Option<(usize, usize)> {
+    world.custom_structures.iter().find(|s| s.name == name).map(|s| (s.x, s.y))
 }
 
 pub fn in_bar(world: &World, u: &Unit) -> bool {
@@ -448,28 +453,66 @@ fn next_job(rng: &mut crate::rng::Rng, taken: &[bool]) -> (f32, f32, &'static st
     }
 }
 
+/// One tick of a shopkeeper's walk to wherever they're off to, quicker if there's somebody to
+/// serve; `false` once they're there.
+pub(super) fn amble(u: &mut Unit, serving: bool) -> bool {
+    let (dx, dy) = ((u.home_target_x - u.home_room_x) * ROOM.0, (u.home_target_y - u.home_room_y) * ROOM.1);
+    let far = (dx * dx + dy * dy).sqrt();
+    if far <= 0.02 {
+        return false;
+    }
+    // Easing off as they get there
+    let pace = if serving { SERVING } else { AMBLE * u.stroll.gait() };
+    let step = pace.min(0.05 + far * 0.35).min(far);
+    u.home_room_x += dx / far * step / ROOM.0;
+    u.home_room_y += dy / far * step / ROOM.1;
+    true
+}
+
+/// One tick of a shopkeeper about their work: whether they've got to where they were off to, and
+/// spent long enough there. How long that is differs, and so does how fast they walk to the next.
+pub(super) fn done_there(u: &mut Unit, rng: &mut crate::rng::Rng, serving: bool) -> bool {
+    !amble(u, serving) && u.stroll.waited(rng)
+}
+
+/// What a shopkeeper does next: `job` thinks of something that's to be done, and now and then they
+/// just stretch their legs behind the counter instead (`strip`), anywhere on the floor there. It's
+/// never the spot they're on already.
+pub(super) fn next_errand(
+    u: &mut Unit,
+    rng: &mut crate::rng::Rng,
+    strip: (f32, f32, f32, f32),
+    minding: &'static str,
+    mut job: impl FnMut(&mut crate::rng::Rng) -> (f32, f32, &'static str),
+) {
+    for _ in 0..4 {
+        let (x, y, doing) = if rng.chance(0.35) {
+            // (Back from the counter, where nothing on it hides them.)
+            let up_to = |rng: &mut crate::rng::Rng, a: f32, b: f32| a + rng.next_f32() * (b - a);
+            (up_to(rng, strip.0 + 0.3, strip.2 - 0.3), up_to(rng, strip.1 + 0.1, strip.3 - 1.3), minding)
+        } else {
+            job(rng)
+        };
+        let far = (x - u.home_room_x * ROOM.0).hypot(y - u.home_room_y * ROOM.1);
+        (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+        if far > 0.8 {
+            return;
+        }
+    }
+}
+
 /// One tick of Larry about his work: an unhurried walk to each thing, and a while spent at it.
 pub(crate) fn step_keeper(u: &mut Unit, rng: &mut crate::rng::Rng, taken: &[bool]) {
     mind_the_bar(u);
-    let (dx, dy) = ((u.home_target_x - u.home_room_x) * ROOM.0, (u.home_target_y - u.home_room_y) * ROOM.1);
-    let far = (dx * dx + dy * dy).sqrt();
-    if far > 0.02 {
-        let stride = if u.home_activity == SERVE { SERVING } else { AMBLE };
-        // Easing off as he gets there
-        let step = stride.min(0.05 + far * 0.35).min(far);
-        u.home_room_x += dx / far * step / ROOM.0;
-        u.home_room_y += dy / far * step / ROOM.1;
-    } else if rng.chance(0.028) {
-        // (About three and a half seconds on average, sometimes a good deal more.)
-        let (x, y, doing) = next_job(rng, taken);
-        (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+    if done_there(u, rng, u.home_activity == SERVE) {
+        next_errand(u, rng, BEHIND, "Tending the bar", |rng| next_job(rng, taken));
     }
 }
 
 const SERVE: &str = "Serving at the bar";
 
 /// The middle of a stool, and of the floor just in front of it, as room positions.
-pub fn stool_spot(stool: u8) -> ((f32, f32), (f32, f32)) {
+pub fn stool_spot(stool: u16) -> ((f32, f32), (f32, f32)) {
     let (x, y) = STOOLS[(stool as usize).min(STOOLS.len() - 1)];
     let at = |ty: usize| ((x as f32 + 0.5) / ROOM.0, (ty as f32 + 0.5) / ROOM.1);
     (at(y), at(y + 1))
@@ -506,12 +549,15 @@ pub fn wakes_in(u: &Unit, now: i64) -> String {
 
 /// The reason they can't do anything, if they've passed out.
 pub fn cant_move(u: &Unit, now: i64) -> Option<String> {
+    if u.is_down() {
+        return Some(format!("{} is out of health and on the way to {}.", u.name, super::hospital::SHOP));
+    }
     u.is_out().then(|| {
         format!("{} has passed out drunk and can't do anything until they wake, in {}.", u.name, wakes_in(u, now))
     })
 }
 
-fn awake(world: &World, unit_id: u32, now: i64) -> Result<usize, String> {
+pub(crate) fn awake(world: &World, unit_id: u32, now: i64) -> Result<usize, String> {
     let ui = unit_index(world, unit_id)?;
     match cant_move(&world.units[ui], now) {
         Some(why) => Err(why),
@@ -521,42 +567,47 @@ fn awake(world: &World, unit_id: u32, now: i64) -> Result<usize, String> {
 
 /// Goes to the bar, if they aren't there already.
 pub fn go(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
-    let ui = awake(world, unit_id, now)?;
-    let Some((bx, by)) = bar_at(world) else {
-        return Err("There's no Loggers Bar in this world.".to_string());
-    };
-    let name = world.units[ui].name.clone();
-    if in_bar(world, &world.units[ui]) {
-        return Ok(format!("{} is at the Loggers Bar.", name));
-    }
-    if !world.enter_home(unit_id, bx, by) {
-        return Err("The Loggers Bar is shut.".to_string());
-    }
-    world.units[ui].home_timer = u16::MAX;
-    Ok(format!("{} went into the Loggers Bar.", name))
+    go_to(world, unit_id, BAR, now)
 }
 
-/// Out of the bar, and into the nearest place that isn't it (people here are always indoors).
+/// Goes to a shop by its name in the town plan, if they aren't there already.
+pub(super) fn go_to(world: &mut World, unit_id: u32, shop: &str, now: i64) -> Result<String, String> {
+    let ui = awake(world, unit_id, now)?;
+    let Some((x, y)) = place_of(world, shop) else {
+        return Err(format!("There's no {} in this world.", shop));
+    };
+    let name = world.units[ui].name.clone();
+    if world.units[ui].inside_home == Some((x, y)) {
+        return Ok(format!("{} is at the {}.", name, shop));
+    }
+    // (Somebody's own character gets there on foot, or by car: whoever asked sees to that.)
+    if world.units[ui].own_mind {
+        return Err(super::travel::not_there(shop));
+    }
+    if !world.enter_home(unit_id, x, y) {
+        return Err(format!("The {} is shut.", shop));
+    }
+    world.units[ui].home_timer = u16::MAX;
+    Ok(format!("{} went into the {}.", name, shop))
+}
+
+/// Out of the bar, to its doorstep: where to from there is up to them.
 pub fn leave(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
+    leave_shop(world, unit_id, BAR, now)
+}
+
+/// The same, for any shop by its name in the town plan.
+pub(super) fn leave_shop(world: &mut World, unit_id: u32, shop: &str, now: i64) -> Result<String, String> {
     let ui = awake(world, unit_id, now)?;
     let name = world.units[ui].name.clone();
-    let (Some((bx, by)), true) = (bar_at(world), in_bar(world, &world.units[ui])) else {
-        return Err(format!("{} isn't in the Loggers Bar.", name));
-    };
-    let next = world
-        .custom_structures
-        .iter()
-        .filter(|s| s.name != BAR && world.interior_plane(s.x, s.y).is_some())
-        .min_by_key(|s| s.x.abs_diff(bx).pow(2) + s.y.abs_diff(by).pow(2))
-        .map(|s| (s.x, s.y, s.name.clone()));
-    get_down(&mut world.units[ui]);
-    let Some((x, y, place)) = next else {
-        world.exit_home(unit_id);
-        return Ok(format!("{} left the Loggers Bar.", name));
-    };
-    world.enter_home(unit_id, x, y);
-    world.units[ui].home_timer = u16::MAX;
-    Ok(format!("{} left the bar and went over to the {}.", name, place.trim_start_matches("The ")))
+    if place_of(world, shop).is_none() || world.units[ui].inside_home != place_of(world, shop) {
+        return Err(format!("{} isn't in the {}.", name, shop));
+    }
+    seats::get_down(world, ui);
+    let quiet = world.events.len();
+    world.exit_home(unit_id);
+    world.events.truncate(quiet);
+    Ok(format!("{} left the {} and is standing outside.", name, shop))
 }
 
 /// Takes a stool at the counter (`stool` from 0, or the nearest free one), going to the bar first
@@ -564,9 +615,9 @@ pub fn leave(world: &mut World, unit_id: u32, now: i64) -> Result<String, String
 pub fn sit(world: &mut World, unit_id: u32, stool: Option<usize>, now: i64) -> Result<String, String> {
     go(world, unit_id, now)?;
     let ui = unit_index(world, unit_id)?;
-    let mine = world.units[ui].seat;
+    let mine = world.units[ui].seat.filter(|&s| (s as usize) < STOOLS.len());
     let taken = stools_taken(world);
-    let free = |s: usize| !taken[s] || mine == Some(s as u8);
+    let free = |s: usize| !taken[s] || mine == Some(s as u16);
     let pick = match stool {
         Some(s) if s >= STOOLS.len() => return Err(format!("The bar has {} stools.", STOOLS.len())),
         Some(s) if !free(s) => return Err("Somebody's on that stool.".to_string()),
@@ -577,63 +628,23 @@ pub fn sit(world: &mut World, unit_id: u32, stool: Option<usize>, now: i64) -> R
             (0..STOOLS.len())
                 .filter(|&s| free(s))
                 .min_by(|&a, &b| {
-                    let d = |s: usize| (stool_spot(s as u8).0 .0 - x).abs();
+                    let d = |s: usize| (stool_spot(s as u16).0 .0 - x).abs();
                     d(a).total_cmp(&d(b))
                 })
                 .ok_or_else(|| "Every stool's taken.".to_string())?
         }
     };
-    if mine != Some(pick as u8) {
-        get_down(&mut world.units[ui]);
+    if mine != Some(pick as u16) {
+        seats::get_down(world, ui);
     }
     let u = &mut world.units[ui];
-    u.seat = Some(pick as u8);
+    u.seat = Some(pick as u16);
     u.home_activity = "Sitting at the bar";
     Ok(format!("{} took stool {} at the bar.", u.name, pick + 1))
 }
 
-/// Off the stool and onto the floor in front of it (if they'd got as far as sitting).
-fn get_down(u: &mut Unit) {
-    let Some(s) = u.seat.take() else { return };
-    let (seat, floor) = stool_spot(s);
-    if (u.home_room_x - seat.0).abs() < 0.004 && (u.home_room_y - seat.1).abs() < 0.004 {
-        (u.home_room_x, u.home_room_y) = floor;
-    }
-    (u.home_target_x, u.home_target_y) = (u.home_room_x, u.home_room_y);
-}
-
 pub fn stand(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
-    let ui = awake(world, unit_id, now)?;
-    let u = &mut world.units[ui];
-    if u.seat.is_none() {
-        return Err(format!("{} isn't sitting down.", u.name));
-    }
-    get_down(u);
-    Ok(format!("{} got up from the bar.", u.name))
-}
-
-/// How far they walk a tick, in tiles.
-const STRIDE: f32 = 0.5;
-
-/// One tick of getting to a stool, by the way round the furniture, and sitting on it.
-pub(crate) fn step_seated(u: &mut Unit, room: &PlaneGrid) {
-    let Some(s) = u.seat else { return };
-    let (seat, floor) = stool_spot(s);
-    let near = |a: (f32, f32), by: f32| (u.home_room_x - a.0).abs() < by && (u.home_room_y - a.1).abs() < by;
-    if near(seat, 0.004) || near(floor, 0.004) {
-        (u.home_room_x, u.home_room_y) = seat;
-        (u.home_target_x, u.home_target_y) = seat;
-        return;
-    }
-    (u.home_target_x, u.home_target_y) = floor;
-    let tile = |x: f32, y: f32| ((x * ROOM.0) as usize, (y * ROOM.1) as usize);
-    let (from, to) = (tile(u.home_room_x, u.home_room_y), tile(floor.0, floor.1));
-    let next = room.next_step_toward(from.0, from.1, to.0, to.1).unwrap_or(to);
-    // In tiles, towards the middle of the next one
-    let (dx, dy) = (next.0 as f32 + 0.5 - u.home_room_x * ROOM.0, next.1 as f32 + 0.5 - u.home_room_y * ROOM.1);
-    let k = (STRIDE / (dx * dx + dy * dy).sqrt().max(0.001)).min(1.0);
-    u.home_room_x += dx * k / ROOM.0;
-    u.home_room_y += dy * k / ROOM.1;
+    seats::stand(world, unit_id, now)
 }
 
 /// What an order came to.
@@ -650,7 +661,7 @@ fn larry_says(world: &mut World, to: &str, line: String) {
     }
 }
 
-fn picked<'a>(world: &World, lines: &[&'a str]) -> &'a str {
+pub(super) fn picked<'a>(world: &World, lines: &[&'a str]) -> &'a str {
     lines[(world.tick_count as usize / 7) % lines.len()]
 }
 
@@ -683,14 +694,14 @@ pub fn order(
     let name = world.units[ui].name.clone();
     if keep {
         go(world, unit_id, now)?;
-    } else if world.units[ui].seat.is_none() && sit(world, unit_id, None, now).is_err() {
+    } else if !(world.units[ui].seat.is_some() && in_bar(world, &world.units[ui])) && sit(world, unit_id, None, now).is_err() {
         // Every stool taken: they'll have it standing up.
         go(world, unit_id, now)?;
     }
     // Larry comes over to serve them.
     let x = match world.units[ui].seat {
-        Some(s) => stool_spot(s).0 .0,
-        None => world.units[ui].home_room_x,
+        Some(s) if (s as usize) < STOOLS.len() => stool_spot(s).0 .0,
+        _ => world.units[ui].home_room_x,
     };
     let x = in_view(x * ROOM.0) / ROOM.0;
     if let Some(li) = world.units.iter().position(|u| keeps_bar(world, u)) {
@@ -801,14 +812,19 @@ fn swallow(world: &mut World, ui: usize, idx: usize, now: i64) -> String {
     u.drink_at = now;
     u.last_drink = idx as u8 + 1;
     let name = u.name.clone();
+    // (It's hard on anybody who's had this much already.)
+    let taken = if u.drinks > LIMIT { health::PASSING_OUT_COSTS } else if u.drinks > DRUNK { health::DRUNK_COSTS } else { 0.0 };
+    health::wear(u, taken);
+    let taken = if taken > 0.0 { format!(" It took {taken} health out of them.") } else { String::new() };
     if u.drinks > LIMIT {
-        get_down(u);
+        seats::get_down(world, ui);
+        let u = &mut world.units[ui];
         u.out_until = now + OUT_SECS;
         (u.home_target_x, u.home_target_y) = (u.home_room_x, u.home_room_y);
         (u.target_x, u.target_y) = (u.x, u.y);
         u.active_anim = None;
         world.push_event(format!("* {} drank too much and passed out.", name));
-        return format!("That was one too many: {} passed out and won't move for a town day.", name);
+        return format!("That was one too many: {} passed out and won't move for a town day.{taken}", name);
     }
     match u.drinks {
         TIPSY => world.push_event(format!("* {} is tipsy drunk.", name)),
@@ -816,7 +832,7 @@ fn swallow(world: &mut World, ui: usize, idx: usize, now: i64) -> String {
         _ => {}
     }
     let u = &world.units[ui];
-    format!("That's {} so far: {} is {}.", u.drinks, name, state(u))
+    format!("That's {} so far: {} is {}.{taken}", u.drinks, name, state(u))
 }
 
 /// Drinks wearing off with time, and people coming round. Called as the town's clock goes.
@@ -951,8 +967,14 @@ mod tests {
         // Then they wake, sober, and what they'd been told to do can happen.
         sched.step(&mut world, down.0 + OUT_SECS, 600);
         assert_eq!((state(unit(&world, guest)), unit(&world, guest).drinks), ("sober", 0));
-        sched.step(&mut world, down.0 + OUT_SECS + 1, 600);
         let store = world.custom_structures.iter().find(|s| s.name == "General Store").map(|s| (s.x, s.y));
+        for i in 0..900 {
+            sched.step(&mut world, down.0 + OUT_SECS + 1 + i / 10, 600);
+            world.tick();
+            world.tick();
+            // (On their own two feet.)
+            assert!(i > 20 || unit(&world, guest).inside_home != store);
+        }
         assert_eq!(unit(&world, guest).inside_home, store);
     }
 
@@ -1059,7 +1081,7 @@ mod tests {
             }
         }
         for (s, _) in STOOLS.iter().enumerate() {
-            let (seat, floor) = stool_spot(s as u8);
+            let (seat, floor) = stool_spot(s as u16);
             assert!(!plane.is_ground_norm(seat.0, seat.1) && plane.is_ground_norm(floor.0, floor.1));
         }
         let (mut seen, mut rows) = (std::collections::HashSet::new(), std::collections::HashSet::new());
@@ -1067,6 +1089,7 @@ mod tests {
         for minute in (0..1440u16).step_by(4) {
             sched.step(&mut world, NOW + minute as i64, minute);
             if minute == 720 {
+                world.enter_home(guest, bx, by);
                 sit(&mut world, guest, Some(0), NOW + 720).unwrap();
                 order(&mut world, guest, "stout", 1, false, 50, NOW + 720).unwrap();
             }

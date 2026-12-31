@@ -1,248 +1,12 @@
-//! 5-room `80x50`-tile (`1280x800` px) Downtown Commercial interiors:
-//! Redwood Coffee, General Store, Loggers Bar, Antique Shop & Car Dealership.
+//! The Gun Shop, five rooms at `80x50` tiles (`1280x800` px), and the counter of the Loggers Bar
+//! (the rest of the bar, and the other shops, are in `town_shops`).
 
-use super::canvas::{FloorStyle, HiResRoom, RoomPalette, INTERIOR_W};
+use super::canvas::{shade, FloorStyle, HiResRoom, RoomPalette};
 use super::furniture::*;
 use crate::world::CellState;
 
-pub(super) const COFFEE_SPOTS: [(f32, f32, &str); 5] = [
-    (0.15, 0.30, "Inspecting fresh-roasted beans in the Roastery"),
-    (0.50, 0.30, "Ordering an espresso at the pastry bar"),
-    (0.84, 0.30, "Baking croissants in the kitchen"),
-    (0.26, 0.72, "Reading by the fireside lounge"),
-    (0.75, 0.72, "Relaxing on the sunlit garden patio"),
-];
-
-pub(super) fn build_redwood_coffee(render_pixels: bool) -> HiResRoom {
-    let mut r = HiResRoom::new(render_pixels);
-    let pal = RoomPalette {
-        outline: [34, 22, 18, 255],
-        wall_top: [92, 56, 36, 255],
-        plaster: [242, 226, 198, 255],
-        plaster_hi: [252, 242, 222, 255],
-        wainscot_top: [168, 112, 66, 255],
-        wainscot_mid: [126, 78, 44, 255],
-        wainscot_dk: [78, 46, 26, 255],
-        trim: [212, 168, 86, 255],
-        mat_main: [148, 54, 46, 255],
-        mat_trim: [238, 198, 108, 255],
-    };
-    let cafe_wood = FloorStyle::Hardwood {
-        a: [168, 118, 72, 255],
-        b: [152, 104, 62, 255],
-        grain: [112, 74, 42, 255],
-    };
-    let kitchen_tile = FloorStyle::CheckeredTile {
-        a: [240, 234, 222, 255],
-        b: [198, 184, 164, 255],
-        grout: [128, 116, 102, 255],
-    };
-    let roastery_stone = FloorStyle::StoneTile {
-        base: [132, 122, 112, 255],
-        hi: [166, 154, 142, 255],
-        lo: [92, 82, 74, 255],
-        grout: [66, 58, 52, 255],
-    };
-    let patio_stone = FloorStyle::StoneTile {
-        base: [188, 174, 152, 255],
-        hi: [218, 206, 184, 255],
-        lo: [144, 130, 112, 255],
-        grout: [112, 100, 86, 255],
-    };
-
-    r.build_shell(&pal, cafe_wood);
-    // Distinct room flooring
-    r.fill_floor(1, 2, 24, 22, roastery_stone); // NW: Roastery & Bean Vault
-    r.fill_floor(55, 2, 24, 22, kitchen_tile); // NE: Bakery Kitchen
-    r.fill_floor(41, 26, 38, 23, patio_stone); // SE: Sunroom Garden Patio
-
-    // Partitions creating 5 spacious rooms
-    r.draw_h_partition(1, 79, 24, &pal);
-    r.draw_v_partition(25, 2, 24, &pal);
-    r.draw_v_partition(54, 2, 24, &pal);
-    r.draw_v_partition(40, 26, 49, &pal);
-
-    // Wide doorways connecting all 5 rooms cleanly
-    r.carve_v_doorway(25, 11, 5, cafe_wood, &pal);
-    r.carve_v_doorway(54, 11, 5, cafe_wood, &pal);
-    r.carve_h_doorway(10, 24, 5, cafe_wood, &pal);
-    r.carve_h_doorway(32, 24, 5, cafe_wood, &pal);
-    r.carve_h_doorway(43, 24, 5, cafe_wood, &pal);
-    r.carve_h_doorway(63, 24, 5, patio_stone, &pal);
-    r.carve_v_doorway(40, 34, 5, cafe_wood, &pal);
-
-    // North windows & signage
-    r.north_window(5, 0, 5, [255, 250, 212, 255], [248, 228, 152, 255], pal.wainscot_mid, pal.outline, [255, 240, 175, 36]);
-    r.north_window(30, 0, 6, [255, 250, 212, 255], [248, 228, 152, 255], pal.wainscot_mid, pal.outline, [255, 240, 175, 40]);
-    r.north_window(44, 0, 6, [255, 250, 212, 255], [248, 228, 152, 255], pal.wainscot_mid, pal.outline, [255, 240, 175, 40]);
-    r.north_window(64, 0, 6, [255, 250, 212, 255], [248, 228, 152, 255], pal.wainscot_mid, pal.outline, [255, 240, 175, 32]);
-    r.room_plaque(37, 0, 6, pal.outline, [42, 32, 28, 255], pal.trim, [252, 226, 148, 255]);
-
-    // NW: Roastery & Bean Vault
-    crate_barrel_stack(&mut r, 3, 5);
-    crate_barrel_stack(&mut r, 6, 5);
-    crate_barrel_stack(&mut r, 3, 17);
-    grocery_aisle_rack(&mut r, 11, 4, 8, 11);
-    prep_island(&mut r, 11, 13, 6);
-    potted_plant(&mut r, 22, 4, true);
-
-    // N-Center: Espresso & Pastry Bar
-    service_counter_h(&mut r, 29, 7, 21, [238, 228, 212, 255], [116, 72, 44, 255], pal.trim);
-    espresso_station(&mut r, 32, 7);
-    espresso_station(&mut r, 43, 7);
-    pastry_case(&mut r, 36, 7, 5);
-    cash_register(&mut r, 47, 7);
-    for sx in [31, 35, 39, 43, 47] {
-        bar_stool(&mut r, sx, 10, [168, 48, 46, 255]);
-    }
-    ornate_rug(&mut r, 31, 14, 17, 7, [142, 54, 44, 255], pal.trim, [168, 72, 58, 255], [242, 226, 198, 255]);
-    bistro_set(&mut r, 29, 16, [250, 244, 232, 255], [218, 72, 72, 255]);
-    bistro_set(&mut r, 48, 16, [250, 244, 232, 255], [218, 72, 72, 255]);
-
-    // NE: Bakery Kitchen
-    kitchen_stove(&mut r, 58, 4);
-    kitchen_stove(&mut r, 63, 4);
-    kitchen_sink(&mut r, 69, 4);
-    fridge(&mut r, 74, 4);
-    prep_island(&mut r, 60, 12, 9);
-    crate_barrel_stack(&mut r, 74, 16);
-
-    // SW: Fireside Reading Lounge
-    fireplace_hearth(&mut r, 14, 24, 6);
-    ornate_rug(&mut r, 9, 30, 16, 11, [148, 52, 42, 255], pal.trim, [176, 86, 56, 255], [242, 228, 198, 255]);
-    sofa_h(&mut r, 13, 33, 8, [132, 54, 46, 255], [164, 72, 62, 255], [88, 34, 30, 255], [238, 198, 108, 255]);
-    armchair(&mut r, 6, 33, [68, 118, 78, 255], [92, 148, 102, 255], [46, 82, 54, 255]);
-    armchair(&mut r, 26, 33, [68, 118, 78, 255], [92, 148, 102, 255], [46, 82, 54, 255]);
-    bookshelf(&mut r, 3, 28, 6);
-    bookshelf(&mut r, 3, 42, 6);
-    bistro_set(&mut r, 15, 42, [248, 242, 226, 255], [228, 178, 62, 255]);
-    bistro_set(&mut r, 26, 42, [248, 242, 226, 255], [218, 78, 92, 255]);
-    potted_plant(&mut r, 34, 45, true);
-
-    // SE: Sunroom Garden Patio
-    r.north_window(51, 24, 6, [224, 246, 255, 255], [178, 226, 248, 255], pal.wainscot_mid, pal.outline, [255, 248, 212, 34]);
-    r.north_window(70, 24, 6, [224, 246, 255, 255], [178, 226, 248, 255], pal.wainscot_mid, pal.outline, [255, 248, 212, 34]);
-    ornate_rug(&mut r, 52, 33, 16, 10, [64, 128, 78, 255], [228, 214, 168, 255], [88, 154, 98, 255], [244, 238, 216, 255]);
-    bistro_set(&mut r, 50, 32, [244, 250, 238, 255], [238, 124, 148, 255]);
-    bistro_set(&mut r, 62, 32, [244, 250, 238, 255], [238, 186, 68, 255]);
-    bistro_set(&mut r, 56, 41, [244, 250, 238, 255], [126, 178, 236, 255]);
-    for &(px, py) in &[(44, 45), (47, 45), (73, 45), (76, 45), (75, 29), (75, 36)] {
-        potted_plant(&mut r, px, py, px >= 73);
-    }
-    r
-}
-
-pub(super) const GENERAL_STORE_SPOTS: [(f32, f32, &str); 5] = [
-    (0.15, 0.28, "Picking ripe produce at the market"),
-    (0.49, 0.28, "Browsing dry-goods aisles"),
-    (0.84, 0.28, "Checking lanterns in Hardware"),
-    (0.24, 0.72, "Smelling herbs in the Seed Apothecary"),
-    (0.75, 0.72, "Sorting inventory in the Stockroom"),
-];
-
-pub(super) fn build_general_store(render_pixels: bool) -> HiResRoom {
-    let mut r = HiResRoom::new(render_pixels);
-    let pal = RoomPalette {
-        outline: [32, 24, 20, 255],
-        wall_top: [108, 76, 48, 255],
-        plaster: [238, 228, 204, 255],
-        plaster_hi: [248, 240, 222, 255],
-        wainscot_top: [164, 118, 70, 255],
-        wainscot_mid: [132, 90, 52, 255],
-        wainscot_dk: [86, 56, 32, 255],
-        trim: [218, 176, 78, 255],
-        mat_main: [58, 108, 72, 255],
-        mat_trim: [228, 204, 128, 255],
-    };
-    let oak = FloorStyle::Hardwood {
-        a: [178, 134, 86, 255],
-        b: [164, 120, 74, 255],
-        grain: [118, 82, 48, 255],
-    };
-    let produce_tile = FloorStyle::CheckeredTile {
-        a: [236, 232, 218, 255],
-        b: [188, 208, 178, 255],
-        grout: [118, 128, 112, 255],
-    };
-    let stock_stone = FloorStyle::StoneTile {
-        base: [148, 144, 136, 255],
-        hi: [180, 176, 168, 255],
-        lo: [104, 100, 94, 255],
-        grout: [76, 74, 70, 255],
-    };
-
-    r.build_shell(&pal, oak);
-    r.fill_floor(1, 2, 24, 22, produce_tile); // NW: Produce
-    r.fill_floor(41, 26, 38, 23, stock_stone); // SE: Stockroom & Office
-
-    r.draw_h_partition(1, 79, 24, &pal);
-    r.draw_v_partition(25, 2, 24, &pal);
-    r.draw_v_partition(54, 2, 24, &pal);
-    r.draw_v_partition(40, 26, 49, &pal);
-
-    r.carve_v_doorway(25, 11, 5, oak, &pal);
-    r.carve_v_doorway(54, 11, 5, oak, &pal);
-    r.carve_h_doorway(10, 24, 5, oak, &pal);
-    r.carve_h_doorway(31, 24, 5, oak, &pal);
-    r.carve_h_doorway(43, 24, 5, oak, &pal);
-    r.carve_h_doorway(63, 24, 5, stock_stone, &pal);
-    r.carve_v_doorway(40, 35, 5, oak, &pal);
-
-    r.north_window(34, 0, 6, [255, 250, 208, 255], [245, 226, 152, 255], pal.wainscot_mid, pal.outline, [255, 242, 176, 34]);
-    r.room_plaque(6, 0, 8, pal.outline, [56, 98, 62, 255], pal.trim, [248, 242, 212, 255]);
-    r.room_plaque(60, 0, 8, pal.outline, [78, 56, 38, 255], pal.trim, [248, 224, 134, 255]);
-
-    // NW: Produce & Fresh Market
-    grocery_aisle_rack(&mut r, 3, 5, 8, 2);
-    grocery_aisle_rack(&mut r, 14, 5, 8, 5);
-    prep_island(&mut r, 4, 14, 6);
-    prep_island(&mut r, 14, 14, 6);
-    fridge(&mut r, 21, 18);
-
-    // N-Center: Dry-Goods Aisles & Checkout
-    service_counter_h(&mut r, 31, 5, 17, [224, 198, 152, 255], [122, 82, 48, 255], pal.trim);
-    cash_register(&mut r, 35, 5);
-    cash_register(&mut r, 44, 5);
-    grocery_aisle_rack(&mut r, 29, 13, 8, 7);
-    grocery_aisle_rack(&mut r, 42, 13, 8, 13);
-    ornate_rug(&mut r, 35, 18, 9, 5, [62, 108, 74, 255], pal.trim, [88, 138, 96, 255], [238, 228, 204, 255]);
-
-    // NE: Hardware & Outdoors Corner
-    grocery_aisle_rack(&mut r, 57, 4, 10, 19);
-    glass_display_case(&mut r, 69, 4, 7, [238, 188, 62, 255]);
-    crate_barrel_stack(&mut r, 58, 14);
-    crate_barrel_stack(&mut r, 72, 14);
-    prep_island(&mut r, 63, 14, 6);
-
-    // SW: Seed & Garden Apothecary
-    bookshelf(&mut r, 3, 28, 7);
-    bookshelf(&mut r, 14, 28, 7);
-    bistro_set(&mut r, 10, 38, [236, 246, 228, 255], [88, 168, 76, 255]);
-    bistro_set(&mut r, 24, 38, [236, 246, 228, 255], [238, 178, 62, 255]);
-    for &(px, py) in &[(4, 45), (7, 45), (32, 30), (35, 30), (34, 45)] {
-        potted_plant(&mut r, px, py, true);
-    }
-
-    // SE: Stockroom & Manager's Office
-    for &cx in &[46, 52, 58, 72] {
-        crate_barrel_stack(&mut r, cx, 30);
-    }
-    office_desk(&mut r, 64, 40, true);
-    bookshelf(&mut r, 71, 40, 5);
-    grocery_aisle_rack(&mut r, 45, 42, 12, 29);
-    r
-}
-
-pub(super) const LOGGERS_BAR_SPOTS: [(f32, f32, &str); 5] = [
-    (0.18, 0.30, "Sharing stories at the mahogany bar"),
-    (0.80, 0.28, "Lining up a shot in the Billiards Parlor"),
-    (0.20, 0.72, "Playing music on the folk stage"),
-    (0.50, 0.72, "Cozying up in a hearth booth"),
-    (0.82, 0.72, "Checking barrels in the keg cellar"),
-];
-
 /// The bar's counter and what stands on it.
-fn bar_counter(r: &mut HiResRoom, trim: [u8; 4]) {
+pub(super) fn bar_counter(r: &mut HiResRoom, trim: [u8; 4]) {
     service_counter_h(r, 5, 9, 24, [156, 88, 48, 255], [90, 50, 28, 255], trim);
     beer_tap_tower(r, 10, 9);
     beer_tap_tower(r, 17, 9);
@@ -278,406 +42,621 @@ fn menu_board(r: &mut HiResRoom) {
     }
 }
 
-/// Just the front of the bar (counter, taps, till and menu) with nothing round it, to be drawn
-/// over whoever's behind it: where it goes in the room's picture, its size, and its pixels.
-pub fn bar_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
-    let (x0, y0, w, h) = (5 * 16, 112, 24 * 16, 9 * 16 + 30 - 112);
-    let mut r = HiResRoom::new(true);
-    r.px.fill([0; 4]);
-    bar_counter(&mut r, [228, 178, 66, 255]);
-    let px = (y0..y0 + h).flat_map(|y| r.px[y * INTERIOR_W + x0..y * INTERIOR_W + x0 + w].to_vec()).collect();
-    ((x0, y0), (w, h), px)
-}
-
-pub(super) fn build_loggers_bar(render_pixels: bool) -> HiResRoom {
-    let mut r = HiResRoom::new(render_pixels);
-    let pal = RoomPalette {
-        outline: [26, 16, 14, 255],
-        wall_top: [78, 48, 30, 255],
-        plaster: [118, 78, 48, 255],
-        plaster_hi: [148, 102, 66, 255],
-        wainscot_top: [228, 178, 66, 255],
-        wainscot_mid: [90, 56, 34, 255],
-        wainscot_dk: [60, 36, 22, 255],
-        trim: [228, 178, 66, 255],
-        mat_main: [148, 42, 42, 255],
-        mat_trim: [238, 212, 142, 255],
-    };
-    let pub_wood = FloorStyle::Hardwood {
-        a: [130, 86, 52, 255],
-        b: [116, 76, 44, 255],
-        grain: [82, 50, 30, 255],
-    };
-    let billiards_carpet = FloorStyle::Carpet {
-        main: [36, 86, 58, 255],
-        pattern: [46, 106, 72, 255],
-        accent: [218, 178, 72, 255],
-    };
-    let cellar_stone = FloorStyle::StoneTile {
-        base: [108, 102, 98, 255],
-        hi: [138, 132, 126, 255],
-        lo: [74, 70, 68, 255],
-        grout: [52, 48, 46, 255],
-    };
-
-    r.build_shell(&pal, pub_wood);
-    r.fill_floor(41, 2, 38, 22, billiards_carpet); // NE: Billiards Parlor
-    r.fill_floor(55, 26, 24, 23, cellar_stone); // SE: Tavern Kitchen & Keg Cellar
-
-    r.draw_h_partition(1, 79, 24, &pal);
-    r.draw_v_partition(40, 2, 24, &pal);
-    r.draw_v_partition(27, 26, 49, &pal);
-    r.draw_v_partition(54, 26, 49, &pal);
-
-    r.carve_v_doorway(40, 11, 5, pub_wood, &pal);
-    r.carve_h_doorway(14, 24, 5, pub_wood, &pal);
-    r.carve_h_doorway(34, 24, 5, pub_wood, &pal);
-    r.carve_h_doorway(44, 24, 5, billiards_carpet, &pal);
-    r.carve_h_doorway(63, 24, 5, cellar_stone, &pal);
-    r.carve_v_doorway(27, 35, 5, pub_wood, &pal);
-    r.carve_v_doorway(54, 35, 5, pub_wood, &pal);
-
-    r.room_plaque(15, 0, 8, pal.outline, [34, 22, 36, 255], [255, 92, 68, 255], [92, 206, 255, 255]);
-    r.room_plaque(56, 0, 7, pal.outline, [34, 56, 42, 255], pal.trim, [255, 232, 138, 255]);
-
-    // NW: Main Taproom & Mahogany Bar
-    grocery_aisle_rack(&mut r, 5, 3, 22, 31); // back-bar bottles
-    bar_counter(&mut r, pal.trim);
-    for (sx, sy) in crate::village::bar::STOOLS {
-        bar_stool(&mut r, sx as isize, sy as isize, [158, 42, 42, 255]);
-    }
-    diner_booth(&mut r, 5, 17, [142, 38, 38, 255], pal.wainscot_mid);
-    diner_booth(&mut r, 29, 17, [142, 38, 38, 255], pal.wainscot_mid);
-    potted_plant(&mut r, 36, 5, true);
-
-    // NE: Billiards & Darts Parlor
-    pool_table(&mut r, 46, 6);
-    pool_table(&mut r, 62, 6);
-    pool_table(&mut r, 54, 15);
-    diner_booth(&mut r, 44, 16, [126, 42, 38, 255], pal.wainscot_mid);
-    bar_stool(&mut r, 73, 15, [158, 42, 42, 255]);
-    bar_stool(&mut r, 73, 18, [158, 42, 42, 255]);
-    wall_painting(&mut r, 45, 0, 5, 2);
-
-    // SW: Live Folk Stage & Dance Floor
-    music_stage(&mut r, 3, 28, 20, 7);
-    ornate_rug(&mut r, 5, 37, 16, 9, [148, 44, 42, 255], pal.trim, [176, 68, 52, 255], [238, 224, 194, 255]);
-    bistro_set(&mut r, 4, 43, [238, 226, 202, 255], [228, 122, 52, 255]);
-    bistro_set(&mut r, 19, 43, [238, 226, 202, 255], [228, 122, 52, 255]);
-
-    // Center-South: Hearth Vestibule & Booths
-    fireplace_hearth(&mut r, 38, 24, 6);
-    diner_booth(&mut r, 31, 32, [142, 38, 38, 255], pal.wainscot_mid);
-    diner_booth(&mut r, 47, 32, [142, 38, 38, 255], pal.wainscot_mid);
-    ornate_rug(&mut r, 35, 39, 12, 6, [142, 42, 42, 255], pal.trim, [172, 68, 54, 255], [238, 224, 194, 255]);
-
-    // SE: Tavern Kitchen & Keg Cellar
-    kitchen_stove(&mut r, 58, 28);
-    kitchen_sink(&mut r, 65, 28);
-    fridge(&mut r, 73, 28);
-    prep_island(&mut r, 59, 36, 7);
-    crate_barrel_stack(&mut r, 71, 36);
-    crate_barrel_stack(&mut r, 71, 42);
-    crate_barrel_stack(&mut r, 59, 43);
-    r
-}
-
-pub(super) const ANTIQUE_SHOP_SPOTS: [(f32, f32, &str); 5] = [
-    (0.16, 0.30, "Examining curios in the Grand Gallery"),
-    (0.50, 0.30, "Listening to chimes in the Watchmaker Salon"),
-    (0.84, 0.30, "Admiring heirloom sofas in the Showroom"),
-    (0.24, 0.72, "Browsing atlases in the Rare Books Vault"),
-    (0.75, 0.72, "Restoring brassware in the Workshop"),
-];
-
-pub(super) fn build_antique_shop(render_pixels: bool) -> HiResRoom {
-    let mut r = HiResRoom::new(render_pixels);
-    let pal = RoomPalette {
-        outline: [32, 20, 22, 255],
-        wall_top: [82, 48, 44, 255],
-        plaster: [132, 68, 72, 255],
-        plaster_hi: [158, 92, 94, 255],
-        wainscot_top: [222, 182, 86, 255],
-        wainscot_mid: [94, 58, 38, 255],
-        wainscot_dk: [62, 36, 24, 255],
-        trim: [222, 182, 86, 255],
-        mat_main: [98, 44, 68, 255],
-        mat_trim: [222, 182, 86, 255],
-    };
-    let parquet = FloorStyle::Hardwood {
-        a: [148, 102, 64, 255],
-        b: [128, 86, 52, 255],
-        grain: [86, 54, 34, 255],
-    };
-    let velvet = FloorStyle::Carpet {
-        main: [96, 38, 46, 255],
-        pattern: [124, 52, 58, 255],
-        accent: [222, 182, 86, 255],
-    };
-    let workshop_wood = FloorStyle::DeckPlanks {
-        a: [138, 102, 68, 255],
-        b: [124, 88, 58, 255],
-        seam: [78, 52, 34, 255],
-    };
-
-    r.build_shell(&pal, parquet);
-    r.fill_floor(26, 2, 28, 22, velvet); // N-Center: Watchmaker Salon
-    r.fill_floor(41, 26, 38, 23, workshop_wood); // SE: Restoration Workshop
-
-    r.draw_h_partition(1, 79, 24, &pal);
-    r.draw_v_partition(25, 2, 24, &pal);
-    r.draw_v_partition(54, 2, 24, &pal);
-    r.draw_v_partition(40, 26, 49, &pal);
-
-    r.carve_v_doorway(25, 11, 5, parquet, &pal);
-    r.carve_v_doorway(54, 11, 5, parquet, &pal);
-    r.carve_h_doorway(11, 24, 5, parquet, &pal);
-    r.carve_h_doorway(32, 24, 5, velvet, &pal);
-    r.carve_h_doorway(43, 24, 5, velvet, &pal);
-    r.carve_h_doorway(63, 24, 5, workshop_wood, &pal);
-    r.carve_v_doorway(40, 35, 5, parquet, &pal);
-
-    r.north_window(5, 0, 5, [255, 246, 208, 255], [228, 206, 156, 255], pal.wainscot_mid, pal.outline, [255, 232, 170, 28]);
-    r.north_window(64, 0, 5, [255, 246, 208, 255], [228, 206, 156, 255], pal.wainscot_mid, pal.outline, [255, 232, 170, 28]);
-    wall_painting(&mut r, 14, 0, 6, 1);
-    wall_painting(&mut r, 36, 0, 7, 0);
-    r.room_plaque(56, 0, 6, pal.outline, [46, 30, 28, 255], pal.trim, [246, 224, 142, 255]);
-
-    // NW: Grand Curio Gallery
-    glass_display_case(&mut r, 4, 6, 7, [142, 222, 202, 255]);
-    glass_display_case(&mut r, 14, 6, 7, [238, 194, 86, 255]);
-    glass_display_case(&mut r, 4, 15, 7, [218, 128, 168, 255]);
-    grandfather_clock(&mut r, 22, 4);
-    potted_plant(&mut r, 22, 19, true);
-
-    // N-Center: Clock & Watchmaker Salon
-    for gx in [28, 33, 47, 51] {
-        grandfather_clock(&mut r, gx, 4);
-    }
-    service_counter_h(&mut r, 32, 10, 15, [224, 212, 188, 255], [108, 66, 38, 255], pal.trim);
-    cash_register(&mut r, 38, 10);
-    glass_display_case(&mut r, 34, 16, 10, [244, 208, 86, 255]);
-
-    // NE: Vintage Furniture Showroom
-    ornate_rug(&mut r, 58, 6, 18, 14, [72, 46, 86, 255], pal.trim, [112, 68, 128, 255], [242, 228, 198, 255]);
-    sofa_h(&mut r, 62, 7, 9, [78, 122, 92, 255], [104, 152, 118, 255], [52, 84, 62, 255], pal.trim);
-    armchair(&mut r, 59, 13, [142, 58, 68, 255], [174, 82, 92, 255], [96, 38, 46, 255]);
-    armchair(&mut r, 72, 13, [142, 58, 68, 255], [174, 82, 92, 255], [96, 38, 46, 255]);
-    wardrobe(&mut r, 59, 18);
-
-    // SW: Rare Books & Maps Vault
-    bookshelf(&mut r, 3, 28, 8);
-    bookshelf(&mut r, 15, 28, 8);
-    bookshelf(&mut r, 3, 35, 8);
-    bookshelf(&mut r, 3, 42, 8);
-    ornate_rug(&mut r, 16, 34, 18, 11, [68, 92, 122, 255], pal.trim, [88, 118, 152, 255], [238, 226, 198, 255]);
-    banquet_table(&mut r, 19, 37, 11, 4, [118, 74, 42, 255], [238, 226, 198, 255], false);
-
-    // SE: Restoration Workshop & Appraisal Office
-    office_desk(&mut r, 66, 29, true);
-    prep_island(&mut r, 46, 30, 8);
-    prep_island(&mut r, 46, 40, 8);
-    crate_barrel_stack(&mut r, 72, 41);
-    crate_barrel_stack(&mut r, 62, 41);
-    glass_display_case(&mut r, 66, 34, 8, [224, 182, 92, 255]);
-    r
-}
-
-pub(super) const CAR_DEALERSHIP_SPOTS: [(f32, f32, &str); 5] = [
-    (0.14, 0.30, "Relaxing in the customer waiting lounge"),
-    (0.49, 0.32, "Admiring glossy coupes in the Showroom"),
-    (0.84, 0.30, "Reviewing financing in the Sales Office"),
-    (0.24, 0.72, "Inspecting a lift bay in the Service Garage"),
-    (0.75, 0.72, "Picking up spare parts at the counter"),
-];
-
-pub(super) fn build_car_dealership(render_pixels: bool) -> HiResRoom {
-    let mut r = HiResRoom::new(render_pixels);
-    let pal = RoomPalette {
-        outline: [28, 34, 44, 255],
-        wall_top: [62, 74, 92, 255],
-        plaster: [228, 234, 240, 255],
-        plaster_hi: [246, 250, 254, 255],
-        wainscot_top: [44, 88, 168, 255],
-        wainscot_mid: [188, 196, 206, 255],
-        wainscot_dk: [122, 132, 146, 255],
-        trim: [238, 196, 62, 255],
-        mat_main: [44, 88, 168, 255],
-        mat_trim: [248, 212, 72, 255],
-    };
-    let terrazzo = FloorStyle::Terrazzo {
-        base: [222, 228, 234, 255],
-        speck_a: [176, 186, 198, 255],
-        speck_b: [142, 164, 192, 255],
-    };
-    let garage = FloorStyle::StoneTile {
-        base: [122, 128, 134, 255],
-        hi: [148, 154, 162, 255],
-        lo: [92, 98, 104, 255],
-        grout: [72, 76, 82, 255],
-    };
-    let office_carpet = FloorStyle::Carpet {
-        main: [58, 78, 112, 255],
-        pattern: [72, 96, 134, 255],
-        accent: [212, 184, 92, 255],
-    };
-
-    r.build_shell(&pal, terrazzo);
-    r.fill_floor(1, 2, 21, 22, office_carpet); // NW: Waiting Lounge
-    r.fill_floor(58, 2, 21, 22, office_carpet); // NE: Sales Offices
-    r.fill_floor(1, 26, 39, 23, garage); // SW: Service Garage
-
-    r.draw_h_partition(1, 79, 24, &pal);
-    r.draw_v_partition(22, 2, 24, &pal);
-    r.draw_v_partition(57, 2, 24, &pal);
-    r.draw_v_partition(40, 26, 49, &pal);
-
-    r.carve_v_doorway(22, 11, 5, terrazzo, &pal);
-    r.carve_v_doorway(57, 11, 5, terrazzo, &pal);
-    r.carve_h_doorway(9, 24, 5, garage, &pal);
-    r.carve_h_doorway(31, 24, 5, terrazzo, &pal);
-    r.carve_h_doorway(44, 24, 5, terrazzo, &pal);
-    r.carve_h_doorway(65, 24, 5, terrazzo, &pal);
-    r.carve_v_doorway(40, 35, 5, terrazzo, &pal);
-
-    r.north_window(25, 0, 8, [224, 244, 255, 255], [164, 214, 242, 255], [96, 112, 132, 255], pal.outline, [224, 244, 255, 36]);
-    r.north_window(46, 0, 8, [224, 244, 255, 255], [164, 214, 242, 255], [96, 112, 132, 255], pal.outline, [224, 244, 255, 36]);
-    r.room_plaque(35, 0, 10, pal.outline, [44, 88, 168, 255], [248, 248, 248, 255], [248, 212, 72, 255]);
-
-    // NW: Customer Waiting Lounge
-    sofa_h(&mut r, 4, 6, 8, [56, 82, 128, 255], [78, 108, 162, 255], [38, 56, 92, 255], pal.trim);
-    armchair(&mut r, 15, 6, [56, 82, 128, 255], [78, 108, 162, 255], [38, 56, 92, 255]);
-    tv_console(&mut r, 6, 17);
-    bistro_set(&mut r, 15, 16, [246, 248, 252, 255], [44, 88, 168, 255]);
-    potted_plant(&mut r, 3, 21, true);
-
-    // N-Center: Grand Glass Showroom (3 shiny cars!)
-    showroom_car(&mut r, 26, 6, [206, 52, 46, 255], [248, 128, 118, 255], true);
-    showroom_car(&mut r, 46, 6, [46, 126, 198, 255], [134, 198, 248, 255], false);
-    showroom_car(&mut r, 36, 16, [42, 156, 102, 255], [132, 224, 172, 255], true);
-    potted_plant(&mut r, 24, 19, true);
-    potted_plant(&mut r, 54, 19, true);
-
-    // NE: Sales & Financing Offices
-    office_desk(&mut r, 62, 6, true);
-    office_desk(&mut r, 72, 6, true);
-    office_desk(&mut r, 62, 16, true);
-    office_desk(&mut r, 72, 16, true);
-    bookshelf(&mut r, 68, 2, 6);
-
-    // SW: Mechanic Service Garage
-    hydraulic_lift_bay(&mut r, 4, 29);
-    showroom_car(&mut r, 4, 30, [224, 174, 52, 255], [252, 224, 124, 255], true);
-    hydraulic_lift_bay(&mut r, 24, 29);
-    prep_island(&mut r, 5, 41, 10);
-    crate_barrel_stack(&mut r, 26, 41);
-    crate_barrel_stack(&mut r, 32, 41);
-    // Garage tire stack markers
-    r.mark_tiles(35, 30, 3, 2, CellState::Occupied);
-
-    // SE: Parts Counter & Tire Storage
-    service_counter_h(&mut r, 46, 30, 18, [222, 228, 236, 255], [44, 88, 168, 255], pal.trim);
-    cash_register(&mut r, 52, 30);
-    grocery_aisle_rack(&mut r, 46, 38, 11, 41);
-    grocery_aisle_rack(&mut r, 62, 38, 11, 47);
-    grocery_aisle_rack(&mut r, 62, 44, 11, 53);
-    potted_plant(&mut r, 75, 29, true);
-    r
-}
-
 pub(super) const GUN_SHOP_SPOTS: [(f32, f32, &str); 5] = [
-    (0.16, 0.28, "Inspecting gear in the Supply Vault"),
-    (0.50, 0.30, "Browsing behind the main glass counter"),
-    (0.84, 0.28, "Tuning sights at the Gunsmith bench"),
-    (0.24, 0.72, "Checking targets in the safety lounge"),
-    (0.75, 0.72, "Trying out camping & fishing gear"),
+    (0.15, 0.41, "Lining up a shot at the range"),
+    (0.45, 0.24, "Browsing at the gun counter"),
+    (0.86, 0.27, "Watching a rifle get fixed at the workbench"),
+    (0.14, 0.76, "Trying on armour in the armoury"),
+    (0.85, 0.72, "Swapping hunting stories by the fire"),
 ];
+
+const GUN_TRIM: [u8; 4] = [226, 118, 44, 255];
+const STEEL: [u8; 4] = [104, 114, 126, 255];
+const STEEL_HI: [u8; 4] = [168, 180, 192, 255];
+const STEEL_DK: [u8; 4] = [58, 66, 76, 255];
+
+/// Pastes a little picture into the room, with a soft shadow behind it.
+fn stamp(r: &mut HiResRoom, x: isize, y: isize, art: &crate::pixel_art::PixelArt, shadow: bool) {
+    if !r.render_pixels {
+        return;
+    }
+    let at = |i: usize| (x + (i % art.width) as isize, y + (i / art.width) as isize);
+    if shadow {
+        for (i, _) in art.pixels.iter().enumerate().filter(|(_, p)| p[3] > 0) {
+            let (px, py) = at(i);
+            r.tint_rect_px(px + 1, py + 2, 1, 1, [14, 8, 6, 60]);
+        }
+    }
+    for (i, p) in art.pixels.iter().enumerate().filter(|(_, p)| p[3] > 0) {
+        let (px, py) = at(i);
+        r.set_px(px, py, *p);
+    }
+}
+
+fn gear(r: &mut HiResRoom, x: isize, y: isize, name: &str) {
+    if r.render_pixels {
+        stamp(r, x, y, &crate::village::gun_shop::gear_pixels(name), true);
+    }
+}
+
+/// A long gun on its two pegs, 46 x 16.
+fn hung_gun(r: &mut HiResRoom, x: isize, y: isize, n: usize) {
+    if !r.render_pixels {
+        return;
+    }
+    stamp(r, x, y, crate::village::gun_shop::wall_gun(n), true);
+    for px in [x + 11, x + 31] {
+        r.rect_px(px, y + 10, 2, 3, [236, 196, 104, 255]);
+        r.set_px(px, y + 12, OUT);
+    }
+}
+
+fn words(r: &mut HiResRoom, cx: isize, y: isize, s: &str, k: isize, col: [u8; 4]) {
+    let (dots, w) = crate::village::sign_dots(s);
+    for (dx, dy) in dots {
+        r.rect_px(cx - w * k / 2 + dx * k, y + dy * k, k, k, col);
+    }
+}
+
+/// A slatted board for hanging things on, framed in wood.
+fn slat_wall(r: &mut HiResRoom, x: isize, y: isize, w: isize, h: isize, wood: [u8; 4]) {
+    r.rect_px(x, y, w, h, OUT);
+    r.rect_px(x + 1, y + 1, w - 2, h - 2, [150, 96, 52, 255]);
+    r.rect_px(x + 3, y + 3, w - 6, h - 6, wood);
+    for sy in (y + 7..y + h - 4).step_by(6) {
+        r.hline_px(x + 3, x + w - 4, sy, shade(wood, -20));
+        r.hline_px(x + 3, x + w - 4, sy + 1, shade(wood, 9));
+    }
+    r.hline_px(x + 1, x + w - 2, y + 1, [196, 138, 82, 255]);
+    r.tint_rect_px(x + 2, y + h, w - 2, 5, [16, 10, 8, 80]);
+}
+
+/// The wall of guns behind the counter, with the shop's name over it in lights.
+fn gun_wall(r: &mut HiResRoom) {
+    let (x, y, w, h) = crate::village::gun_shop::GUN_WALL;
+    r.mark_tiles(x / 16, 2, w / 16 + 1, 3, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    slat_wall(r, x, y, w, h, [92, 66, 46, 255]);
+    let mid = x + w / 2;
+    // Lamps throwing light down it
+    for lx in (x + 40..x + w - 30).step_by(80) {
+        for i in 0..18 {
+            r.tint_rect_px(lx - 6 - i, y + 4 + i * 2, 12 + i * 2, 2, [255, 214, 140, 26 - i as u8]);
+        }
+        r.rect_px(lx - 7, y + 1, 14, 3, OUT);
+        r.rect_px(lx - 6, y + 1, 12, 2, [250, 226, 150, 255]);
+    }
+    // The sign
+    let (sw, sh) = (150, 34);
+    let (sx, sy) = (mid - sw / 2, y + 5);
+    r.tint_rect_px(sx - 6, sy - 4, sw + 12, sh + 10, [255, 120, 50, 34]);
+    r.rect_px(sx, sy, sw, sh, OUT);
+    r.rect_px(sx + 2, sy + 2, sw - 4, sh - 4, [38, 44, 36, 255]);
+    r.stroke_rect_px(sx + 3, sy + 3, sw - 6, sh - 6, GUN_TRIM);
+    words(r, mid, sy + 6, "HILLBILLY HARRY", 1, [255, 224, 140, 255]);
+    words(r, mid, sy + 14, "GUNS", 3, [255, 96, 52, 255]);
+    words(r, mid - 1, sy + 13, "GUNS", 3, [255, 206, 150, 255]);
+    for bx in [sx + 14, sx + sw - 34] {
+        r.rect_px(bx, sy + 19, 20, 2, GUN_TRIM);
+        r.rect_px(bx + 4, sy + 23, 12, 2, GUN_TRIM);
+    }
+    // Four rows of long guns, and handguns on their pegs at the ends and under the sign
+    let mut n = 0;
+    for row in 0..4 {
+        let gy = y + 6 + row * 17;
+        for side in 0..2 {
+            for col in 0..4 {
+                let gx = if side == 0 { x + 10 + col * 48 } else { x + w - 56 - col * 48 };
+                hung_gun(r, gx, gy, n * 5 + row as usize);
+                n += 1;
+            }
+        }
+    }
+    let pegs = ["Six-Shot Revolver", "Deputy's Pistol", "Dry Gulch Peacekeeper", "Pocket Derringer", "Six-Shot Revolver", "Deputy's Pistol"];
+    for (i, name) in pegs.into_iter().enumerate() {
+        gear(r, mid - 73 + i as isize * 25, y + 40, name);
+    }
+    r.rect_px(mid - 74, y + 62, 148, 11, [58, 40, 28, 255]);
+    for i in 0..14 {
+        let col = [[196, 58, 44, 255], [226, 178, 62, 255], [70, 112, 78, 255], [58, 92, 138, 255]][i % 4];
+        let bx = mid - 72 + i as isize * 10 + (i as isize / 7) * 2;
+        r.rect_px(bx, y + 63, 9, 9, OUT);
+        r.rect_px(bx + 1, y + 64, 7, 7, col);
+        r.rect_px(bx + 2, y + 66, 5, 2, [246, 236, 208, 255]);
+    }
+}
+
+/// Harry's counter, glass-topped with handguns lying in it, and what stands on it.
+fn gun_counter(r: &mut HiResRoom) {
+    let (tx, ty, tw) = crate::village::gun_shop::COUNTER_TILES;
+    r.mark_tiles(tx, ty, tw, 2, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let (x0, y0, w) = (tx * 16, ty * 16 + 1, tw * 16);
+    r.tint_rect_px(x0 + 2, y0 + 30, w, 7, [16, 10, 8, 70]);
+    r.rect_px(x0, y0, w, 31, OUT);
+    // Wooden ends and top edge
+    r.rect_px(x0 + 1, y0 + 1, w - 2, 29, [128, 78, 42, 255]);
+    r.hline_px(x0 + 1, x0 + w - 2, y0 + 1, [186, 126, 74, 255]);
+    // Glass panes of 3 tiles, each with something in it
+    let inside = ["Dry Gulch Peacekeeper", "Trail Knife", "Deputy's Pistol", "Six-Shot Revolver", "Pocket Derringer"];
+    let mut i = 0;
+    let mut px = x0 + 5;
+    while px + 46 <= x0 + w - 4 {
+        let velvet = if i % 2 == 0 { [112, 28, 34, 255] } else { [34, 58, 50, 255] };
+        r.rect_px(px, y0 + 3, 45, 16, OUT);
+        r.rect_px(px + 1, y0 + 4, 43, 14, velvet);
+        for k in 0..2 {
+            let art = crate::village::gun_shop::gear_pixels(inside[(i + k) % inside.len()]);
+            // (They're 24 tall, with the gun in the upper part: what doesn't fit is cut off.)
+            for (j, p) in art.pixels.iter().enumerate().filter(|(_, p)| p[3] > 0) {
+                let (ax, ay) = ((j % 24) as isize, (j / 24) as isize * 7 / 10);
+                if ay < 13 {
+                    r.set_px(px + 1 + k as isize * 21 + ax * 9 / 10, y0 + 4 + ay, *p);
+                }
+            }
+        }
+        // The shine on the glass
+        r.tint_rect_px(px + 1, y0 + 4, 43, 3, [220, 244, 255, 60]);
+        for s in 0..7 {
+            r.tint_rect_px(px + 30 + s, y0 + 10 - s, 3, 1, [240, 250, 255, 110]);
+        }
+        // Boxes of cartridges behind the lower pane
+        r.rect_px(px, y0 + 20, 45, 9, [38, 28, 24, 255]);
+        for b in 0..6 {
+            let col = [[196, 58, 44, 255], [226, 178, 62, 255], [70, 112, 78, 255], [58, 92, 138, 255], [214, 206, 184, 255]][(b + i * 2) % 5];
+            r.rect_px(px + 2 + b as isize * 7, y0 + 22, 6, 6, col);
+            r.hline_px(px + 3 + b as isize * 7, px + 6 + b as isize * 7, y0 + 24, [250, 240, 212, 255]);
+        }
+        r.tint_rect_px(px, y0 + 20, 45, 2, [210, 236, 250, 90]);
+        px += 47;
+        i += 1;
+    }
+    r.hline_px(x0 + 1, x0 + w - 2, y0 + 19, [212, 160, 72, 255]);
+    r.hline_px(x0 + 1, x0 + w - 2, y0 + 29, [74, 44, 26, 255]);
+
+    // On it: a rifle on a cleaning mat, a tin of oil, the till, a bell and a jar of jerky
+    r.rect_px(33 * 16 - 4, y0 + 1, 58, 15, [44, 74, 62, 255]);
+    r.stroke_rect_px(33 * 16 - 4, y0 + 1, 58, 15, [26, 44, 38, 255]);
+    stamp(r, 33 * 16 + 2, y0 + 1, crate::village::gun_shop::wall_gun(2), true);
+    r.rect_px(33 * 16 + 58, y0 - 4, 6, 10, OUT);
+    r.rect_px(33 * 16 + 59, y0 - 3, 4, 8, [204, 62, 44, 255]);
+    r.rect_px(33 * 16 + 59, y0 - 1, 4, 2, [250, 240, 212, 255]);
+    let till = crate::village::gun_shop::TILL * 16 - 4;
+    r.rect_px(till, y0 - 12, 26, 20, OUT);
+    r.rect_px(till + 1, y0 - 11, 24, 18, [206, 162, 74, 255]);
+    r.hline_px(till + 1, till + 24, y0 - 11, [250, 220, 134, 255]);
+    r.rect_px(till + 4, y0 - 9, 18, 6, [40, 52, 46, 255]);
+    r.rect_px(till + 7, y0 - 7, 12, 2, [130, 236, 160, 255]);
+    for k in 0..8 {
+        r.rect_px(till + 4 + (k % 4) * 5, y0 - 1 + (k / 4) * 4, 3, 2, [250, 240, 212, 255]);
+    }
+    let jar = 45 * 16;
+    r.rect_px(jar, y0 - 9, 14, 17, OUT);
+    r.rect_px(jar + 1, y0 - 6, 12, 13, [206, 226, 230, 255]);
+    r.rect_px(jar + 2, y0 - 3, 10, 9, [150, 62, 36, 255]);
+    for k in 0..4 {
+        r.vline_px(jar + 3 + k * 2, y0 - 3 + k % 2, y0 + 4, [198, 100, 60, 255]);
+    }
+    r.rect_px(jar, y0 - 10, 14, 4, [196, 58, 44, 255]);
+    let bell = 26 * 16;
+    r.ellipse_px((bell + 5) as f32, (y0 + 6) as f32, 6.0, 5.0, OUT);
+    r.ellipse_px((bell + 5) as f32, (y0 + 6) as f32, 5.0, 4.0, [232, 186, 74, 255]);
+    r.rect_px(bell + 3, y0 + 3, 2, 2, [255, 240, 178, 255]);
+    r.rect_px(bell + 4, y0, 3, 2, OUT);
+    price_board(r);
+}
+
+/// The price board, standing on the counter to be read (`gun_shop::PRICE_BOARD`).
+fn price_board(r: &mut HiResRoom) {
+    let (x, y, w, h) = crate::village::gun_shop::PRICE_BOARD;
+    r.tint_rect_px(x + 2, y + h, w - 2, 3, [16, 10, 8, 90]);
+    for foot in [x + 4, x + w - 8] {
+        r.rect_px(foot, y + h - 1, 4, 4, OUT);
+    }
+    r.rect_px(x, y, w, h, OUT);
+    r.rect_px(x + 1, y + 1, w - 2, h - 2, [150, 156, 164, 255]);
+    r.hline_px(x + 1, x + w - 2, y + 1, [214, 220, 228, 255]);
+    r.rect_px(x + 3, y + 3, w - 6, h - 6, [196, 62, 36, 255]);
+    r.stroke_rect_px(x + 3, y + 3, w - 6, h - 6, [128, 34, 20, 255]);
+    words(r, x + w / 2, y + 6, "PRICES", 1, [255, 246, 222, 255]);
+    r.hline_px(x + 7, x + w - 8, y + 13, [255, 206, 120, 255]);
+    for (i, len) in [16, 21, 13, 18].into_iter().enumerate() {
+        let ly = y + 16 + i as isize * 3;
+        r.hline_px(x + 7, x + 7 + len, ly, [255, 226, 190, 255]);
+        r.hline_px(x + w - 13, x + w - 8, ly, [255, 246, 222, 255]);
+    }
+}
+
+/// A floor rack with rifles stood up in it, `tw` tiles long.
+fn rifle_rack(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, seed: usize) {
+    r.mark_tiles(tx, ty + 1, tw, 1, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let (x0, y0, w) = (tx * 16 + 1, ty * 16 - 10, tw * 16 - 2);
+    r.tint_rect_px(x0 + 2, y0 + 40, w, 6, [16, 10, 8, 70]);
+    r.rect_px(x0, y0 + 31, w, 11, OUT);
+    r.rect_px(x0 + 1, y0 + 32, w - 2, 9, [122, 74, 40, 255]);
+    r.hline_px(x0 + 1, x0 + w - 2, y0 + 32, [178, 118, 68, 255]);
+    r.rect_px(x0, y0 + 12, w, 5, OUT);
+    r.rect_px(x0 + 1, y0 + 13, w - 2, 3, [146, 92, 50, 255]);
+    for post in [x0, x0 + w - 4] {
+        r.rect_px(post, y0 + 8, 4, 28, OUT);
+        r.rect_px(post + 1, y0 + 9, 2, 26, [150, 96, 52, 255]);
+    }
+    for (i, gx) in (x0 + 7..x0 + w - 9).step_by(9).enumerate() {
+        let wood = [[150, 88, 46, 255], [124, 50, 32, 255], [182, 126, 62, 255], [54, 60, 68, 255], [92, 100, 58, 255]][(i * 3 + seed) % 5];
+        // Barrel, action, and the butt in the bottom of the rack
+        r.rect_px(gx + 1, y0 - 2, 4, 20, OUT);
+        r.rect_px(gx + 2, y0 - 1, 2, 19, STEEL);
+        r.vline_px(gx + 2, y0 - 1, y0 + 16, STEEL_HI);
+        r.rect_px(gx + 1, y0 + 6, 4, 8, wood);
+        r.vline_px(gx + 1, y0 + 6, y0 + 13, shade(wood, 34));
+        r.rect_px(gx, y0 + 16, 6, 8, OUT);
+        r.rect_px(gx + 1, y0 + 17, 4, 6, if (i + seed) % 4 == 0 { [214, 162, 62, 255] } else { STEEL_DK });
+        r.rect_px(gx - 1, y0 + 23, 8, 12, OUT);
+        r.rect_px(gx, y0 + 23, 6, 11, wood);
+        r.vline_px(gx, y0 + 23, y0 + 33, shade(wood, 34));
+        r.vline_px(gx + 5, y0 + 23, y0 + 33, shade(wood, -26));
+    }
+    r.rect_px(x0 + w / 2 - 13, y0 + 34, 26, 7, [40, 46, 38, 255]);
+    r.hline_px(x0 + w / 2 - 9, x0 + w / 2 + 8, y0 + 37, [250, 224, 150, 255]);
+}
+
+/// A glass case on legs, with these laid out in it.
+fn gun_case(r: &mut HiResRoom, tx: isize, ty: isize, things: &[&str]) {
+    let tw = (things.len() as isize * 26 + 8 + 15) / 16;
+    r.mark_tiles(tx, ty, tw, 2, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let (x0, y0, w) = (tx * 16, ty * 16 - 4, tw * 16);
+    r.tint_rect_px(x0 + 2, y0 + 34, w, 6, [16, 10, 8, 70]);
+    r.rect_px(x0, y0, w, 36, OUT);
+    r.rect_px(x0 + 1, y0 + 1, w - 2, 34, [128, 78, 42, 255]);
+    r.hline_px(x0 + 1, x0 + w - 2, y0 + 1, [186, 126, 74, 255]);
+    r.rect_px(x0 + 3, y0 + 3, w - 6, 24, OUT);
+    r.rect_px(x0 + 4, y0 + 4, w - 8, 22, [108, 28, 36, 255]);
+    r.stroke_rect_px(x0 + 5, y0 + 5, w - 10, 20, [142, 46, 52, 255]);
+    let gap = (w - 8) / things.len() as isize;
+    for (i, name) in things.iter().enumerate() {
+        gear(r, x0 + 4 + gap * i as isize + (gap - 24) / 2, y0 + 3, name);
+    }
+    for s in 0..12 {
+        r.tint_rect_px(x0 + w - 24 + s, y0 + 16 - s, 4, 1, [240, 250, 255, 90]);
+    }
+    r.tint_rect_px(x0 + 4, y0 + 4, w - 8, 3, [220, 244, 255, 54]);
+    r.rect_px(x0 + 3, y0 + 29, w - 6, 4, [92, 54, 30, 255]);
+    r.hline_px(x0 + 3, x0 + w - 4, y0 + 28, GUN_TRIM);
+}
+
+/// A dummy in a suit of something: its vest or coat, and what's on its head.
+fn armour_dummy(r: &mut HiResRoom, tx: isize, ty: isize, body: &str, head: &str) {
+    r.mark_tiles(tx, ty + 1, 2, 1, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let (x0, y0) = (tx * 16 + 2, ty * 16 - 14);
+    r.tint_rect_px(x0 + 1, y0 + 42, 28, 6, [16, 10, 8, 80]);
+    r.ellipse_px((x0 + 14) as f32, (y0 + 44) as f32, 11.0, 4.0, OUT);
+    r.ellipse_px((x0 + 14) as f32, (y0 + 43) as f32, 9.5, 3.0, [112, 70, 40, 255]);
+    r.rect_px(x0 + 12, y0 + 30, 4, 13, OUT);
+    r.rect_px(x0 + 13, y0 + 30, 2, 13, [186, 126, 74, 255]);
+    // The dummy's own head and neck, in cloth
+    r.rect_px(x0 + 11, y0 + 12, 6, 8, [178, 152, 116, 255]);
+    r.ellipse_px((x0 + 14) as f32, (y0 + 9) as f32, 6.5, 7.5, OUT);
+    r.ellipse_px((x0 + 14) as f32, (y0 + 9) as f32, 5.5, 6.5, [206, 182, 142, 255]);
+    gear(r, x0 + 2, y0 + 14, body);
+    if !head.is_empty() {
+        gear(r, x0 + 2, y0 - 9, head);
+    }
+}
+
+/// Boxes of cartridges stacked up on a barrel.
+fn ammo_stack(r: &mut HiResRoom, tx: isize, ty: isize, seed: usize) {
+    r.mark_tiles(tx, ty, 2, 2, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    let (cx, y0) = (tx * 16 + 16, ty * 16);
+    r.tint_rect_px(cx - 14, y0 + 28, 30, 6, [16, 10, 8, 80]);
+    r.round_rect_px(cx - 14, y0 + 6, 28, 26, 4, OUT);
+    r.round_rect_px(cx - 13, y0 + 7, 26, 24, 4, [140, 88, 48, 255]);
+    for y in [y0 + 14, y0 + 25] {
+        r.rect_px(cx - 13, y, 26, 2, STEEL_DK);
+    }
+    for x in [cx - 7, cx, cx + 7] {
+        r.vline_px(x, y0 + 9, y0 + 30, [108, 66, 34, 255]);
+    }
+    for (row, n) in [(0, 3), (1, 2), (2, 1)] {
+        for i in 0..n {
+            let col = [[196, 58, 44, 255], [226, 178, 62, 255], [70, 112, 78, 255], [58, 92, 138, 255]][(i as usize + row as usize * 2 + seed) % 4];
+            let (x, y) = (cx - n * 5 + i * 10, y0 + 2 - row * 7);
+            r.rect_px(x, y, 10, 8, OUT);
+            r.rect_px(x + 1, y + 1, 8, 6, col);
+            r.hline_px(x + 1, x + 8, y + 1, shade(col, 34));
+            r.rect_px(x + 2, y + 3, 6, 2, [250, 240, 212, 255]);
+        }
+    }
+}
+
+/// A deer's head on a shield of wood.
+fn deer_head(r: &mut HiResRoom, cx: isize, y: isize) {
+    if !r.render_pixels {
+        return;
+    }
+    r.ellipse_px(cx as f32, (y + 17) as f32, 9.0, 11.0, OUT);
+    r.ellipse_px(cx as f32, (y + 17) as f32, 8.0, 10.0, [112, 66, 36, 255]);
+    let horn = [232, 214, 176, 255];
+    for s in [-1isize, 1] {
+        for (i, (dx, dy)) in [(3, 8), (5, 6), (7, 4), (9, 2), (11, 0), (12, -2)].into_iter().enumerate() {
+            r.rect_px(cx + s * dx - 1, y + dy - 1, 4, 4, OUT);
+            r.rect_px(cx + s * dx, y + dy, 2, 2, horn);
+            if i % 2 == 1 {
+                r.rect_px(cx + s * (dx - 1), y + dy - 5, 2, 5, horn);
+            }
+        }
+        r.rect_px(cx + s * 7 - 2, y + 10, 5, 3, [150, 102, 62, 255]);
+    }
+    r.ellipse_px(cx as f32, (y + 15) as f32, 6.0, 8.0, OUT);
+    r.ellipse_px(cx as f32, (y + 15) as f32, 5.0, 7.0, [166, 114, 70, 255]);
+    r.rect_px(cx - 2, y + 18, 5, 5, [218, 190, 150, 255]);
+    r.rect_px(cx - 1, y + 20, 3, 2, [34, 24, 22, 255]);
+    r.rect_px(cx - 4, y + 13, 2, 2, [24, 18, 18, 255]);
+    r.rect_px(cx + 3, y + 13, 2, 2, [24, 18, 18, 255]);
+}
+
+/// A paper target on its string at the end of a lane, shot at a good deal.
+fn target(r: &mut HiResRoom, cx: isize, y: isize, man: bool, seed: usize) {
+    if !r.render_pixels {
+        return;
+    }
+    r.vline_px(cx - 10, y - 8, y, [210, 214, 220, 255]);
+    r.vline_px(cx + 10, y - 8, y, [210, 214, 220, 255]);
+    r.tint_rect_px(cx - 15, y + 2, 34, 42, [12, 10, 10, 60]);
+    r.rect_px(cx - 17, y, 34, 42, OUT);
+    r.rect_px(cx - 16, y + 1, 32, 40, [244, 238, 220, 255]);
+    let c = (cx as f32 - 0.5, (y + 21) as f32);
+    if man {
+        let ink = [46, 48, 56, 255];
+        r.ellipse_px(c.0, c.1 - 11.0, 5.5, 6.5, ink);
+        r.round_rect_px(cx - 12, y + 16, 24, 24, 6, ink);
+        r.ellipse_px(c.0, c.1 + 5.0, 6.0, 6.0, [244, 238, 220, 255]);
+        r.ellipse_px(c.0, c.1 + 5.0, 4.5, 4.5, ink);
+        r.ellipse_px(c.0, c.1 + 5.0, 2.0, 2.0, [214, 60, 44, 255]);
+    } else {
+        for (rad, col) in [(14.0, [46, 48, 56, 255]), (11.0, [244, 238, 220, 255]), (8.0, [72, 132, 196, 255]), (5.5, [214, 60, 44, 255]), (2.5, [250, 212, 74, 255])] {
+            r.ellipse_px(c.0, c.1, rad, rad, col);
+        }
+    }
+    for i in 0..7usize {
+        let h = (i * 37 + seed * 53) % 97;
+        let (dx, dy) = ((h % 21) as isize - 10, ((h * 7) % 25) as isize - 12);
+        r.rect_px(cx + dx, y + 21 + dy, 2, 2, [20, 16, 16, 255]);
+    }
+}
 
 pub(super) fn build_gun_shop(render_pixels: bool) -> HiResRoom {
     let mut r = HiResRoom::new(render_pixels);
     let pal = RoomPalette {
         outline: [28, 24, 20, 255],
         wall_top: [62, 72, 46, 255],
-        plaster: [192, 180, 152, 255],
-        plaster_hi: [216, 204, 174, 255],
-        wainscot_top: [134, 92, 54, 255],
+        plaster: [150, 104, 64, 255],
+        plaster_hi: [184, 134, 88, 255],
+        wainscot_top: [170, 116, 66, 255],
         wainscot_mid: [94, 62, 36, 255],
         wainscot_dk: [58, 38, 22, 255],
-        trim: [226, 118, 44, 255],
+        trim: GUN_TRIM,
         mat_main: [78, 92, 58, 255],
         mat_trim: [226, 124, 48, 255],
     };
-    let pine = FloorStyle::Hardwood {
-        a: [136, 102, 68, 255],
-        b: [120, 88, 58, 255],
-        grain: [82, 58, 36, 255],
-    };
-    let concrete = FloorStyle::StoneTile {
-        base: [118, 120, 122, 255],
-        hi: [148, 150, 152, 255],
-        lo: [86, 88, 90, 255],
-        grout: [64, 66, 68, 255],
-    };
-    let deck = FloorStyle::DeckPlanks {
-        a: [162, 124, 82, 255],
-        b: [146, 110, 72, 255],
-        seam: [98, 72, 46, 255],
-    };
+    let pine = FloorStyle::Hardwood { a: [136, 102, 68, 255], b: [120, 88, 58, 255], grain: [82, 58, 36, 255] };
+    let concrete = FloorStyle::StoneTile { base: [118, 120, 122, 255], hi: [136, 138, 140, 255], lo: [98, 100, 102, 255], grout: [82, 84, 86, 255] };
+    let armoury = FloorStyle::StoneTile { base: [92, 90, 94, 255], hi: [112, 110, 114, 255], lo: [72, 70, 74, 255], grout: [54, 52, 56, 255] };
+    let deck = FloorStyle::DeckPlanks { a: [150, 104, 64, 255], b: [134, 92, 56, 255], seam: [90, 60, 36, 255] };
 
     r.build_shell(&pal, pine);
-    r.fill_floor(1, 2, 24, 22, concrete); // NW: Gear Vault
-    r.fill_floor(55, 2, 24, 22, concrete); // NE: Gunsmith Workshop
-    r.fill_floor(41, 26, 38, 23, deck); // SE: Outfitter Wing
+    r.fill_floor(1, 2, 20, 22, concrete); // NW: the range
+    r.fill_floor(59, 2, 20, 22, concrete); // NE: the workshop
+    r.fill_floor(1, 26, 20, 23, armoury); // SW: the armoury
+    r.fill_floor(59, 26, 20, 23, deck); // SE: the trophy den
 
-    r.draw_h_partition(1, 79, 24, &pal);
-    r.draw_v_partition(25, 2, 24, &pal);
-    r.draw_v_partition(54, 2, 24, &pal);
-    r.draw_v_partition(40, 26, 49, &pal);
+    // One big shop floor from the front door to the counter, with a room off each corner
+    r.draw_h_partition(1, 21, 24, &pal);
+    r.draw_h_partition(59, 79, 24, &pal);
+    r.draw_v_partition(21, 2, 49, &pal);
+    r.draw_v_partition(58, 2, 49, &pal);
+    r.carve_v_doorway(21, 18, 5, pine, &pal);
+    r.carve_v_doorway(58, 12, 5, concrete, &pal);
+    r.carve_v_doorway(21, 34, 5, armoury, &pal);
+    r.carve_v_doorway(58, 34, 5, deck, &pal);
 
-    r.carve_v_doorway(25, 11, 5, pine, &pal);
-    r.carve_v_doorway(54, 11, 5, concrete, &pal);
-    r.carve_h_doorway(11, 24, 5, pine, &pal);
-    r.carve_h_doorway(31, 24, 5, pine, &pal);
-    r.carve_h_doorway(43, 24, 5, pine, &pal);
-    r.carve_h_doorway(63, 24, 5, deck, &pal);
-    r.carve_v_doorway(40, 35, 5, pine, &pal);
+    // ── The shop floor ──
+    r.fill_floor(22, 5, 36, 4, FloorStyle::Hardwood { a: [104, 72, 46, 255], b: [92, 62, 40, 255], grain: [62, 42, 28, 255] });
+    gun_wall(&mut r);
+    runner_carpet(&mut r, 38, 13, 4, 32, [122, 44, 36, 255], GUN_TRIM);
+    gun_counter(&mut r);
+    if render_pixels {
+        // The swing gate at the end of the counter
+        r.rect_px(55 * 16 + 1, 9 * 16 + 10, 46, 7, OUT);
+        r.rect_px(55 * 16 + 2, 9 * 16 + 11, 44, 5, [150, 96, 52, 255]);
+        r.hline_px(55 * 16 + 2, 57 * 16 + 13, 9 * 16 + 11, [196, 138, 82, 255]);
+        r.rect_px(56 * 16 + 6, 9 * 16 + 12, 4, 3, GUN_TRIM);
+    }
+    for (x, y, seed) in [(24, 16, 0), (24, 21, 2), (47, 16, 1), (47, 21, 3)] {
+        rifle_rack(&mut r, x, y, 9, seed);
+    }
+    gun_case(&mut r, 24, 27, &["Dry Gulch Peacekeeper", "Six-Shot Revolver", "Deputy's Pistol", "Pocket Derringer"]);
+    gun_case(&mut r, 48, 27, &["Trail Knife", "Camp Hatchet", "Cold Crown Crossbow", "Redwood Longbow"]);
+    for (x, y, body, head) in [
+        (24, 33, "Orange Hunting Vest", "Camo Trucker Cap"),
+        (28, 33, "Leather Duster", ""),
+        (50, 33, "Bulletproof Vest", "Steel Helmet"),
+        (54, 33, "Quarry Plate Armour", "Quarry Hard Hat"),
+    ] {
+        armour_dummy(&mut r, x, y, body, head);
+    }
+    rifle_rack(&mut r, 24, 40, 9, 4);
+    rifle_rack(&mut r, 47, 40, 9, 2);
+    for (x, y, seed) in [(34, 27, 0), (44, 27, 2), (34, 34, 1), (44, 34, 3)] {
+        ammo_stack(&mut r, x, y, seed);
+    }
+    crate_barrel_stack(&mut r, 23, 45);
+    crate_barrel_stack(&mut r, 54, 45);
 
-    r.north_window(30, 0, 6, [238, 226, 192, 255], [198, 178, 134, 255], pal.wainscot_mid, pal.outline, [236, 206, 134, 28]);
-    r.north_window(44, 0, 6, [238, 226, 192, 255], [198, 178, 134, 255], pal.wainscot_mid, pal.outline, [236, 206, 134, 28]);
-    r.room_plaque(37, 0, 6, pal.outline, [62, 72, 46, 255], pal.trim, [248, 228, 186, 255]);
+    // ── NW: the shooting range ──
+    r.mark_tiles(1, 2, 20, 14, CellState::Occupied);
+    if render_pixels {
+        // Sandbags at the far end, the lanes, and the targets
+        r.rect_px(16, 32, 320, 30, [62, 58, 54, 255]);
+        for row in 0..3 {
+            for i in 0..17 {
+                let (sx, sy) = (16 + i * 19 + (row % 2) * 9, 34 + row * 9);
+                if sx + 18 <= 336 {
+                    r.round_rect_px(sx, sy, 18, 9, 3, OUT);
+                    r.round_rect_px(sx + 1, sy + 1, 16, 7, 3, if (i + row) % 3 == 0 { [190, 164, 112, 255] } else { [172, 146, 98, 255] });
+                }
+            }
+        }
+        for lane in 0..4 {
+            let lx = 16 + lane * 80;
+            r.tint_rect_px(lx + 4, 64, 72, 192, [255, 226, 160, 16]);
+            if lane > 0 {
+                r.rect_px(lx - 1, 62, 2, 196, [226, 178, 62, 255]);
+            }
+            target(&mut r, lx + 40, 54, lane % 2 == 1, lane as usize);
+            for s in 0..8 {
+                r.rect_px(lx + 12 + (s * 23) % 58, 200 + (s * 31) % 48, 3, 1, [232, 186, 74, 255]);
+            }
+        }
+    }
+    r.mark_tiles(1, 16, 17, 2, CellState::Occupied);
+    if render_pixels {
+        // The firing line: a bench with a stall for each lane
+        service_counter_h(&mut r, 1, 16, 20, [112, 82, 54, 255], [70, 80, 52, 255], GUN_TRIM);
+        for lane in 0..5 {
+            let lx = (14 + lane * 80).min(332);
+            r.rect_px(lx, 236, 6, 50, OUT);
+            r.rect_px(lx + 1, 237, 4, 48, [94, 104, 70, 255]);
+            r.vline_px(lx + 1, 237, 284, [134, 146, 104, 255]);
+        }
+        for lane in 0..4 {
+            let lx = 16 + lane * 80;
+            gear(&mut r, lx + 30, 252, ["Six-Shot Revolver", "Deputy's Pistol", "Dry Gulch Peacekeeper", "Pocket Derringer"][lane as usize]);
+            // Ear muffs
+            r.stroke_rect_px(lx + 58, 258, 11, 8, OUT);
+            r.rect_px(lx + 56, 262, 5, 7, [214, 60, 44, 255]);
+            r.rect_px(lx + 66, 262, 5, 7, [214, 60, 44, 255]);
+        }
+    }
+    r.mark_tiles(18, 16, 3, 2, CellState::Occupied);
+    crate_barrel_stack(&mut r, 2, 21);
+    if render_pixels {
+        words(&mut r, 176, 7, "RANGE", 2, [255, 224, 140, 255]);
+    }
 
-    // NW: Supply & Ammo Vault
-    locker_bank(&mut r, 3, 4, 12, [74, 84, 58, 255]);
-    crate_barrel_stack(&mut r, 18, 5);
-    crate_barrel_stack(&mut r, 4, 16);
-    grocery_aisle_rack(&mut r, 11, 14, 9, 17);
+    // ── NE: the workshop, with a board of tools and guns in for repair ──
+    r.mark_tiles(60, 2, 18, 3, CellState::Occupied);
+    if render_pixels {
+        slat_wall(&mut r, 60 * 16, 3, 18 * 16, 76, [104, 110, 108, 255]);
+        for (i, (gx, gy)) in [(0, 0), (1, 0), (2, 0), (0, 1), (2, 1), (0, 2), (1, 2)].into_iter().enumerate() {
+            hung_gun(&mut r, 60 * 16 + 10 + gx * 52, 11 + gy * 20, i * 5 + 3);
+        }
+        // Outlined tools
+        for i in 0..6 {
+            let tx = 60 * 16 + 172 + (i % 3) * 36;
+            let ty = 12 + (i / 3) * 32;
+            r.rect_px(tx, ty, 5, 24, OUT);
+            r.rect_px(tx + 1, ty + 9, 3, 14, [[204, 62, 44, 255], [226, 178, 62, 255], [62, 98, 146, 255]][i as usize % 3]);
+            r.rect_px(tx + 1, ty + 1, 3, 8, STEEL_HI);
+            r.rect_px(tx - 5, ty, 15, 6, OUT);
+            r.rect_px(tx - 4, ty + 1, 13, 4, if i % 2 == 0 { STEEL } else { STEEL_HI });
+        }
+    }
+    r.mark_tiles(61, 8, 14, 2, CellState::Occupied);
+    if render_pixels {
+        // The bench: a rifle in a vice, a lamp and parts all over
+        let (bx, by, bw) = (61 * 16, 8 * 16 - 2, 14 * 16);
+        r.tint_rect_px(bx + 2, by + 34, bw, 6, [16, 10, 8, 70]);
+        r.rect_px(bx, by, bw, 34, OUT);
+        r.rect_px(bx + 1, by + 1, bw - 2, 20, [168, 118, 70, 255]);
+        r.hline_px(bx + 1, bx + bw - 2, by + 1, [212, 162, 108, 255]);
+        for k in 0..5 {
+            r.hline_px(bx + 8 + k * 41, bx + 30 + k * 41, by + 8 + (k * 5) % 9, [142, 96, 54, 255]);
+        }
+        r.rect_px(bx + 1, by + 22, bw - 2, 11, [106, 68, 38, 255]);
+        for k in 0..4 {
+            r.rect_px(bx + 6 + k * 54, by + 23, 48, 8, [126, 82, 48, 255]);
+            r.rect_px(bx + 27 + k * 54, by + 26, 6, 2, GUN_TRIM);
+        }
+        r.tint_rect_px(bx + 54, by + 1, 80, 20, [255, 236, 170, 60]);
+        stamp(&mut r, bx + 70, by + 3, crate::village::gun_shop::wall_gun(0), true);
+        r.rect_px(bx + 84, by + 11, 14, 10, OUT);
+        r.rect_px(bx + 85, by + 12, 12, 8, [62, 98, 146, 255]);
+        r.rect_px(bx + 87, by + 8, 3, 6, STEEL_HI);
+        r.rect_px(bx + 93, by + 8, 3, 6, STEEL_HI);
+        gear(&mut r, bx + 14, by - 1, "Dry Gulch Peacekeeper");
+        for (i, dx) in [44, 50, 56, 140, 147, 153, 160, 168].into_iter().enumerate() {
+            r.rect_px(bx + dx, by + 6 + (i as isize * 5) % 11, 4, 3, if i % 2 == 0 { STEEL_HI } else { [232, 186, 74, 255] });
+        }
+        gear(&mut r, bx + 184, by - 1, "Deputy's Pistol");
+        r.rect_px(bx + 128, by - 14, 3, 18, OUT);
+        r.rect_px(bx + 112, by - 18, 22, 8, OUT);
+        r.rect_px(bx + 113, by - 17, 20, 5, [70, 126, 82, 255]);
+        r.rect_px(bx + 114, by - 12, 18, 2, [255, 244, 190, 255]);
+    }
+    bar_stool(&mut r, 67, 11, [70, 80, 52, 255]);
+    prep_island(&mut r, 62, 18, 8);
+    if render_pixels {
+        stamp(&mut r, 62 * 16 + 14, 18 * 16, crate::village::gun_shop::wall_gun(3), true);
+        stamp(&mut r, 62 * 16 + 70, 18 * 16 + 2, crate::village::gun_shop::wall_gun(7), true);
+    }
+    locker_bank(&mut r, 72, 18, 6, [92, 96, 102, 255]);
+    crate_barrel_stack(&mut r, 76, 13);
 
-    // N-Center: Main Display Counter & Trophy Hall
-    service_counter_h(&mut r, 29, 7, 21, [206, 198, 178, 255], [78, 92, 58, 255], pal.trim);
-    cash_register(&mut r, 39, 7);
-    ornate_rug(&mut r, 31, 14, 17, 7, [126, 54, 40, 255], pal.trim, [158, 72, 52, 255], [232, 214, 178, 255]);
-    crate_barrel_stack(&mut r, 27, 18);
-    potted_plant(&mut r, 50, 19, true);
+    // ── SW: the armoury ──
+    r.mark_tiles(2, 26, 18, 1, CellState::Occupied);
+    if render_pixels {
+        slat_wall(&mut r, 2 * 16, 24 * 16 + 1, 18 * 16, 46, [66, 72, 80, 255]);
+        let hung = ["Barrel Lid Shield", "Riot Shield", "Steel Helmet", "Quarry Plate Armour", "Nephilim Skull Helm", "Quarry Plate Armour", "Steel Helmet", "Riot Shield", "Barrel Lid Shield"];
+        for (i, name) in hung.into_iter().enumerate() {
+            gear(&mut r, 2 * 16 + 11 + i as isize * 30, 24 * 16 + 12, name);
+        }
+    }
+    let suits = [
+        ("Quarry Plate Armour", "Steel Helmet"),
+        ("Bulletproof Vest", "Quarry Hard Hat"),
+        ("Leather Duster", "Camo Trucker Cap"),
+        ("Orange Hunting Vest", ""),
+        ("Bulletproof Vest", "Steel Helmet"),
+        ("Quarry Plate Armour", "Nephilim Skull Helm"),
+        ("Orange Hunting Vest", "Camo Trucker Cap"),
+        ("Leather Duster", ""),
+    ];
+    for (i, (body, head)) in suits.into_iter().enumerate() {
+        armour_dummy(&mut r, 3 + (i as isize % 4) * 4, 31 + (i as isize / 4) * 12, body, head);
+    }
+    ornate_rug(&mut r, 5, 35, 11, 5, [120, 44, 36, 255], GUN_TRIM, [150, 62, 48, 255], [236, 214, 170, 255]);
+    gun_case(&mut r, 6, 46, &["Trail Knife", "Nephilim Skull Helm", "Camp Hatchet", "Steel Helmet"]);
 
-    // NE: Gunsmith Workshop
-    prep_island(&mut r, 58, 6, 11);
-    prep_island(&mut r, 58, 15, 11);
-    locker_bank(&mut r, 72, 4, 10, [92, 96, 102, 255]);
-    crate_barrel_stack(&mut r, 73, 18);
-
-    // SW: Safety & Trophy Lounge
-    fireplace_hearth(&mut r, 14, 24, 6);
-    ornate_rug(&mut r, 8, 30, 18, 11, [78, 92, 58, 255], pal.trim, [106, 122, 78, 255], [236, 224, 194, 255]);
-    sofa_h(&mut r, 13, 33, 8, [122, 78, 48, 255], [154, 102, 66, 255], [82, 50, 30, 255], [226, 124, 48, 255]);
-    armchair(&mut r, 6, 33, [78, 92, 58, 255], [108, 124, 82, 255], [52, 62, 38, 255]);
-    bookshelf(&mut r, 3, 41, 7);
-    park_bench(&mut r, 26, 40, 9);
-
-    // SE: Camping & Fishing Outfitter
-    grocery_aisle_rack(&mut r, 46, 30, 11, 31);
-    grocery_aisle_rack(&mut r, 62, 30, 11, 37);
-    banquet_table(&mut r, 48, 40, 12, 3, [122, 78, 44, 255], [226, 124, 48, 255], false);
-    crate_barrel_stack(&mut r, 69, 41);
-    potted_plant(&mut r, 75, 29, true);
+    // ── SE: the trophy den ──
+    fireplace_hearth(&mut r, 66, 24, 6);
+    for cx in [61 * 16 + 14, 64 * 16 + 4, 73 * 16 + 14, 76 * 16 + 10] {
+        deer_head(&mut r, cx, 24 * 16 + 1);
+    }
+    ornate_rug(&mut r, 63, 30, 12, 8, [78, 92, 58, 255], GUN_TRIM, [106, 122, 78, 255], [236, 224, 194, 255]);
+    if render_pixels {
+        hung_gun(&mut r, 68 * 16 - 8, 24 * 16 - 9, 5);
+    }
+    armchair(&mut r, 62, 31, [122, 62, 38, 255], [156, 88, 56, 255], [82, 40, 26, 255]);
+    armchair(&mut r, 74, 31, [122, 62, 38, 255], [156, 88, 56, 255], [82, 40, 26, 255]);
+    sofa_h(&mut r, 65, 38, 8, [122, 62, 38, 255], [156, 88, 56, 255], [82, 40, 26, 255], GUN_TRIM);
+    bookshelf(&mut r, 60, 45, 7);
+    banquet_table(&mut r, 69, 44, 8, 2, [122, 78, 44, 255], [226, 124, 48, 255], false);
+    potted_plant(&mut r, 76, 28, true);
     r
 }

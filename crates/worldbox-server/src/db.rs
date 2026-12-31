@@ -120,25 +120,47 @@ fn agent_seen_map() -> &'static std::sync::RwLock<HashMap<String, (DateTime<Utc>
 /// it's too late to be what they were after.
 const MENU_FRESH_SECS: i64 = 20;
 
-fn menus_shown() -> &'static std::sync::Mutex<HashMap<Uuid, DateTime<Utc>>> {
-    static SHOWN: std::sync::OnceLock<std::sync::Mutex<HashMap<Uuid, DateTime<Utc>>>> = std::sync::OnceLock::new();
+/// The boards an AI can put up on its player's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Board {
+    BarMenu,
+    GunShop,
+    Bank,
+    Casino,
+    Map,
+    Cars,
+    Grocer,
+    Cafe,
+    Auction,
+    Land,
+    Home,
+    Storage,
+    Pets,
+    Journal,
+    Friends,
+    Music,
+}
+
+fn menus_shown() -> &'static std::sync::Mutex<HashMap<(Uuid, Board), DateTime<Utc>>> {
+    static SHOWN: std::sync::OnceLock<std::sync::Mutex<HashMap<(Uuid, Board), DateTime<Utc>>>> = std::sync::OnceLock::new();
     SHOWN.get_or_init(Default::default)
 }
 
-/// Asks a character's player's page to put the bar's menu board up on their screen.
-pub fn show_menu(character_id: Uuid) {
+/// Asks a character's player's page to put the bar's menu, the gun shop's prices, the bank's board
+/// or the casinos' up on their screen.
+pub fn show_board(character_id: Uuid, board: Board) {
     let now = Utc::now();
     if let Ok(mut map) = menus_shown().lock() {
         map.retain(|_, at| (now - *at).num_seconds() < MENU_FRESH_SECS);
-        map.insert(character_id, now);
+        map.insert((character_id, board), now);
     }
     ring(character_id);
 }
 
 /// When that was last asked for (in milliseconds, so the page can tell one asking from the next);
 /// `None` once it's too long ago to matter.
-pub fn menu_asked(character_id: Uuid) -> Option<i64> {
-    let at = *menus_shown().lock().ok()?.get(&character_id)?;
+pub fn board_asked(character_id: Uuid, board: Board) -> Option<i64> {
+    let at = *menus_shown().lock().ok()?.get(&(character_id, board))?;
     ((Utc::now() - at).num_seconds() < MENU_FRESH_SECS).then(|| at.timestamp_millis())
 }
 
@@ -489,17 +511,49 @@ impl Store {
         }
     }
 
+    /// Writes down that a character has gone to another world (`rec.world_id`), with their record as
+    /// it is there. (`upsert_character` knows a character by who plays it in which world, so it
+    /// can't be used for this.)
+    pub async fn move_character(&self, rec: CharacterRecord) -> Result<(), String> {
+        match self {
+            Self::Postgres(pool) => sqlx::query(
+                "UPDATE public.characters SET world_id = $2, unit_id = $3, home_x = $4, home_y = $5, appearance = $6, updated_at = NOW() WHERE id = $1",
+            )
+            .bind(rec.id)
+            .bind(&rec.world_id)
+            .bind(rec.unit_id)
+            .bind(rec.home_x)
+            .bind(rec.home_y)
+            .bind(&rec.appearance)
+            .execute(pool)
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("DB error moving character: {}", e)),
+            Self::Memory(mem) => {
+                mem.write().await.characters.insert(rec.id, rec);
+                Ok(())
+            }
+        }
+    }
+
     pub async fn list_characters_in_world(
         &self,
         world_id: &str,
+    ) -> Result<Vec<CharacterRecord>, String> {
+        self.list_characters_in_worlds(&[world_id.to_string()]).await
+    }
+
+    pub async fn list_characters_in_worlds(
+        &self,
+        world_ids: &[String],
     ) -> Result<Vec<CharacterRecord>, String> {
         match self {
             Self::Postgres(pool) => {
                 let rows = sqlx::query(
                     "SELECT id, user_id, world_id, unit_id, name, race, appearance, bio, personality, home_x, home_y, created_at \
-                     FROM public.characters WHERE world_id = $1 ORDER BY created_at ASC",
+                     FROM public.characters WHERE world_id = ANY($1) ORDER BY created_at ASC",
                 )
-                .bind(world_id)
+                .bind(world_ids)
                 .fetch_all(pool)
                 .await
                 .map_err(|e| format!("DB error listing characters: {}", e))?;
@@ -526,7 +580,7 @@ impl Store {
                 .await
                 .characters
                 .values()
-                .filter(|c| c.world_id == world_id)
+                .filter(|c| world_ids.contains(&c.world_id))
                 .cloned()
                 .collect()),
         }

@@ -1,4 +1,4 @@
-//! The Classic Village's townsfolk: fifteen people who live in the town, each in a place of
+//! The Classic Village's townsfolk: twenty-one people who live in the town, each in a place of
 //! their own (the bar, the gun shop, the bank, the school, a house...), with a look of their own and a
 //! handful of things they like to say.
 //!
@@ -46,7 +46,7 @@ pub struct Resident {
     pub to: &'static [(&'static str, &'static str)],
 }
 
-pub const RESIDENTS: [Resident; 15] = [
+pub const RESIDENTS: [Resident; 21] = [
     Resident {
         name: "Rhonda",
         home: "Elementary School",
@@ -301,8 +301,8 @@ pub const RESIDENTS: [Resident; 15] = [
     Resident {
         name: "Robert",
         home: "Old Trailer",
-        bio: "Lives in the Old Trailer with his son Buck. Hurt his back in the lumber industry and lives on welfare now. A drunk.",
-        personality: "Gruff, tired and bitter about his back and the mill. Spends the day in his trailer with a beer. Says no to rehab every time Pastor Pete asks, but loves his boy.",
+        bio: "Lives in the Old Trailer with his son Buck. Hurt his back in the lumber industry and lives on welfare now. A drunk, and most of the town thinks he's a kook: he swears giants are climbing out of the ground at Dry Gulch.",
+        personality: "Gruff, tired and bitter about his back and the mill. Spends the day in his trailer with a beer. Says no to rehab every time Pastor Pete asks, but loves his boy. Dead certain about the Nephilim, and tired of being laughed at.",
         wakes: "11:00",
         sleeps: "02:30",
         lines: &[
@@ -312,6 +312,8 @@ pub const RESIDENTS: [Resident; 15] = [
             "Don Lurve's money was built on my back. Literally.",
             "Check comes Tuesday. Tuesday's a good day.",
             "I ain't drunk. I'm resting my eyes standing up.",
+            "Laugh all you want. I know what I saw come up out of Dry Gulch.",
+            "You feel that? The ground. That was one of them.",
         ],
         to: &[
             ("Pastor Pete", "Not today, Pastor. Maybe tomorrow."),
@@ -369,14 +371,14 @@ pub const RESIDENTS: [Resident; 15] = [
     Resident {
         name: "Banker Bill",
         home: "Pioneer Bank",
-        bio: "Runs the Pioneer Bank, as his father and grandfather did. Knows every account in town to the penny and has never once approved a loan on the first ask.",
+        bio: "Runs the Pioneer Bank, as his father and grandfather did. Knows every account in town to the penny and reads every loan paper twice before he signs it.",
         personality: "Buttoned-up, polite and very careful with money, other people's most of all. Dry humor, loves a good interest rate, and gets nervous when anyone says 'risk'.",
         wakes: "06:30",
         sleeps: "21:30",
         lines: &[
             "Interest compounds, friend. So does regret.",
             "The vault's locked. I checked. Then I checked again.",
-            "A penny saved is a penny I can lend back to you at four percent.",
+            "A penny saved is a penny I can lend back to you at five percent.",
             "Pioneer Bank: trusted since 1889. Mostly.",
             "No, we don't do 'crypto'. We do coins. Real ones. In the vault.",
             "I balanced the books twice this morning. They were already balanced.",
@@ -388,6 +390,127 @@ pub const RESIDENTS: [Resident; 15] = [
             ("Pretentious Pete", "Pete, an overdraft is not a lifestyle."),
             ("Robert", "Robert, a coffee can is not a savings account."),
             ("Dave", "Dave, I can't take a car with no engine as collateral."),
+        ],
+    },
+    Resident {
+        name: "Grocer Gwen",
+        home: "General Store",
+        bio: "Keeps the General Store, and the only decent tomatoes in town. Up before the baker. Remembers what everybody bought last week, and has thoughts about it.",
+        personality: "Brisk, kind and nosy. Calls everyone love. Judges people by their shopping, out loud, and always slips a little extra in the bag.",
+        wakes: "06:30",
+        sleeps: "21:30",
+        lines: &[
+            "Fresh in this morning! Well. Fresh in this week.",
+            "You can squeeze it or you can buy it. Not one and then the other.",
+            "Somebody's been at the grapes again.",
+            "That ham's been hanging there since spring, and it's only getting better.",
+            "I don't gossip. I just listen very carefully.",
+            "Mind the wet floor, love.",
+        ],
+        to: &[
+            (VISITOR, "Hello, love! You look like you haven't eaten a vegetable in a week."),
+            (VISITOR, "Pie's nine coins, and I won't hear a word against it."),
+        ],
+    },
+    Resident {
+        name: "Auctioneer Abe",
+        home: "Auction House",
+        bio: "Runs the Auction House, and talks faster than most people think. Once sold a man his own hat. The house keeps fifteen percent, and Abe keeps the gavel.",
+        personality: "Rapid, theatrical and scrupulously fair. Treats a rusty spoon like the crown jewels. Can spot a raised eyebrow at the back of a dark room.",
+        wakes: "07:00",
+        sleeps: "23:00",
+        lines: &[
+            "Do I hear ten? Ten! Do I hear eleven?",
+            "Going once, going twice... no? Shame. Lovely piece.",
+            "Fifteen percent to the house, and worth every coin.",
+            "If you scratch your nose in here, you've bought a wardrobe.",
+            "Everything's worth something to somebody. That's the whole business.",
+            "I sold a man his own hat once. He was delighted with it.",
+        ],
+        to: &[
+            (VISITOR, "Step up, step up! Buying or selling today?"),
+            (VISITOR, "Got something in the attic? I'll find it a good home, for fifteen percent."),
+        ],
+    },
+    Resident {
+        name: "Foreman Walt",
+        home: "Construction Company",
+        bio: "Built half the town, and will tell you which half. Sells open land and puts houses on it, all for gems, and has never once been late, by his own clock.",
+        personality: "Gruff, proud and exact. Measures everything twice, including the customers. Can't walk past a crooked shelf, and gets misty-eyed about a good dovetail joint.",
+        wakes: "06:00",
+        sleeps: "21:00",
+        lines: &[
+            "Measure twice, cut once. Then measure again, because the first two were wrong.",
+            "They're not making any more land. I checked.",
+            "That wall's out by a quarter inch. It's been bothering me since spring.",
+            "I built the Auction House. Abe paid me in installments, very quickly.",
+            "A house is just a lot of small jobs standing next to each other.",
+            "No, I won't build in the forest. I like my crew the number they are.",
+        ],
+        to: &[
+            (VISITOR, "Looking for a bit of land? I've got lots. That's a joke. I've got lots of lots."),
+            (VISITOR, "Gems for the ground, coins for the house. A minute to build. Hard hats are by the door."),
+        ],
+    },
+    Resident {
+        name: "Locker Lou",
+        home: "Stowaway Storage",
+        bio: "Minds the sixty lockers at Stowaway Storage, and knows which key's which by the jingle. Rents by the month. If the rent stops, Abe gets the lot.",
+        personality: "Cheerful, nosy and unbudgeable about rent. Never asks what's in a locker, but does guess out loud. Doesn't talk about number 12.",
+        wakes: "06:30",
+        sleeps: "22:00",
+        lines: &[
+            "People don't have too much stuff. They have too few lockers.",
+            "Number 12's been humming again. I've written it down.",
+            "I don't ask what's in there. I just notice if it's ticking.",
+            "Rent's due every thirty days. I've got a very loud calendar.",
+            "Somebody's paid ten months ahead for a locker with one spoon in it.",
+            "When a locker goes to Abe, I wave. It's only polite.",
+        ],
+        to: &[
+            (VISITOR, "Need somewhere to put all that? Small, medium or large, by the month."),
+            (VISITOR, "Keys are on the wall, prices are on the board, and number 12's not for rent."),
+        ],
+    },
+    Resident {
+        name: "Critter Kit",
+        home: "The Muddy Paw",
+        bio: "Runs The Muddy Paw, and finds homes for anything with legs, and one thing without. Takes gems, since the coins kept getting eaten by the goat.",
+        personality: "Gentle, scruffy and covered in hair, mostly not their own. Talks to animals first and people second. Can tell in one look who's going home with whom.",
+        wakes: "06:00",
+        sleeps: "21:30",
+        lines: &[
+            "Everybody's somebody's favourite. Even the slug. Especially the slug.",
+            "The raccoon's let itself out again. It left a note.",
+            "I don't sell animals. I introduce people, and gems change hands.",
+            "Whoever's been teaching the owl to say 'closed', stop it.",
+            "The dragonling sneezed on the hay. We don't have that hay any more.",
+            "If the goat's eaten your receipt, that counts as a receipt.",
+        ],
+        to: &[
+            (VISITOR, "Mind the tail. And that one. Come in, somebody here's been waiting for you."),
+            (VISITOR, "Prices are on the board, in gems. Don't make eye contact with the cat unless you mean it."),
+        ],
+    },
+    Resident {
+        name: "Nurse Jojo",
+        home: "Mercy Hospital",
+        bio: "Runs Mercy Hospital on the highway: nurse, front desk, cook and mop. The doctor's been on the way since spring. Patches up anybody, and tells them exactly what they did wrong.",
+        personality: "Sassy, quick and impossible to shock. Calls everybody sugar and means about half of it. Rolls both eyes at whining, and fusses over people when they're not looking.",
+        wakes: "06:00",
+        sleeps: "22:30",
+        lines: &[
+            "I've got two hands, one mop and no doctor. Form a line.",
+            "If one more person tells me what the internet said, I'm admitting the internet.",
+            "That bell's for emergencies. Boredom is not an emergency.",
+            "I don't have a bedside manner. I have a bedside STARE.",
+            "Somebody's been racing the wheelchairs again. I won, by the way.",
+            "The jelly's lime. It's always lime. Take it up with the jelly.",
+        ],
+        to: &[
+            (VISITOR, "Well, look what limped in. Sign here, sugar, and don't bleed on my floor."),
+            (VISITOR, "What is it this time? And don't say 'nothing', I've got eyes."),
+            (VISITOR, "Check-ups are free. My opinion's free too, and you're getting both."),
         ],
     },
 ];
@@ -466,16 +589,38 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// What keeps a resident who has a shop to mind behind its counter.
+fn minder(idx: usize) -> Option<fn(&mut crate::world::Unit)> {
+    Some(match RESIDENTS[idx].name {
+        super::bar::KEEPER => super::bar::mind_the_bar,
+        super::gun_shop::KEEPER => super::gun_shop::mind_the_shop,
+        super::bank::KEEPER => super::bank::mind_the_bank,
+        super::car_lot::KEEPER => super::car_lot::mind_the_lot,
+        super::grocer::KEEPER => super::grocer::mind_the_store,
+        super::cafe::KEEPER => super::cafe::mind_the_cafe,
+        super::auction::KEEPER => super::auction::mind_the_house,
+        super::land::KEEPER => super::land::mind_the_office,
+        super::storage::KEEPER => super::storage::mind_the_lockers,
+        super::pets::KEEPER => super::pets::mind_the_animals,
+        super::hospital::KEEPER => super::hospital::mind_the_desk,
+        _ => return None,
+    })
+}
+
+/// Whether a resident has a counter to stay behind.
+pub fn minds_a_shop(idx: usize) -> bool {
+    minder(idx).is_some()
+}
+
 /// Keeps a resident inside their place, whatever their routine says: anywhere else (outside, or
 /// in some other building), they're put straight back in. Returns the place's door (the tile
 /// their routine aims them at), or `None` if this world doesn't have their place.
 pub fn steer(world: &mut World, unit_id: u32, idx: usize) -> Option<(usize, usize)> {
     let (hx, hy) = home_building(world, idx)?;
     keep_inside(world, unit_id, hx, hy);
-    if RESIDENTS[idx].name == super::bar::KEEPER {
-        if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
-            super::bar::mind_the_bar(u);
-        }
+    let Some(mind) = minder(idx) else { return Some((hx, hy)) };
+    if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
+        mind(u);
     }
     Some((hx, hy))
 }
@@ -612,22 +757,29 @@ pub fn town_talk(world: &mut World, sched: &AgentScheduler, talk: &mut TownTalk)
         (r.lines[n % r.lines.len()], None)
     };
     talk.last_speaker = Some(ri);
+    if let Some(uj) = to.as_ref().and_then(|n| world.units.iter().position(|u| u.name == *n)) {
+        super::wander::go_over_to(world, ui, uj);
+        // (Whoever knows them picks something up about them by it.)
+        if world.units[uj].inside_home == place {
+            super::journal::learn(&mut world.units[uj], r.name);
+        }
+    }
     world.push_chat_message(ui, to.as_deref(), text).ok()
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::agent::{validate_and_normalize_routine, MAX_SAY_LENGTH};
     use crate::world::{CellState, Race, WorldGenConfig};
 
-    fn town() -> World {
+    pub(in crate::village) fn town() -> World {
         World::generate_empty_with_config(7, &WorldGenConfig::classic())
     }
 
     /// Registers every resident with a scheduler, with their day, and moves them in, as the
     /// server does. Returns the scheduler and their unit ids, in `RESIDENTS` order.
-    fn move_everyone_in(world: &mut World) -> (AgentScheduler, Vec<u32>) {
+    pub(in crate::village) fn move_everyone_in(world: &mut World) -> (AgentScheduler, Vec<u32>) {
         let mut sched = AgentScheduler::new();
         let mut ids = Vec::new();
         for (i, r) in RESIDENTS.iter().enumerate() {
@@ -715,8 +867,40 @@ mod tests {
             ("Robert", "Old Trailer"),
             ("Pastor Pete", "Community Church"),
             ("Banker Bill", "Pioneer Bank"),
+            ("Grocer Gwen", "General Store"),
+            ("Auctioneer Abe", "Auction House"),
+            ("Foreman Walt", "Construction Company"),
+            ("Locker Lou", "Stowaway Storage"),
+            ("Critter Kit", "The Muddy Paw"),
+            ("Nurse Jojo", "Mercy Hospital"),
         ] {
             assert_eq!(in_place(place), [name]);
+        }
+    }
+
+    #[test]
+    fn nobody_is_left_standing_in_the_furniture() {
+        // Wherever a save left them, everyone is on open floor a moment later, with a way to the door.
+        let mut world = town();
+        let (_sched, ids) = move_everyone_in(&mut world);
+        for (x, y) in [(0.5, 0.445), (0.1, 0.1), (0.85, 0.3), (0.3, 0.6)] {
+            for &uid in &ids {
+                let u = world.units.iter_mut().find(|u| u.id == uid).unwrap();
+                (u.home_room_x, u.home_room_y) = (x, y);
+                (u.home_target_x, u.home_target_y) = (x, y);
+            }
+            world.tick();
+            for (i, &uid) in ids.iter().enumerate() {
+                let u = world.units.iter().find(|u| u.id == uid).unwrap();
+                if ["Larry", "Hillbilly Harry", "Banker Bill", "Grocer Gwen", "Lovely Linda", "Auctioneer Abe", "Foreman Walt", "Locker Lou", "Critter Kit", "Nurse Jojo"].contains(&RESIDENTS[i].name) {
+                    continue; // They have a counter to stand behind.
+                }
+                let (hx, hy) = home_building(&world, i).unwrap();
+                let room = world.interior_plane(hx, hy).unwrap();
+                assert!(room.is_ground_norm(u.home_room_x, u.home_room_y), "{} is in the furniture", RESIDENTS[i].name);
+                let open = room.nearest_walkable_norm(u.home_room_x, u.home_room_y).unwrap();
+                assert!((open.0 - u.home_room_x).hypot(open.1 - u.home_room_y) < 0.03, "{} is walled in", RESIDENTS[i].name);
+            }
         }
     }
 

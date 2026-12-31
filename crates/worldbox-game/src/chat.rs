@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use worldbox_core::{World, WorldGenConfig, WorldLayout, WORLD_H, WORLD_W};
+use worldbox_core::{ChatMessage, Unit, World, WorldGenConfig, WorldLayout, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::{SandboxRes, WorldTheme};
@@ -20,6 +20,11 @@ export function wb_open_world_creator() {
     window.__wbOpenWorldCreator();
   }
 }
+export function wb_world_chat(messages) {
+  if (typeof window === 'undefined') return;
+  window.__wbWorldChat = messages;
+  if (typeof window.__wbWorldChatNew === 'function') window.__wbWorldChatNew();
+}
 export function wb_pop_pinch_zoom() {
   if (typeof window === 'undefined' || !Array.isArray(window.__wbPinchQueue) || window.__wbPinchQueue.length === 0) {
     return "";
@@ -30,6 +35,8 @@ export function wb_pop_pinch_zoom() {
 extern "C" {
     fn wb_pop_world_theme() -> String;
     pub fn wb_open_world_creator();
+    /// Gives the page what's in the World Chat (JSON).
+    pub fn wb_world_chat(messages: &str);
     pub fn wb_pop_pinch_zoom() -> String;
 }
 
@@ -40,6 +47,8 @@ fn wb_pop_world_theme() -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_world_creator() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_world_chat(_messages: &str) {}
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_pop_pinch_zoom() -> String {
@@ -146,8 +155,8 @@ pub struct ActiveBubble {
     pub speaker_id: u32,
     pub speaker: String,
     pub text: String,
-    #[allow(dead_code)]
-    pub remaining: f32,
+    /// Whether it's a conversation of whoever's being played.
+    pub own: bool,
 }
 
 #[derive(Resource)]
@@ -210,36 +219,58 @@ pub fn spawn_floating_bubble(mut commands: Commands) {
         });
 }
 
+/// How long a speech bubble stays up (8 seconds at 1x), and how long it gets, at the least, before
+/// whoever's answered it has theirs.
+const BUBBLE_TICKS: u64 = 160;
+const FIRST_SAY: u64 = 70;
+
+/// Whether something that's been said is one end of a conversation of somebody's.
+fn concerns(m: &ChatMessage, who: Option<&Unit>) -> bool {
+    who.is_some_and(|u| m.speaker_id == u.id || m.target_name.eq_ignore_ascii_case(&u.name))
+}
+
+/// Which of what's been said is over somebody's head just now. Things said one straight after the
+/// other take turns, so a question and its answer can both be read. What `played` says and is told
+/// comes before anything that's said by other people, and with a room on the screen only what's
+/// said in it counts.
+fn on_show<'a>(world: &'a World, played: Option<&Unit>, room: Option<(usize, usize)>) -> Option<&'a ChatMessage> {
+    let now = world.tick_count;
+    let showing = |wanted: &dyn Fn(&ChatMessage) -> bool| {
+        let heard = |m: &ChatMessage| room.is_none() || world.units.iter().any(|u| u.id == m.speaker_id && u.inside_home == room);
+        let (mut free, mut up) = (0, None);
+        for m in world.chat_messages.iter().filter(|m| wanted(m) && heard(m)) {
+            let from = m.created_tick.max(free);
+            if from > now {
+                break;
+            }
+            free = from + FIRST_SAY;
+            up = (now < from + BUBBLE_TICKS).then_some(m);
+        }
+        up
+    };
+    showing(&|m| concerns(m, played)).or_else(|| showing(&|_| true))
+}
+
 /// Syncs the floating speech bubble and chat cache deterministically from the authoritative
 /// cloud-persisted `sandbox.world.chat_messages` (100% AI-agent driven, consistent across reloads).
+/// With the chat folded away, only the conversations of whoever's being played are shown.
 pub fn drive_civilian_chat(
     _time: Res<Time>,
     sandbox: Res<SandboxRes>,
     mut chat: ResMut<ChatRes>,
 ) {
     let world = &sandbox.world;
-    // Keep floating speech bubble deterministically visible for 160 ticks (~8s at 1x) after created_tick
-    // so reloading the browser shows the exact same speech bubble state.
-    if let Some(last) = world.chat_messages.last() {
-        let age_ticks = world.tick_count.saturating_sub(last.created_tick);
-        if age_ticks < 160 {
-            let label = if last.target_name.is_empty() {
-                last.speaker_name.clone()
-            } else {
-                format!("{} -> {}", last.speaker_name, last.target_name)
-            };
-            chat.active_bubble = Some(ActiveBubble {
-                speaker_id: last.speaker_id,
-                speaker: label,
-                text: last.text.clone(),
-                remaining: (160 - age_ticks) as f32 / 20.0,
-            });
-        } else {
-            chat.active_bubble = None;
+    let played = sandbox.strangers.played(world);
+    let room = crate::buildings::active_expanded_home(&sandbox);
+    chat.active_bubble = on_show(world, played, room).filter(|m| sandbox.show_chat || concerns(m, played)).map(|m| {
+        let speaker = sandbox.strangers.name(&m.speaker_name);
+        ActiveBubble {
+            speaker_id: m.speaker_id,
+            speaker: if m.target_name.is_empty() { speaker.to_string() } else { format!("{speaker} -> {}", sandbox.strangers.name(&m.target_name)) },
+            text: m.text.clone(),
+            own: concerns(m, played),
         }
-    } else {
-        chat.active_bubble = None;
-    }
+    });
 }
 
 /// Projects the active speaking civilian's world position into viewport coordinates
@@ -249,18 +280,13 @@ pub fn position_floating_bubble(
     chat: Res<ChatRes>,
     windows: Query<&Window>,
     camera_q: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
-    mut node_q: Query<(&mut Node, &mut Visibility), With<FloatingBubbleNode>>,
+    mut node_q: Query<(&mut Node, &mut Visibility, &ComputedNode), With<FloatingBubbleNode>>,
     mut text_q: Query<&mut Text, With<FloatingBubbleText>>,
 ) {
-    let (Ok((mut node, mut vis)), Ok(mut text)) = (node_q.get_single_mut(), text_q.get_single_mut())
+    let (Ok((mut node, mut vis, drawn)), Ok(mut text)) = (node_q.get_single_mut(), text_q.get_single_mut())
     else {
         return;
     };
-
-    if !sandbox.show_chat {
-        *vis = Visibility::Hidden;
-        return;
-    }
 
     let Some(bubble) = &chat.active_bubble else {
         *vis = Visibility::Hidden;
@@ -313,12 +339,17 @@ pub fn position_floating_bubble(
         )
     };
 
-    let Ok(vp) = camera.world_to_viewport(cam_tf, Vec3::new(world_anchor.x, world_anchor.y, 0.0))
+    let Ok(mut vp) = camera.world_to_viewport(cam_tf, Vec3::new(world_anchor.x, world_anchor.y, 0.0))
     else {
         *vis = Visibility::Hidden;
         return;
     };
 
+    // (Whoever's being played hears what's said to them, though whoever says it's off the edge.)
+    if bubble.own {
+        vp.x = vp.x.clamp(10.0, (window.width() - 10.0).max(10.0));
+        vp.y = vp.y.clamp(64.0, (window.height() - 120.0).max(64.0));
+    }
     // Hide if outside safe map viewport bounds
     if vp.x < 10.0
         || vp.x > window.width() - 10.0
@@ -330,17 +361,22 @@ pub fn position_floating_bubble(
     }
 
     **text = format!("* {}: \"{}\"", bubble.speaker, bubble.text);
-    let top_px = (vp.y - 44.0).clamp(62.0, (window.height() - 165.0).max(62.0));
-    let min_left = if sandbox.show_chat && top_px < 310.0 {
-        360.0
+    // Above their name, however many lines it runs to, so it never hides whoever's talking.
+    let tall = drawn.size().y * drawn.inverse_scale_factor();
+    let top_px = (vp.y - 42.0 - tall).clamp(62.0, (window.height() - 165.0).max(62.0));
+    // (Clear of the page's chat window, in the corner. On a phone that's the whole width.)
+    let min_left = if sandbox.show_chat && window.width() >= 640.0 && top_px < 510.0 {
+        424.0
     } else {
         12.0
     };
     let inspector_open = sandbox.show_inspector
         && (sandbox.selected_unit.is_some()
+            || sandbox.selected_home.is_some()
             || sandbox.selected_kingdom.is_some()
             || sandbox.selected_tile.is_some());
-    let right_margin = if inspector_open && top_px < 460.0 {
+    // (On a phone the inspector's along the bottom.)
+    let right_margin = if inspector_open && top_px < 460.0 && window.width() >= 640.0 {
         565.0
     } else {
         270.0
@@ -349,4 +385,42 @@ pub fn position_floating_bubble(
     node.left = Val::Px((vp.x - 90.0).clamp(min_left, max_left));
     node.top = Val::Px(top_px);
     *vis = Visibility::Visible;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_and_its_answer_both_get_read() {
+        let mut w = World::generate_for_world_id("norcal-town", 1);
+        w.chat_messages.clear();
+        let ids: Vec<u32> = (0..3).map(|i| w.spawn_unit(worldbox_core::Race::Human, 120.0 + i as f32, 60.0, Default::default()).unwrap()).collect();
+        for (id, name) in ids.iter().zip(["Ann", "Lou", "Alex"]) {
+            let u = w.units.iter_mut().find(|u| u.id == *id).unwrap();
+            (u.name, u.own_mind, u.inside_home) = (name.into(), name == "Ann", Some(if name == "Alex" { (9, 9) } else { (5, 5) }));
+        }
+        let at = |w: &World, i: usize| w.units.iter().position(|u| u.id == ids[i]).unwrap();
+        w.tick_count = 1000;
+        let (ann, lou, alex) = (at(&w, 0), at(&w, 1), at(&w, 2));
+        w.push_chat_message(ann, Some("Lou"), "Hello?").unwrap();
+        w.push_chat_message(lou, Some("Ann"), "Hello!").unwrap();
+        w.tick_count = 1030;
+        // (Somebody across town doesn't talk over them.)
+        w.push_chat_message(alex, None, "Sorry, I was on mute.").unwrap();
+        let me = w.units[ann].clone();
+        let up = |w: &mut World, tick: u64, me: Option<&Unit>, room| {
+            w.tick_count = tick;
+            on_show(w, me, room).map(|m| m.text.clone()).unwrap_or_default()
+        };
+        for room in [None, Some((5, 5))] {
+            assert_eq!(up(&mut w, 1030, Some(&me), room), "Hello?");
+            assert_eq!(up(&mut w, 1071, Some(&me), room), "Hello!");
+            assert_eq!(up(&mut w, 1229, Some(&me), room), "Hello!");
+        }
+        assert_eq!(up(&mut w, 1231, Some(&me), Some((5, 5))), "");
+        // With nobody being played, everybody has their turn.
+        assert_eq!(up(&mut w, 1141, None, None), "Sorry, I was on mute.");
+        assert_eq!(up(&mut w, 1141, None, Some((5, 5))), "Hello!");
+    }
 }

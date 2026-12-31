@@ -43,9 +43,10 @@
           worldId = cleanSlug(seg);
         }
       }
-      // Keep ?api= (a local or other game server) through the redirect.
-      const api = new URLSearchParams(window.location.search).get("api");
-      const apiQs = api ? `api=${encodeURIComponent(api)}` : "";
+      // Keep ?api= (a local or other game server) or ?standalone (none at all) through the redirect.
+      const asked = new URLSearchParams(window.location.search);
+      const api = asked.get("api");
+      const apiQs = api ? `api=${encodeURIComponent(api)}` : asked.has("standalone") ? "standalone" : "";
       if (worldId) {
         window.location.replace(`${basePrefix}?world=${encodeURIComponent(worldId)}${apiQs ? "&" + apiQs : ""}`);
       } else {

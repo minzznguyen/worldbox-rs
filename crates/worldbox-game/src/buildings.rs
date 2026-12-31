@@ -4,16 +4,17 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use worldbox_core::village::{casino_town, coast, logging_town, ski_resort, summer_camp};
+use worldbox_core::village::solid::{self, Stand};
+use worldbox_core::village::{casino_town, coast, ghost_town, logging_town, ski_resort, summer_camp};
 use worldbox_core::{BuildingKind, WORLD_H, WORLD_W};
 
-use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
+use crate::render::{depth, NAME_LIFT, THIN, WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::SandboxRes;
 
 /// Does whoever put a building up have a scene of their own, with its own lights and smoke? Such
 /// buildings stand among the things in it, so they are sorted with them.
 pub fn has_a_scene(creator: &str) -> bool {
-    [logging_town::COMPANY, casino_town::OWNER, ski_resort::COMPANY, coast::KEEPERS, summer_camp::CAMP_NAME].contains(&creator)
+    [logging_town::COMPANY, ghost_town::TOWNSFOLK, casino_town::OWNER, ski_resort::COMPANY, coast::KEEPERS, summer_camp::CAMP_NAME].contains(&creator)
 }
 
 #[derive(Resource)]
@@ -92,15 +93,9 @@ pub fn building_world_center(gx: usize, gy: usize, kind: BuildingKind) -> Vec2 {
 /// True when the roof of the enterable home at `(hx, hy)` should render cutaway-open.
 #[inline]
 pub fn is_home_open(sandbox: &SandboxRes, hx: usize, hy: usize) -> bool {
-    if sandbox.peek_all_homes || sandbox.selected_home == Some((hx, hy)) {
-        return true;
-    }
-    if let Some(uid) = sandbox.selected_unit {
-        if let Some(u) = sandbox.world.units.iter().find(|u| u.id == uid) {
-            return u.inside_home == Some((hx, hy));
-        }
-    }
-    false
+    // (Not just for having somebody picked who's in there: once their building's been left on
+    // screen, it's its outside that's looked at.)
+    sandbox.peek_all_homes || sandbox.selected_home == Some((hx, hy))
 }
 
 /// Maps normalized room coordinates `(room_x, room_y)` into world space inside an open cutaway home.
@@ -126,12 +121,7 @@ pub fn custom_structure_world_bounds(
     cs: &worldbox_core::CustomStructure,
     is_open: bool,
 ) -> (Vec2, Vec2) {
-    let base_dim = match cs.footprint {
-        1 => 18.0,
-        2 => 34.0,
-        3 => 54.0,
-        _ => 72.0,
-    };
+    let base_dim = worldbox_core::village::solid::picture_size(cs.footprint).0 * 10.0;
     let base = tile_to_world_pos(cs.x as f32 + 0.5, cs.y as f32 + 0.5);
     let center = base + Vec2::new(0.0, base_dim * 0.28);
     let dim = if is_open { base_dim * 1.28 } else { base_dim };
@@ -145,6 +135,36 @@ pub const INTERIOR_ROOM_H: f32 = 500.0;
 pub const INTERIOR_SQUARE_DIM: f32 = 520.0;
 pub const INTERIOR_BACKDROP_Z: f32 = 18.0;
 pub const INTERIOR_ROOM_Z: f32 = 19.0;
+/// The glow of a fire or a sign, which falls on whatever's in the room.
+pub const INTERIOR_LIGHT_Z: f32 = 21.65;
+
+/// How far forward something in the room that's open is drawn, by how far down the room (of its 50
+/// rows) it stands: what's nearer is in front, as it is out of doors (`render::depth`). Anybody in a
+/// row is behind all that stands from the next row on.
+pub fn room_depth(row: f32) -> f32 {
+    21.0 + (row.floor() + 0.1 + row.fract() * 0.5) / 50.0 * 0.6
+}
+
+/// The padlock by the name of a house, shown while the house at this tile is locked.
+#[derive(Component)]
+pub struct Padlock((usize, usize));
+
+fn padlock(parent: &mut ChildBuilder, at: (usize, usize), where_: Vec3) {
+    let dark = Color::srgb(0.09, 0.08, 0.07);
+    parent.spawn((Padlock(at), Transform::from_translation(where_), Visibility::Hidden)).with_children(|p| {
+        for (k, (y, w, h, col)) in [(2.0, 5.2, 5.6, dark), (2.0, 3.8, 4.2, Color::srgb(0.78, 0.81, 0.86)), (1.6, 1.8, 3.0, dark), (-1.6, 7.6, 6.0, dark), (-1.6, 6.2, 4.6, Color::srgb(0.95, 0.74, 0.22)), (-1.7, 1.2, 2.2, dark)].into_iter().enumerate() {
+            p.spawn((Sprite { color: col, custom_size: Some(Vec2::new(w, h)), ..default() }, Transform::from_xyz(0.0, y, 0.001 * k as f32)));
+        }
+    });
+}
+
+/// Shows the padlocks of the houses that are locked just now.
+pub fn show_padlocks(sandbox: Res<SandboxRes>, mut locks: Query<(&Padlock, &mut Visibility)>) {
+    for (lock, mut seen) in &mut locks {
+        let shut = worldbox_core::village::land::house_at(&sandbox.world, lock.0).is_some_and(|h| h.locked);
+        seen.set_if_neq(if shut { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
 
 /// Returns `Some((hx, hy))` when the user is currently viewing a building in full-map Expanded Interior Mode.
 #[inline]
@@ -165,7 +185,7 @@ pub fn active_expanded_home(sandbox: &SandboxRes) -> Option<(usize, usize)> {
 pub fn expanded_room_size(world: &worldbox_core::World, hx: usize, hy: usize) -> Vec2 {
     if let Some(cs) = world.custom_house_at(hx, hy) {
         if cs.has_detailed_rooms()
-            && worldbox_core::village_interior_plane(&cs.name).is_some()
+            && worldbox_core::village_interior_plane(cs.rooms()).is_some()
         {
             return Vec2::new(INTERIOR_ROOM_W, INTERIOR_ROOM_H);
         }
@@ -963,12 +983,7 @@ pub fn sync_building_sprites(
         } else {
             building_world_size(kind)
         };
-        let y_sort = gy as f32 / WORLD_H as f32;
-        let z = if open {
-            1.85 + y_sort * 0.10
-        } else {
-            1.25 + y_sort * 0.45
-        };
+        let z = if open { 1.85 + gy as f32 / WORLD_H as f32 * 0.10 } else { depth(gy as f32 + 0.4) };
         let img = sprite_for_building(&bank, kind, occupied, open);
         let show_heart = kind.is_enterable() && occupied && !open;
 
@@ -982,7 +997,7 @@ pub fn sync_building_sprites(
                 sp.custom_size = Some(size);
             }
             if let Ok(mut tf) = tf_q.get_mut(vis.badge_sprite) {
-                tf.translation = Vec3::new(center.x, center.y + size.y * 0.52 + bob, z + 0.05);
+                tf.translation = Vec3::new(center.x, center.y + size.y * 0.52 + bob, z + 0.0005);
             }
             if let Ok(mut v) = vis_q.get_mut(vis.badge_sprite) {
                 *v = if show_heart {
@@ -1009,7 +1024,7 @@ pub fn sync_building_sprites(
                         custom_size: Some(Vec2::new(7.5, 7.0)),
                         ..default()
                     },
-                    Transform::from_xyz(center.x, center.y + size.y * 0.52 + bob, z + 0.05),
+                    Transform::from_xyz(center.x, center.y + size.y * 0.52 + bob, z + 0.0005),
                     if show_heart {
                         Visibility::Visible
                     } else {
@@ -1027,6 +1042,11 @@ pub fn sync_building_sprites(
             );
         }
     }
+}
+
+/// How far forward a building's drawn: it stands on its own front step.
+pub fn building_depth(cs: &worldbox_core::CustomStructure) -> f32 {
+    depth(cs.y as f32 + 1.0)
 }
 
 #[derive(Resource, Default)]
@@ -1088,12 +1108,9 @@ pub fn sync_custom_structures(
         let (center, target_size) = custom_structure_world_bounds(cs, is_open);
         let target_z = if is_open {
             2.55
-        } else if has_a_scene(&cs.creator) {
-            // These stand among the trees, the palms and the giants, in front of what is north of
-            // them and behind what is south.
-            2.0 + ((cs.y + 1) as f32 / WORLD_H as f32) * 0.5
         } else {
-            1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5
+            // In front of whoever and whatever is north of it, and behind what's south.
+            building_depth(cs)
         };
 
         let total_frames = 1 + cs.anim_frames.len();
@@ -1214,8 +1231,8 @@ pub fn sync_custom_structures(
                     let char_count = cs.name.chars().count().clamp(2, 22) as f32;
                     let pill_w = (char_count * 3.8 + 8.0).max(24.0);
                     let label_y = target_size.y * 0.5 + 6.5;
-                    // Over the giants' heads as well, in the logging town.
-                    let lift = if has_a_scene(&cs.creator) { 0.48 } else { 0.05 };
+                    // Over the giants' heads as well.
+                    let lift = NAME_LIFT;
                     parent.spawn((
                         Sprite {
                             color: Color::srgba(0.11, 0.12, 0.15, 0.80),
@@ -1233,6 +1250,9 @@ pub fn sync_custom_structures(
                         TextColor(Color::srgb(0.99, 0.90, 0.65)),
                         Transform::from_xyz(0.0, label_y + 0.2, lift + 0.01).with_scale(Vec3::splat(0.42)),
                     ));
+                    if worldbox_core::village::land::plan_of(cs).is_some() {
+                        padlock(parent, (cs.x, cs.y), Vec3::new(-pill_w * 0.5 - 5.0, label_y, lift));
+                    }
                 }
             })
             .id();
@@ -1253,11 +1273,39 @@ pub fn sync_custom_structures(
     }
 }
 
+/// A room's picture, and all that stands in it cut out to go over whoever's behind it.
+pub struct RoomPictures {
+    room: Handle<Image>,
+    /// Each cut-out's picture, its size, and where its middle goes.
+    fronts: Vec<(Handle<Image>, Vec2, Vec3)>,
+}
+
+impl RoomPictures {
+    fn draw(name: &str, images: &mut Assets<Image>) -> Option<Self> {
+        let (w, h, pixels, cut) = worldbox_core::village_room_and_fronts(name)?;
+        let k = Vec2::new(INTERIOR_ROOM_W / w as f32, INTERIOR_ROOM_H / h as f32);
+        let fronts = cut
+            .into_iter()
+            .map(|f| {
+                let size = Vec2::new(f.size.0 as f32, f.size.1 as f32) * k;
+                let (left, top) = (f.at.0 as f32 * k.x - INTERIOR_ROOM_W / 2.0, INTERIOR_ROOM_H / 2.0 - f.at.1 as f32 * k.y);
+                // Just behind whatever's put down on it.
+                let at = Vec3::new(left + size.x / 2.0, top - size.y / 2.0, room_depth(f.row as f32) - 0.0008);
+                (make_rgba_image(images, f.size.0, f.size.1, f.px), size, at)
+            })
+            .collect();
+        Some(Self { room: make_rgba_image(images, w, h, pixels), fronts })
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct ExpandedInteriorRes {
+    /// The room whose cut-outs are up, and those.
+    fronts_of: Option<String>,
+    fronts: Vec<Entity>,
     pub backdrop_entity: Option<Entity>,
     pub room_entity: Option<Entity>,
-    pub village_cache: HashMap<String, Handle<Image>>,
+    pub village_cache: HashMap<String, RoomPictures>,
     pub village_cache_order: std::collections::VecDeque<String>,
     pub custom_cache: HashMap<String, Handle<Image>>,
 }
@@ -1275,6 +1323,13 @@ pub fn sync_expanded_interior(
     mut vis_q: Query<&mut Visibility>,
 ) {
     let active = active_expanded_home(&sandbox);
+    let detailed = active.and_then(|(x, y)| sandbox.world.custom_house_at(x, y)).filter(|cs| cs.has_detailed_rooms()).map(|cs| cs.rooms().trim().to_ascii_lowercase());
+    if res.fronts_of != detailed {
+        for e in std::mem::take(&mut res.fronts) {
+            commands.entity(e).despawn_recursive();
+        }
+        res.fronts_of = None;
+    }
 
     // Lazily spawn the backdrop + room floor entities once
     if res.backdrop_entity.is_none() {
@@ -1321,31 +1376,39 @@ pub fn sync_expanded_interior(
     let room_size = expanded_room_size(&sandbox.world, hx, hy);
     let room_img: Handle<Image> = if let Some(cs) = sandbox.world.custom_house_at(hx, hy) {
         if cs.has_detailed_rooms() {
-            let key = cs.name.trim().to_ascii_lowercase();
-            if let Some(h) = res.village_cache.get(&key) {
-                let handle = h.clone();
-                if res.village_cache_order.back().map(|k| k.as_str()) != Some(key.as_str()) {
-                    res.village_cache_order.retain(|k| k != &key);
-                    res.village_cache_order.push_back(key);
+            let key = cs.rooms().trim().to_ascii_lowercase();
+            if res.village_cache_order.back() != Some(&key) {
+                res.village_cache_order.retain(|k| k != &key);
+                res.village_cache_order.push_back(key.clone());
+            }
+            if !res.village_cache.contains_key(&key) {
+                if let Some(drawn) = RoomPictures::draw(cs.rooms(), &mut images) {
+                    res.village_cache.insert(key.clone(), drawn);
                 }
-                handle
-            } else if let Some((w, h_px, pixels, _)) =
-                worldbox_core::render_village_interior(&cs.name)
-            {
-                let handle = make_rgba_image(&mut images, w, h_px, pixels);
-                res.village_cache.insert(key.clone(), handle.clone());
-                res.village_cache_order.push_back(key);
-                // Keep at most 4 high-res 1280x800 textures resident in WASM VRAM (<= 16 MB)
+                // Keep at most 4 high-res rooms resident in WASM VRAM
                 while res.village_cache_order.len() > 4 {
-                    if let Some(oldest) = res.village_cache_order.pop_front() {
-                        if let Some(old_h) = res.village_cache.remove(&oldest) {
-                            images.remove(&old_h);
-                        }
+                    let oldest = res.village_cache_order.pop_front().and_then(|k| res.village_cache.remove(&k));
+                    for h in oldest.iter().flat_map(|o| o.fronts.iter().map(|f| &f.0).chain([&o.room])) {
+                        images.remove(h);
                     }
                 }
-                handle
-            } else {
-                bank.house_int.clone()
+            }
+            let put_up = res.fronts_of.as_ref() == Some(&key);
+            match res.village_cache.get(&key) {
+                Some(pictures) => {
+                    let room = pictures.room.clone();
+                    if !put_up {
+                        let up = pictures
+                            .fronts
+                            .iter()
+                            .map(|(image, size, at)| commands.spawn((Sprite { image: image.clone(), custom_size: Some(*size), ..default() }, Transform::from_translation(*at))).id())
+                            .collect();
+                        res.fronts = up;
+                        res.fronts_of = Some(key);
+                    }
+                    room
+                }
+                None => bank.house_int.clone(),
             }
         } else if let Some(h) = res.custom_cache.get(&cs.interior_art) {
             h.clone()
@@ -1425,25 +1488,29 @@ pub fn sync_world_items(
     }
 
     for wi in &world.world_items {
+        // As big as it is in somebody's hand.
+        let out = Vec2::splat(crate::sprites::AVATAR_TALL * worldbox_core::village::scale::carried(&wi.item.hold_style));
+        let indoors = out * crate::sprites::INDOORS_SCALE;
         let (pos, z, size, visible) = if let Some((hx, hy, rx, ry)) = wi.inside_home {
             if let Some((ehx, ehy)) = expanded_home {
                 if (hx, hy) == (ehx, ehy) {
                     let p = indoor_unit_world_pos_for_sandbox(&sandbox, hx, hy, rx, ry);
-                    (p, 20.4, Vec2::splat(13.5), true)
+                    // (On the floor, or on whatever it's been put on.)
+                    (p, room_depth((ry * 50.0).floor()) - 0.0005, indoors, true)
                 } else {
-                    (Vec2::ZERO, 2.62, Vec2::splat(10.5), false)
+                    (Vec2::ZERO, 2.62, indoors, false)
                 }
             } else {
                 let open = is_home_open(&sandbox, hx, hy);
                 let p = indoor_unit_world_pos_for_world(world, hx, hy, rx, ry);
-                (p, 2.62, Vec2::splat(10.5), open)
+                (p, 2.62, indoors, open)
             }
         } else if expanded_home.is_some() {
-            (Vec2::ZERO, 1.85, Vec2::splat(12.0), false)
+            (Vec2::ZERO, 1.85, out, false)
         } else {
             let p = tile_to_world_pos(wi.x, wi.y);
-            let wz = 1.85 + (wi.y / WORLD_H as f32) * 0.45;
-            (p, wz, Vec2::splat(12.0), true)
+            let wz = depth(wi.y + 0.4);
+            (p, wz, out, true)
         };
 
         let total_frames = 1 + wi.item.anim_frames.len();
@@ -1508,6 +1575,7 @@ pub fn sync_world_items(
             }
             if let Ok(mut rtf) = tf_q.get_mut(root_e) {
                 rtf.translation = Vec3::new(pos.x, pos.y, z);
+                rtf.scale.z = THIN;
             }
             if let Ok(mut sp) = sp_q.get_mut(aura_e) {
                 sp.color = aura_color;
@@ -1538,7 +1606,7 @@ pub fn sync_world_items(
         let mut label_e = None;
         let root_e = commands
             .spawn((
-                Transform::from_xyz(pos.x, pos.y, z),
+                Transform::from_xyz(pos.x, pos.y, z).with_scale(Vec3::new(1.0, 1.0, THIN)),
                 if visible {
                     Visibility::Visible
                 } else {
@@ -1849,18 +1917,6 @@ pub struct TreeSpriteBank {
     pub firs: (Handle<Image>, Vec<Rect>),
 }
 
-/// How a place's trees stand.
-#[derive(Clone, Copy, PartialEq, Default, Debug)]
-pub enum Stand {
-    /// Evenly, as round the town.
-    #[default]
-    Rows,
-    /// As they grew: in the Nephilim Forest, round the summer camp and along the coast.
-    Wild,
-    /// The ski resort's firs.
-    Firs,
-}
-
 #[derive(Component)]
 pub struct TreeSway {
     pub base_x: f32,
@@ -1917,13 +1973,7 @@ pub fn sync_tree_sprites(
     mut pool: ResMut<TreeVisualPool>,
 ) {
     let world = &sandbox.world;
-    let stand = if ski_resort::quarter_of(world).is_some() {
-        Stand::Firs
-    } else if crate::nephilim::in_deep_woods().is_some() || summer_camp::is_camp(world) || coast::stretch_of(world).is_some() {
-        Stand::Wild
-    } else {
-        Stand::Rows
-    };
+    let stand = solid::stand(world);
     if !pool.map.is_empty() && pool.last_terrain_revision == sandbox.terrain_revision && pool.stand == stand {
         return;
     }
@@ -1957,38 +2007,18 @@ pub fn sync_tree_sprites(
         if pool.map.contains_key(&(gx, gy)) {
             continue;
         }
-        let hash = (gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263));
-        let part = |shift: u32| (hash.wrapping_mul(0x9E37_79B1) >> shift & 0xFF) as f32 / 255.0 - 0.5;
-        // Gentle sub-pixel jitter (<= 0.5 world units) so trees stay organic yet never overlap
-        let jitter_x = (((hash >> 4) % 3) as f32 - 1.0) * 0.5;
-        let jitter_y = (((hash >> 8) % 3) as f32 - 1.0) * 0.5;
-        // In the wild they stand as they grew, not in rows: every other row set over by half
-        // a gap, each tree well off its spot, big and small together, so the crowns close over.
-        // By a glade or a way they keep nearer their own tile.
-        let (mut off, mut size) = (Vec2::new(jitter_x, jitter_y), 1.0);
-        if stand == Stand::Wild {
-            let inside = (gy.saturating_sub(2)..=(gy + 2).min(WORLD_H - 1)).all(|y| {
-                (gx.saturating_sub(2)..=(gx + 2).min(WORLD_W - 1)).all(|x| world.tile(x, y) == worldbox_core::TileKind::Forest)
-            });
-            let loose = if inside { 1.0 } else { 0.4 };
-            let over = if (gy / 2) % 2 == 0 { 5.0 } else { -5.0 };
-            off = Vec2::new(over + part(6) * 9.0, part(14) * 11.0) * loose;
-            size = 1.12 + part(20) * 0.36;
-        }
+        let grown = solid::tree(world, stand, (gx, gy));
+        let size = grown.size;
         let ((picture, at), mut which) = (&bank.redwoods, worldbox_core::redwood::redwood_variant_for_tile(gx, gy));
         let (mut picture, mut at, mut tree_w, mut tree_h) = (picture, at, TREE_W, TREE_H);
         if stand == Stand::Firs {
-            off = Vec2::new(part(6) * 7.0, part(14) * 7.0);
             (picture, at) = (&bank.firs.0, &bank.firs.1);
-            which = hash >> 5;
+            which = grown.salt as usize >> 5;
             (tree_w, tree_h) = crate::ski::FIR_SIZE;
-            size = 0.92 + part(20) * 0.4;
         }
-        let base = tile_to_world_pos(gx as f32 + 0.5, gy as f32 + 0.5);
-        let center = base + Vec2::new(off.x, tree_h * size * 0.43 + off.y);
-        // Same Y-sort Z band as human units so characters walk naturally in front of & behind trees
-        let z = 2.0 + ((gy as f32 - off.y / 10.0) / WORLD_H as f32) * 0.5;
-        let phase = ((hash & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+        let center = tile_to_world_pos(grown.x, grown.y) + Vec2::new(0.0, tree_h * size * 0.43);
+        let z = depth(grown.y);
+        let phase = ((grown.salt & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
         let e = commands
             .spawn((
                 Sprite {
@@ -2025,6 +2055,7 @@ pub struct DecorVisualPool {
 
 pub fn setup_decor_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     use worldbox_core::village::decor::{decor_sprite, decor_variants, DECOR_UNITS_PER_PX};
+    use worldbox_core::village::scale;
     use worldbox_core::TileKind;
 
     let mut sprites: HashMap<TileKind, Vec<(Handle<Image>, Vec2, f32)>> = HashMap::new();
@@ -2037,9 +2068,10 @@ pub fn setup_decor_sprites(mut commands: Commands, mut images: ResMut<Assets<Ima
         for v in 0..n {
             if let Some(ds) = decor_sprite(kind, v) {
                 let handle = make_rgba_image(&mut images, ds.w, ds.h, ds.px);
-                let size = Vec2::new(ds.w as f32 * DECOR_UNITS_PER_PX, ds.h as f32 * DECOR_UNITS_PER_PX);
+                let k = DECOR_UNITS_PER_PX * scale::decor(kind);
+                let size = Vec2::new(ds.w as f32 * k, ds.h as f32 * k);
                 // Offset center upward so the bottom standing pixel rests cleanly on the tile center
-                let y_off = (ds.h as f32 * 0.5 - ds.foot as f32) * DECOR_UNITS_PER_PX - 2.0;
+                let y_off = (ds.h as f32 * 0.5 - ds.foot as f32) * k - 2.0;
                 variants.push((handle, size, y_off));
             }
         }
@@ -2101,7 +2133,7 @@ pub fn sync_decor_sprites(
                 % variants.len();
             let (ref handle, size, y_off) = variants[v];
             let base = tile_to_world_pos(gx as f32 + 0.5, gy as f32 + 0.5);
-            let z = 2.0 + (gy as f32 / WORLD_H as f32) * 0.5;
+            let z = depth(gy as f32 + 0.5);
             let e = commands
                 .spawn((
                     Sprite {

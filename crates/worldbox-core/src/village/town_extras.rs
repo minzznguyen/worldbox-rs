@@ -21,7 +21,7 @@ fn recolor(c: &mut Canvas, x0: isize, y0: isize, x1: isize, y1: isize, from: u8,
 }
 
 /// Lap siding: fills the box with `base` and draws a `line` every `every` rows.
-fn lap_siding(c: &mut Canvas, x0: isize, y0: isize, x1: isize, y1: isize, base: u8, line: u8, every: isize) {
+pub(super) fn lap_siding(c: &mut Canvas, x0: isize, y0: isize, x1: isize, y1: isize, base: u8, line: u8, every: isize) {
     c.rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, base);
     let mut y = y0 + every - 1;
     while y <= y1 {
@@ -33,7 +33,7 @@ fn lap_siding(c: &mut Canvas, x0: isize, y0: isize, x1: isize, y1: isize, base: 
 /// Lit sash window: outline, trim frame, bright upper glass over warm lower glass, with a
 /// centre muntin (when wide enough) and a mid rail.
 #[allow(clippy::too_many_arguments)]
-fn glow_window(c: &mut Canvas, x: isize, y: isize, w: isize, h: isize, outline: u8, trim: u8, bright: u8, glow: u8) {
+pub(super) fn glow_window(c: &mut Canvas, x: isize, y: isize, w: isize, h: isize, outline: u8, trim: u8, bright: u8, glow: u8) {
     c.rect(x, y, w, h, outline);
     c.rect(x + 1, y + 1, w - 2, h - 2, trim);
     c.rect(x + 2, y + 2, w - 4, h - 4, glow);
@@ -48,7 +48,7 @@ fn glow_window(c: &mut Canvas, x: isize, y: isize, w: isize, h: isize, outline: 
 /// row `y_bot` with half-width `half_bot`; outline on the rakes, a 2px `edge` band (the roof's
 /// edge seen end-on) and `fill` (the gable wall) inside.
 #[allow(clippy::too_many_arguments)]
-fn front_gable(c: &mut Canvas, cl: isize, y_top: isize, y_bot: isize, half_bot: isize, outline: u8, edge: u8, fill: u8) {
+pub(super) fn front_gable(c: &mut Canvas, cl: isize, y_top: isize, y_bot: isize, half_bot: isize, outline: u8, edge: u8, fill: u8) {
     let rows = (y_bot - y_top).max(1);
     for y in y_top..=y_bot {
         let half = (half_bot * (y - y_top)) / rows;
@@ -507,13 +507,13 @@ pub(super) fn town_park_exterior() -> String {
         c.rect(x, 41, 2, 4, 1);
         c.vline(x, 41, 44, 7);
     }
-    // Bench on the right
-    c.rect(32, 36, 12, 2, 1);
-    c.hline(33, 42, 36, 15);
-    c.rect(31, 39, 14, 2, 1);
-    c.hline(32, 43, 39, 15);
-    for x in [33isize, 41] {
-        c.vline(x, 41, 43, 1);
+    // Bench on the right (as big as the ones along the streets)
+    c.rect(34, 38, 8, 3, 1);
+    c.hline(35, 40, 39, 15);
+    c.rect(33, 41, 10, 2, 1);
+    c.hline(34, 41, 41, 15);
+    for x in [34isize, 41] {
+        c.set(x, 43, 1);
     }
     // Lamp post beside the path
     c.vline(45, 28, 44, 1);
@@ -2433,6 +2433,145 @@ pub(super) fn bank_interior() -> String {
     c.encode()
 }
 
+// ---------------------------------------------------------------------------
+// Auction House (footprint 4): a brick hall with a great arched door, plum drapes in the windows,
+// a gilded gavel over it and lots waiting outside.
+// ---------------------------------------------------------------------------
+
+pub(super) fn auction_house_exterior() -> String {
+    // 1 outline 2 brick 3 brick dark 4 stone 5 stone dark 6 plum 7 plum dark 8 gold 9 glow
+    // 10 roof 11 roof light 12 wood 13 wood dark 14 cream 15 teal
+    let mut c = Canvas::new(
+        48,
+        48,
+        &[
+            OUTLINE, "#a8553c", "#8a4230", "#e6dcc6", "#b8ab92", "#6c2448", "#4c1834", "#ecbe4a",
+            "#ffd98a", "#3c4452", "#5a6678", "#9a6236", "#6e4224", "#f7efdc", "#2a9694",
+        ],
+    );
+    // The hall, in courses of brick, with stone at the corners
+    c.rect(2, 16, 44, 28, 1);
+    c.rect(3, 17, 42, 26, 2);
+    for y in (18..43isize).step_by(3) {
+        c.hline(3, 44, y, 3);
+        for x in ((3 + (y / 3 % 2) * 3)..45).step_by(6) {
+            c.vline(x, y - 2, y, 3);
+        }
+    }
+    for x in [3isize, 42] {
+        for (k, y) in (17..43isize).step_by(4).enumerate() {
+            let w = if k % 2 == 0 { 3 } else { 2 };
+            c.rect(if x < 20 { x } else { 45 - w }, y, w, 3, 4);
+            c.hline(if x < 20 { x } else { 45 - w }, if x < 20 { x + w - 1 } else { 44 }, y + 2, 5);
+        }
+    }
+    // A stepped gable, slate behind it, with a round window made of a gavel
+    for (i, y) in (2..12isize).enumerate() {
+        let half = 6 + (i as isize / 2) * 4;
+        c.hline(23 - half, 24 + half, y, 1);
+        c.hline(24 - half, 23 + half, y, if i < 1 { 1 } else { 2 });
+    }
+    for k in 0..5isize {
+        // (Each step's coping is only where it sticks out past the one above it.)
+        let (half, y) = (6 + k * 4, 2 + k * 2);
+        for (x0, x1) in if k == 0 { [(23 - half, 23), (24, 24 + half)] } else { [(23 - half, 27 - half), (20 + half, 24 + half)] } {
+            c.hline(x0, x1, y - 1, 1);
+            c.hline(x0, x1, y, 4);
+        }
+        c.vline(23 - half, y, y + 1, 1);
+        c.vline(24 + half, y, y + 1, 1);
+    }
+    for (y, half) in [(4isize, 5isize), (7, 13), (10, 21)] {
+        c.hline(23 - half, 24 + half, y, 3);
+    }
+    c.rect(0, 12, 48, 5, 1);
+    c.rect(1, 13, 46, 3, 10);
+    c.hline(1, 46, 13, 11);
+    c.circle(23.5, 7.0, 4.6, 4.4, 1);
+    c.circle(23.5, 7.0, 3.8, 3.6, 6);
+    c.line(22, 9, 25, 6, 12);
+    c.rect(23, 4, 4, 3, 8);
+    c.rect(20, 10, 6, 1, 8);
+    // The name, in gold on plum
+    c.rect(5, 17, 38, 9, 1);
+    c.rect(6, 18, 36, 7, 6);
+    c.hline(6, 41, 18, 7);
+    let tw = Canvas::text_width("AUCTIONS");
+    c.text(6 + (36 - tw) / 2, 19, "AUCTIONS", 8);
+    // A tall window each side, with drapes
+    for x in [6isize, 33] {
+        c.rect(x, 28, 9, 12, 1);
+        c.rect(x + 1, 29, 7, 10, 9);
+        c.vline(x + 4, 29, 38, 14);
+        c.hline(x + 1, x + 7, 33, 14);
+        for k in 0..3isize {
+            c.vline(x + 1 + k, 29, 38 - k * 3, if k == 1 { 7 } else { 6 });
+            c.vline(x + 7 - k, 29, 38 - k * 3, if k == 1 { 7 } else { 6 });
+        }
+        c.hline(x - 1, x + 9, 40, 4);
+        c.hline(x - 1, x + 9, 41, 5);
+    }
+    // The great door, under a stone arch
+    c.circle(23.5, 33.0, 7.6, 5.6, 1);
+    c.rect(16, 33, 16, 11, 1);
+    c.circle(23.5, 33.2, 6.6, 4.8, 4);
+    c.rect(17, 33, 14, 11, 4);
+    c.circle(23.5, 34.0, 5.0, 4.0, 1);
+    c.rect(19, 34, 10, 10, 1);
+    c.circle(23.5, 34.0, 4.2, 3.2, 9);
+    c.rect(20, 35, 8, 9, 12);
+    c.vline(23, 35, 43, 1);
+    for x in [20isize, 25] {
+        c.rect(x, 36, 3, 3, 13);
+        c.rect(x, 40, 3, 3, 13);
+    }
+    c.set(22, 39, 8);
+    c.set(25, 39, 8);
+    c.rect(22, 27, 4, 3, 8);
+    // Banners either side of it, lots waiting to go in, and steps
+    for x in [16isize, 30] {
+        c.vline(x, 27, 32, 15);
+        c.vline(x + 1, 27, 31, 15);
+        c.set(x, 28, 8);
+    }
+    c.rect(13, 44, 22, 2, 4);
+    c.hline(13, 34, 45, 5);
+    c.hline(12, 35, 46, 1);
+    c.rect(37, 38, 8, 8, 1);
+    c.rect(38, 39, 6, 6, 12);
+    c.stroke_rect(38, 39, 6, 6, 13);
+    c.line(38, 44, 43, 39, 13);
+    c.rect(4, 39, 6, 7, 1);
+    c.rect(5, 40, 4, 5, 15);
+    c.rect(5, 39, 4, 1, 8);
+    c.hline(5, 8, 42, 14);
+    c.encode()
+}
+
+pub(super) fn auction_house_interior() -> String {
+    let mut c = make_interior_shell_48(
+        &[
+            "#1c1a1d", "#e6dcc6", "#6c2448", "#9a6236", "#7e4e2a", "#8f949a", "#ecbe4a", "#4a3322",
+            "#2a9694", "#f7efdc",
+        ],
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+    );
+    // The rostrum, and rows of seats
+    c.rect(14, 13, 20, 6, 1);
+    c.rect(15, 14, 18, 4, 8);
+    c.rect(22, 12, 4, 3, 7);
+    for y in [24isize, 29, 34] {
+        c.rect(10, y, 11, 2, 3);
+        c.rect(27, y, 11, 2, 3);
+    }
+    c.encode()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2473,6 +2612,8 @@ mod tests {
             gun_shop_interior(),
             bank_exterior(),
             bank_interior(),
+            auction_house_exterior(),
+            auction_house_interior(),
         ];
         for (i, art) in all.iter().enumerate() {
             let parsed = parse_pixel_art(art, MAX_STRUCT_ART_DIM)

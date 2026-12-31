@@ -4,6 +4,7 @@
 
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
+use worldbox_core::village::scale::Scaled;
 use worldbox_core::village::coast::{
     canyon, coast_props, goldness, off_fresh_water, rocks, shore, CoastThing, Rock, RockSort, ELK_PRAIRIE, FERN_CANYON, LAGOON, MILL_CREEK,
     MILL_WHEEL, NORTH_RIDGE, OLD_ORCHARD, WATERFALL,
@@ -17,7 +18,7 @@ use crate::SandboxRes;
 pub(crate) type Rgb = [u8; 3];
 
 /// Things stand at this many world units to the pixel, so this many pixels to the tile.
-pub(crate) const THING_SCALE: f32 = 0.9;
+pub(crate) const THING_SCALE: f32 = worldbox_core::village::scale::THING_PER_PX;
 pub(crate) const T: f32 = 10.0 / THING_SCALE;
 
 pub(crate) const WHITE: Rgb = [246, 246, 240];
@@ -576,7 +577,7 @@ pub(crate) fn draw_small_plant(thing: CoastThing) -> Sheet {
 }
 
 /// Everything but the rocks and the animals.
-fn draw_thing(thing: CoastThing) -> Sheet {
+pub(crate) fn draw_thing(thing: CoastThing) -> Sheet {
     match thing {
         CoastThing::Lighthouse => draw_lighthouse(),
         CoastThing::Cypress(k) => draw_cypress(k),
@@ -2150,7 +2151,7 @@ impl Pictures {
             return (i.clone(), *s);
         }
         let s = draw_thing(t);
-        let made = (image_of(images, s.w, s.h, s.finish()), v(s.w as f32, s.h as f32) * THING_SCALE);
+        let made = (image_of(images, s.w, s.h, s.finish()), v(s.w as f32, s.h as f32) * t.per_px());
         self.things.push((t, made.0.clone(), made.1));
         made
     }
@@ -2161,14 +2162,7 @@ impl Pictures {
         }
         let n = BEASTS.iter().find(|x| x.0 == b).map_or(1, |x| x.1);
         let drawn: Vec<Sheet> = (0..n).map(|k| draw_beast(b, k)).collect();
-        // Smaller than the things they live among.
-        let scale = match b {
-            Gull | Pelican | Piper | Crab => 0.62,
-            Otter | Seal => 0.7,
-            Bull | Cow | Heron | Egret | SeaLion => 0.62,
-            _ => 1.0,
-        };
-        let size = v(drawn[0].w as f32, drawn[0].h as f32) * scale;
+        let size = v(drawn[0].w as f32, drawn[0].h as f32) * beast_px(b);
         let made: Vec<_> = drawn.iter().map(|s| image_of(images, s.w, s.h, s.finish())).collect();
         self.beasts.push((b, made.clone(), size));
         (made, size)
@@ -2200,7 +2194,12 @@ impl Pictures {
                 vec![(SHAPE.iter().flat_map(|&a| [255, 255, 246, a * 85]).collect(), 5, 5)]
             }
         };
-        let size = v(drawn[0].1 as f32, drawn[0].2 as f32) * THING_SCALE;
+        let big = match name {
+            "flag" => CoastThing::Flag.big(),
+            "wheel" => WHEEL_BIG,
+            _ => 1.0,
+        };
+        let size = v(drawn[0].1 as f32, drawn[0].2 as f32) * THING_SCALE * big;
         let made: Vec<_> = drawn.into_iter().map(|(raw, w, h)| image_of(images, w, h, raw)).collect();
         self.reels.push((name, made.clone(), size));
         (made, size)
@@ -2214,10 +2213,25 @@ impl Pictures {
     }
 }
 
-/// How near the front a thing standing at a row is drawn.
-pub(crate) fn depth(y: f32) -> f32 {
-    2.0 + y / WORLD_H as f32 * 0.5
+/// Units to a pixel of a creature's picture: how big it is beside a person (see
+/// [`worldbox_core::village::scale`]), the smallest a little bigger than life, to be seen at all.
+pub(crate) fn beast_px(b: Beast) -> f32 {
+    match b {
+        Whale => 1.0,
+        Flukes => 0.8,
+        Dolphin => 0.55,
+        SeaLion | Seal => 0.42,
+        Gull | Pelican => 0.4,
+        Bull | Cow => 0.36,
+        Otter | Heron | Egret | Piper => 0.3,
+        Crab => 0.28,
+    }
 }
+
+pub(crate) use crate::render::depth;
+
+/// How big the mill's wheel's shown.
+const WHEEL_BIG: f32 = 0.8;
 
 /// Above everything on the ground.
 pub(crate) const ALOFT: f32 = 2.6;
@@ -2260,7 +2274,7 @@ pub(crate) fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, pics:
                     Transform::from_xyz(foot.x, foot.y + size.y * 0.5 - 2.0, if flat { 1.2 } else { depth(p.y) }),
                 ));
                 if p.thing == CoastThing::Lighthouse {
-                    let lamp = v(p.x, p.y + 0.2 - (186.0 - 42.0) * THING_SCALE / 10.0);
+                    let lamp = v(p.x, p.y + 0.2 - (186.0 - 42.0) * p.thing.per_px() / 10.0);
                     for k in 0..2 {
                         live(Way::Beam(k as f32 * 0.5), lamp, depth(p.y), pics.reel(images, "beam"), depth(p.y) - 0.0004);
                     }

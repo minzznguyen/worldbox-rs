@@ -98,12 +98,44 @@ pub(super) enum FloorStyle {
     },
 }
 
+/// What stands in a room with its back at one row of its cells, to be drawn over anybody behind it.
+pub struct RoomFront {
+    /// The row, of the room's 50. Whoever's above it is behind this. (50 is hung up over everybody.)
+    pub row: usize,
+    /// Where it goes in the room's picture, its size, and its pixels.
+    pub at: (usize, usize),
+    pub size: (usize, usize),
+    pub px: Vec<[u8; 4]>,
+}
+
+const FLAT: u8 = 0;
+const UP: u8 = 1;
+const OVER: u8 = 2;
+/// And bedclothes, over whoever's in the bed: this, and the row of cells they come down to.
+const COVERS: u8 = 100;
+/// On a layer of [`HiResRoom::at_size`]: nothing's been drawn here, or only a tint.
+const BARE: u8 = 255;
+const TINT: u8 = 254;
+
 pub(super) struct HiResRoom {
     pub px: Vec<[u8; 4]>,
     pub cells: Vec<CellState>,
     pub render_pixels: bool,
+    /// What each pixel is of: the floor and what's lying on it, something standing, or something
+    /// hung overhead ([`FLAT`], [`UP`], [`OVER`]).
+    how: Vec<u8>,
+    /// The same, of what's being drawn just now.
+    drawing: u8,
     /// Where the slot machines stand, for their lights to flash.
     pub slots: Vec<(isize, isize)>,
+    /// Everything that can be sat on: what it is, and the pixel in the middle of whoever's on it.
+    pub seats: Vec<(&'static str, isize, isize)>,
+    /// Things there are to do something with, in the houses people have built: what each is, and the
+    /// cells it's on (left, top, width and height).
+    pub things: Vec<(&'static str, (isize, isize, isize, isize))>,
+    /// If this is a layer of [`HiResRoom::at_size`], what's been stood on it: left, right, foot, and
+    /// how deep, in pixels.
+    layer: Option<Vec<(f32, f32, f32, f32)>>,
 }
 
 impl HiResRoom {
@@ -116,8 +148,128 @@ impl HiResRoom {
             },
             cells: vec![CellState::Occupied; INTERIOR_TILES_W * INTERIOR_TILES_H],
             render_pixels,
+            how: vec![FLAT; if render_pixels { INTERIOR_W * INTERIOR_H } else { 0 }],
+            drawing: UP,
             slots: Vec::new(),
+            things: Vec::new(),
+            seats: Vec::new(),
+            layer: None,
         }
+    }
+
+    /// Draws something `k` times the size it draws itself, about the point (`x`, `y`) it stands at, and
+    /// takes up that much less of the floor. (Things are drawn by eye; this puts them in scale with the
+    /// people, who are [`PERSON_PX`](crate::village::scale::PERSON_PX) tall in here.)
+    pub fn at_size(&mut self, k: f32, x: f32, y: f32, draw: impl FnOnce(&mut Self)) {
+        let mut layer = Self::new(self.render_pixels);
+        layer.how.fill(BARE);
+        layer.drawing = self.drawing;
+        layer.layer = Some(Vec::new());
+        draw(&mut layer);
+        let to = |v: f32, o: f32| o + (v - o) * k;
+        for (x0, x1, foot, deep) in layer.layer.take().unwrap_or_default() {
+            self.stood_on(to(x0, x), to(x1, x), to(foot, y), (deep * k).max(4.0));
+        }
+        for (what, sx, sy) in layer.seats.drain(..) {
+            self.seats.push((what, to(sx as f32, x) as isize, to(sy as f32, y) as isize));
+        }
+        if !self.render_pixels {
+            return;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (INTERIOR_W, INTERIOR_H, 0, 0);
+        for i in (0..layer.how.len()).filter(|&i| layer.how[i] != BARE) {
+            let (px, py) = (i % INTERIOR_W, i / INTERIOR_W);
+            (x0, y0, x1, y1) = (x0.min(px), y0.min(py), x1.max(px + 1), y1.max(py + 1));
+        }
+        if x1 == 0 {
+            return;
+        }
+        let span = |a: usize, b: usize, o: f32, most: usize| (to(a as f32, o).floor().max(0.0) as usize, (to(b as f32, o).ceil() as usize).min(most));
+        let ((ax, bx), (ay, by)) = (span(x0, x1, x, INTERIOR_W), span(y0, y1, y, INTERIOR_H));
+        // Each pixel is the middling colour of those that come down to it, if most of them are drawn on.
+        let from = |v: usize, o: f32, most: usize| {
+            let at = |v: f32| (o + (v - o) / k).round().max(0.0) as usize;
+            let a = at(v as f32).min(most - 1);
+            a..at(v as f32 + 1.0).clamp(a + 1, most)
+        };
+        for py in ay..by {
+            for px in ax..bx {
+                let (mut n, mut solid, mut tinted, mut sum, mut tint, mut how) = (0u32, 0u32, 0u32, [0u32; 3], [0u32; 4], FLAT);
+                for sy in from(py, y, INTERIOR_H) {
+                    for sx in from(px, x, INTERIOR_W) {
+                        let i = sy * INTERIOR_W + sx;
+                        n += 1;
+                        match layer.how[i] {
+                            BARE => {}
+                            TINT => {
+                                tinted += 1;
+                                (0..4).for_each(|c| tint[c] += layer.px[i][c] as u32);
+                            }
+                            h => {
+                                solid += 1;
+                                how = how.max(h);
+                                (0..3).for_each(|c| sum[c] += layer.px[i][c] as u32);
+                            }
+                        }
+                    }
+                }
+                let i = py * INTERIOR_W + px;
+                if solid * 2 >= n {
+                    let c = sum.map(|c| (c / solid) as u8);
+                    self.px[i] = [c[0], c[1], c[2], 255];
+                    self.how[i] = how;
+                } else if tinted > 0 {
+                    let c = tint.map(|c| (c / tinted) as u8);
+                    self.tint_rect_px(px as isize, py as isize, 1, 1, [c[0], c[1], c[2], (c[3] as u32 * tinted / n) as u8]);
+                }
+            }
+        }
+    }
+
+    /// Draws something that lies flat on the floor, for people to stand on.
+    pub fn lying(&mut self, draw: impl FnOnce(&mut Self)) {
+        let was = std::mem::replace(&mut self.drawing, FLAT);
+        draw(self);
+        self.drawing = was;
+    }
+
+    /// Draws something hung up high, for people to go under.
+    pub fn hanging(&mut self, draw: impl FnOnce(&mut Self)) {
+        let was = std::mem::replace(&mut self.drawing, OVER);
+        draw(self);
+        self.drawing = was;
+    }
+
+    /// Takes up the cells something small stands on: from `x0` to `x1` and `deep` back from its `foot`,
+    /// in pixels.
+    pub fn stood_on(&mut self, x0: f32, x1: f32, foot: f32, deep: f32) {
+        if let Some(stood) = &mut self.layer {
+            stood.push((x0, x1, foot, deep));
+            return;
+        }
+        let cell = |v: f32| (v / INTERIOR_PX_PER_TILE as f32).floor() as isize;
+        // (Those it's over the middle of, and at the least the one it's in the middle of.)
+        let along = |a: f32, b: f32| (cell(a + 8.0), cell(b - 8.0).max(cell(a + 8.0).min(cell((a + b) / 2.0))));
+        let ((tx0, tx1), (ty0, ty1)) = (along(x0, x1), along(foot - deep, foot));
+        self.mark_tiles(tx0, ty0, tx1 - tx0 + 1, ty1 - ty0 + 1, CellState::Occupied);
+    }
+
+    /// Draws bedclothes that come down to this row of cells: over whoever's in the bed, and behind
+    /// whoever's in front of it.
+    pub fn covering(&mut self, row: isize, draw: impl FnOnce(&mut Self)) {
+        let was = std::mem::replace(&mut self.drawing, COVERS + row.clamp(0, INTERIOR_TILES_H as isize - 1) as u8);
+        draw(self);
+        self.drawing = was;
+    }
+
+    /// Notes something to do something with.
+    pub fn thing(&mut self, what: &'static str, tx: isize, ty: isize, tw: isize, th: isize) {
+        self.things.push((what, (tx, ty, tw, th)));
+    }
+
+    /// Notes somewhere to sit.
+    pub fn seat(&mut self, what: &'static str, x: isize, y: isize) {
+        self.seats.push((what, x, y));
     }
 
     #[inline]
@@ -127,6 +279,7 @@ impl HiResRoom {
         }
         if x >= 0 && y >= 0 && (x as usize) < INTERIOR_W && (y as usize) < INTERIOR_H {
             self.px[y as usize * INTERIOR_W + x as usize] = col;
+            self.how[y as usize * INTERIOR_W + x as usize] = self.drawing;
         }
     }
 
@@ -142,6 +295,7 @@ impl HiResRoom {
             let row = y * INTERIOR_W;
             for x in xa..xb {
                 self.px[row + x] = col;
+                self.how[row + x] = self.drawing;
             }
         }
     }
@@ -158,6 +312,7 @@ impl HiResRoom {
         let row = y as usize * INTERIOR_W;
         for x in xa..=(xb as usize) {
             self.px[row + x] = col;
+            self.how[row + x] = self.drawing;
         }
     }
 
@@ -173,6 +328,7 @@ impl HiResRoom {
         let ux = x as usize;
         for y in ya..=(yb as usize) {
             self.px[y * INTERIOR_W + ux] = col;
+            self.how[y * INTERIOR_W + ux] = self.drawing;
         }
     }
 
@@ -200,6 +356,14 @@ impl HiResRoom {
             let row = y * INTERIOR_W;
             for x in xa..xb {
                 let dst = self.px[row + x];
+                if self.layer.is_some() && self.how[row + x] >= TINT {
+                    // (Nothing under it to tint, until this is put in the room.)
+                    let over = if self.how[row + x] == TINT { dst[3] as u32 } else { 0 };
+                    let mixed = |c: usize| ((rgba[c] as u32 * a + dst[c] as u32 * over) / (a + over)) as u8;
+                    self.px[row + x] = [mixed(0), mixed(1), mixed(2), (255 - inv * (255 - over) / 255) as u8];
+                    self.how[row + x] = TINT;
+                    continue;
+                }
                 self.px[row + x] = [
                     ((rgba[0] as u32 * a + dst[0] as u32 * inv) / 255) as u8,
                     ((rgba[1] as u32 * a + dst[1] as u32 * inv) / 255) as u8,
@@ -258,6 +422,11 @@ impl HiResRoom {
     }
 
     pub fn mark_tiles(&mut self, tx: isize, ty: isize, tw: isize, th: isize, st: CellState) {
+        if let (Some(stood), CellState::Occupied) = (&mut self.layer, st) {
+            let px = |t: isize| (t * INTERIOR_PX_PER_TILE as isize) as f32;
+            stood.push((px(tx), px(tx + tw), px(ty + th), px(th)));
+            return;
+        }
         for y in ty..(ty + th) {
             for x in tx..(tx + tw) {
                 self.set_tile(x, y, st);
@@ -445,6 +614,7 @@ impl HiResRoom {
                     }
                 };
                 self.px[row + px] = col;
+                self.how[row + px] = FLAT;
             }
         }
     }
@@ -499,10 +669,12 @@ impl HiResRoom {
         let mw = 6 * 16 - 8;
         let mh = 2 * 16 - 4;
         self.tint_rect_px(mx + 2, my + 2, mw, mh, [16, 10, 8, 46]);
-        self.rect_px(mx, my, mw, mh, pal.outline);
-        self.rect_px(mx + 2, my + 2, mw - 4, mh - 4, pal.mat_main);
-        self.stroke_rect_px(mx + 5, my + 5, mw - 10, mh - 10, pal.mat_trim);
-        self.stroke_rect_px(mx + 8, my + 8, mw - 16, mh - 16, shade(pal.mat_main, 16));
+        self.lying(|r| {
+            r.rect_px(mx, my, mw, mh, pal.outline);
+            r.rect_px(mx + 2, my + 2, mw - 4, mh - 4, pal.mat_main);
+            r.stroke_rect_px(mx + 5, my + 5, mw - 10, mh - 10, pal.mat_trim);
+            r.stroke_rect_px(mx + 8, my + 8, mw - 16, mh - 16, shade(pal.mat_main, 16));
+        });
     }
 
     /// Draws a 2-tile-tall (`ty..ty+2`, `32 px`) horizontal interior partition wall with
@@ -584,8 +756,10 @@ impl HiResRoom {
         let x1 = (tx + width_tiles) * 16;
         let y0 = ty * 16;
         // Brass threshold strip + timber side jambs
-        self.rect_px(x0, y0 + 14, x1 - x0, 4, shade(pal.trim, -12));
-        self.hline_px(x0, x1 - 1, y0 + 15, shade(pal.trim, 16));
+        self.lying(|r| {
+            r.rect_px(x0, y0 + 14, x1 - x0, 4, shade(pal.trim, -12));
+            r.hline_px(x0, x1 - 1, y0 + 15, shade(pal.trim, 16));
+        });
         self.rect_px(x0 - 3, y0, 4, 32, pal.outline);
         self.rect_px(x0 - 1, y0 + 1, 2, 30, pal.wainscot_top);
         self.rect_px(x1 - 1, y0, 4, 32, pal.outline);
@@ -611,8 +785,10 @@ impl HiResRoom {
         // Top header cap + brass floor threshold
         self.rect_px(x0, y0 - 3, 16, 4, pal.outline);
         self.rect_px(x0 + 1, y0 - 1, 14, 2, pal.wainscot_top);
-        self.rect_px(x0 + 6, y0, 4, y1 - y0, shade(pal.trim, -12));
-        self.vline_px(x0 + 7, y0, y1 - 1, shade(pal.trim, 16));
+        self.lying(|r| {
+            r.rect_px(x0 + 6, y0, 4, y1 - y0, shade(pal.trim, -12));
+            r.vline_px(x0 + 7, y0, y1 - 1, shade(pal.trim, 16));
+        });
         self.rect_px(x0, y1, 16, 3, pal.outline);
         self.hline_px(x0 + 1, x0 + 14, y1 + 1, pal.wainscot_top);
     }
@@ -671,37 +847,83 @@ impl HiResRoom {
         }
     }
 
-    /// Crisp decorative wall plaque / marquee sign mounted on a horizontal wall (does not alter cells).
-    pub fn room_plaque(
-        &mut self,
-        tx: isize,
-        ty_wall: isize,
-        w_tiles: isize,
-        outline: [u8; 4],
-        bg: [u8; 4],
-        border: [u8; 4],
-        accent: [u8; 4],
-    ) {
+    /// Everything that stands in the room, cut out by how far down it the back of it is: what goes over
+    /// anybody further back than that. That's what's drawn on the cells nobody can walk on, and as much
+    /// of the same thing as sticks up over the floor behind.
+    pub fn fronts(&self) -> Vec<RoomFront> {
+        const P: usize = INTERIOR_PX_PER_TILE;
+        /// How far up and to the side of its own cells something can stick out, in pixels.
+        const TALL: usize = 6 * P;
+        const WIDE: usize = 28;
         if !self.render_pixels {
-            return;
+            return Vec::new();
         }
-        let x0 = tx * 16 + 4;
-        let y0 = ty_wall * 16 + 6;
-        let w = w_tiles * 16 - 8;
-        let h = 16;
-        self.tint_rect_px(x0 + 2, y0 + 2, w, h, [12, 8, 8, 60]);
-        self.rect_px(x0, y0, w, h, outline);
-        self.rect_px(x0 + 2, y0 + 2, w - 4, h - 4, bg);
-        self.stroke_rect_px(x0 + 3, y0 + 3, w - 6, h - 6, border);
-        // Decorative header bar ticks representing crisp signage lettering
-        let mut bx = x0 + 8;
-        let mut i = 0usize;
-        while bx + 5 < x0 + w - 8 {
-            let gw = if i % 3 == 0 { 6 } else { 4 };
-            self.rect_px(bx, y0 + 6, gw, 4, accent);
-            bx += gw + 3;
-            i += 1;
+        let shut = |x: usize, y: usize| self.cells[y * INTERIOR_TILES_W + x] == CellState::Occupied;
+        let mut back = vec![0u8; INTERIOR_TILES_W * INTERIOR_TILES_H];
+        for i in 0..back.len() {
+            let (x, y) = (i % INTERIOR_TILES_W, i / INTERIOR_TILES_W);
+            if shut(x, y) {
+                back[i] = if y > 0 && shut(x, y - 1) { back[i - INTERIOR_TILES_W] } else { y as u8 };
+            }
         }
+        // Whose each pixel is: the row its back is at. (Nobody gets behind what's against the top wall.)
+        let mut whose = vec![0u8; self.px.len()];
+        let mut all: Vec<(u32, u16)> = Vec::new();
+        for i in (0..whose.len()).filter(|&i| self.how[i] != FLAT) {
+            if self.how[i] == OVER {
+                whose[i] = INTERIOR_TILES_H as u8;
+                continue;
+            }
+            if self.how[i] >= COVERS {
+                whose[i] = self.how[i] - COVERS;
+                continue;
+            }
+            let (x, y) = (i % INTERIOR_W, i / INTERIOR_W);
+            let row = back[y / P * INTERIOR_TILES_W + x / P];
+            if row > 2 {
+                whose[i] = row;
+                all.push((i as u32, x as u16));
+            }
+        }
+        let mut n = 0;
+        while n < all.len() {
+            let (i, from) = (all[n].0 as usize, all[n].1);
+            n += 1;
+            let (x, y) = (i % INTERIOR_W, i / INTERIOR_W);
+            let row = whose[i];
+            let foot = row as usize * P;
+            for (go, j) in [(y > 0, i.wrapping_sub(INTERIOR_W)), (x > 0, i.wrapping_sub(1)), (x + 1 < INTERIOR_W, i + 1)] {
+                if !go || whose[j] != 0 || self.how[j] != UP {
+                    continue;
+                }
+                let (jx, jy) = (j % INTERIOR_W, j / INTERIOR_W);
+                if !shut(jx / P, jy / P) && jy < foot && foot - jy <= TALL && jx.abs_diff(from as usize) <= WIDE {
+                    whose[j] = row;
+                    all.push((j as u32, from));
+                }
+            }
+        }
+        // One picture for each lot of things standing together, and not of the bare floor between them.
+        let mut rows: Vec<Vec<(usize, usize)>> = vec![vec![(usize::MAX, 0); INTERIOR_W]; INTERIOR_TILES_H + 1];
+        for (i, &row) in whose.iter().enumerate().filter(|w| *w.1 != 0) {
+            let tall = &mut rows[row as usize][i % INTERIOR_W];
+            *tall = (tall.0.min(i / INTERIOR_W), i / INTERIOR_W + 1);
+        }
+        let mut out = Vec::new();
+        for (row, tall) in rows.iter().enumerate() {
+            let mut x = 0;
+            while let Some(x0) = (x..INTERIOR_W).find(|&x| tall[x].1 > 0) {
+                let mut x1 = x0 + 1;
+                while let Some(n) = (x1..INTERIOR_W.min(x1 + P)).find(|&x| tall[x].1 > 0) {
+                    x1 = n + 1;
+                }
+                let (y0, y1) = tall[x0..x1].iter().filter(|t| t.1 > 0).fold((usize::MAX, 0), |a, t| (a.0.min(t.0), a.1.max(t.1)));
+                let px = (y0..y1).flat_map(|y| (x0..x1).map(move |x| y * INTERIOR_W + x)).map(|i| if whose[i] as usize == row { self.px[i] } else { [0; 4] }).collect();
+                out.push(RoomFront { row, at: (x0, y0), size: (x1 - x0, y1 - y0), px });
+                x = x1;
+            }
+        }
+        out
     }
 
     pub fn finish(self) -> (usize, usize, Vec<[u8; 4]>, PlaneGrid) {

@@ -7,6 +7,7 @@
 use super::camp_art::{self as art, Blinking};
 use super::ways::Edge;
 use super::{clear_trees_around_roads_and_shops, paint_lane, paint_rect};
+use super::scale::Scaled;
 use crate::world::{custom_structure_tile_rect, fbm, TileKind, World, WORLD_H, WORLD_W};
 
 /// The area world it stands in.
@@ -36,8 +37,16 @@ const HUTS: [Hut; 10] = [
     Hut { name: "Boathouse", x: 127, y: 97, footprint: 4, outside: art::boathouse },
 ];
 
+/// What one of the buildings looks like: its picture, and any others it goes through.
+pub(super) fn picture(name: &str) -> Option<(String, Vec<String>)> {
+    let pic = (HUTS.iter().find(|h| h.name == name)?.outside)();
+    // A second with its lamp out or its eyes shut, then three with them open.
+    let frames = if pic.open == pic.shut { Vec::new() } else { vec![pic.open; 3] };
+    Some((pic.shut, frames))
+}
+
 /// Where the ways in all meet: the middle of the field.
-const HUB: (isize, isize) = (112, 80);
+pub(super) const HUB: (isize, isize) = (112, 80);
 
 /// The trail in from an edge, from where it starts to the field.
 pub(super) fn trail(edge: Edge, start: (isize, isize)) -> Vec<(isize, isize)> {
@@ -355,6 +364,7 @@ pub fn left_behind(world: &World) -> Vec<Leaving> {
         !by_a_building(world, x, y, 0.8)
             && FIXED.iter().all(|f| {
                 let (half, up) = room_for(f.what);
+                let (half, up) = (half * f.what.big(), up * f.what.big().max(0.7));
                 (f.x - x).abs() > half + 0.8 || y > f.y + 1.2 || y < f.y - up
             })
     };
@@ -470,9 +480,7 @@ pub(super) fn build_camp(world: &mut World) {
         }
     }
     for (k, h) in HUTS.iter().enumerate() {
-        let pic = (h.outside)();
-        // A second with its lamp out or its eyes shut, then three with them open.
-        let frames = if pic.open == pic.shut { Vec::new() } else { vec![pic.open; 3] };
+        let (base, frames) = picture(h.name).expect("one of them");
         world
             .place_custom_structure(
                 CAMP_NAME.to_string(),
@@ -480,7 +488,7 @@ pub(super) fn build_camp(world: &mut World) {
                 h.x,
                 h.y,
                 h.footprint,
-                pic.shut,
+                base,
                 frames,
                 1,
                 "none".to_string(),

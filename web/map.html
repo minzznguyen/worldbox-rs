@@ -50,7 +50,12 @@
     body.embed #title, body.embed .sub, body.embed #back { display: none; }
     body.embed main { padding: 0 6px 6px; }
     .msg { margin: auto; color: #9aa0ab; font-size: 0.9rem; text-align: center; line-height: 1.6; }
-  </style>
+      .ask { position: fixed; display: none; z-index: 21; box-sizing: border-box; width: 244px; max-width: calc(100vw - 16px); padding: 12px; border-radius: 10px; background: #24110a; border: 2px solid #a3603a; color: #f6e7c8; font: 600 14px system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+    .ask b { display: block; font-size: 15px; }
+    .ask p { margin: 6px 0 0; font-weight: 500; font-size: 13px; line-height: 1.35; }
+    .ask button { display: block; width: 100%; min-height: 40px; margin-top: 8px; border-radius: 7px; border: 1px solid #2e140a; background: #e6c24a; color: #24110a; font: inherit; cursor: pointer; }
+    .ask button + button { background: #7a4123; color: #fbecc8; }
+</style>
 </head>
 <body>
   <header>
@@ -241,6 +246,39 @@
           noteTimer = setTimeout(() => { note.style.display = "none"; }, 6000);
         };
 
+        // Who's playing, if the map's open in their notebook: they go along wherever their player goes,
+        // so a place clicked is somewhere to fast travel to with them.
+        const traveller = (() => { try { return host && typeof host.__wbTraveller === "function" ? host.__wbTraveller() : null; } catch { return null; } })();
+        const mine = traveller && traveller.town === town ? traveller : null;
+        const ask = document.createElement("div");
+        ask.className = "ask";
+        ask.setAttribute("role", "dialog");
+        main.appendChild(ask);
+        const shut = () => { ask.style.display = "none"; };
+        const offer = (e, name, line, choices) => {
+          ask.replaceChildren();
+          const h = document.createElement("b");
+          h.textContent = name;
+          ask.appendChild(h);
+          if (line) { const p = document.createElement("p"); p.textContent = line; ask.appendChild(p); }
+          for (const [text, fn] of choices) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = text;
+            b.addEventListener("click", (ev) => { ev.stopPropagation(); shut(); fn(); });
+            ask.appendChild(b);
+          }
+          ask.style.display = "block";
+          const w = ask.offsetWidth, t = ask.offsetHeight;
+          ask.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, e.clientX - w / 2))}px`;
+          ask.style.top = `${Math.max(8, Math.min(innerHeight - t - 8, e.clientY + 12))}px`;
+          ask.querySelector("button")?.focus({ preventScroll: true });
+        };
+        svg.addEventListener("click", (e) => { if (!dragged && !e.target.closest(".world")) shut(); });
+        svg.addEventListener("wheel", shut, { passive: true });
+        svg.addEventListener("pointerdown", shut);
+        document.addEventListener("keydown", (e) => { if (e.key === "Escape") shut(); });
+
         const images = [];
         let dragged = false;
         for (const spot of layout.spots) {
@@ -258,17 +296,31 @@
           label.textContent = isTown ? `${town} (town)` : part ? `${spot.name} · ${part}` : spot.camp || spot.name;
           if (id === here) {
             const t = el("tspan", { class: "note", dx: 6 }, label);
-            t.textContent = "you are here";
+            t.textContent = mine && mine.world === id ? `${mine.name} is here` : "you are here";
+          } else if (mine && mine.world === id) {
+            el("tspan", { class: "note", dx: 6 }, label).textContent = `${mine.name} is here`;
           }
-          el("title", {}, g).textContent = walkIn
+          el("title", {}, g).textContent = mine ? `Fast travel to ${isTown ? "the town" : spot.camp || spot.name}` : walkIn
             ? `${spot.name}${spot.forest ? `, in the ${spot.forest}` : ""}. Only one way in: ${spot.way_in}.`
             : `Go to ${isTown ? "the town" : spot.camp || spot.name}${spot.sea ? ", on the coast" : ""}`;
-          g.addEventListener("click", () => {
+          const oneWay = `There is only one way into ${spot.forest ? `the ${spot.forest}` : spot.name}: ${spot.way_in}.`;
+          g.addEventListener("click", (e) => {
             if (dragged) return;
-            if (walkIn) {
-              say(`There is only one way into ${spot.forest ? `the ${spot.forest}` : spot.name}: ${spot.way_in}.`);
+            if (mine && mine.world !== id && typeof host.__wbTravelTo === "function") {
+              const name = isTown ? "Town" : spot.camp || spot.name;
+              offer(e, name, `${mine.name} goes with you. To go by road instead, tell ${mine.name} to walk or drive there.`,
+                [["Fast travel", () => host.__wbTravelTo(spot.slug || "town")]]);
               return;
             }
+            look();
+          });
+          const look = () => {
+            if (walkIn && !(mine && mine.world === id)) {
+              say(oneWay);
+              return;
+            }
+            // (Playing as somebody, only where they are can be looked at.)
+            if (id !== here && !(mine && mine.world === id) && host && typeof host.__wbStayTogether === "function" && host.__wbStayTogether(isTown ? "town" : spot.name)) return;
             if (!isTown) localStorage.setItem(`wb_way_home:${id}`, town);
             if (host && typeof host.__wbGoToWorld === "function") {
               host.__wbGoToWorld(id, isTown ? town : `${spot.name} (${town})`);
@@ -276,7 +328,7 @@
               return;
             }
             (host || window).location.href = `./?world=${id}${keepApi}`;
-          });
+          };
         }
 
         const refresh = async () => {

@@ -29,7 +29,8 @@ const SHADOW_ALPHA: u8 = 92;
 /// How many looks a decor kind has (0 for kinds that are not standing sprites).
 pub fn decor_variants(kind: TileKind) -> usize {
     match kind {
-        TileKind::Bush | TileKind::Planter => 3,
+        TileKind::Bush | TileKind::Planter | TileKind::MarketStall => 3,
+        TileKind::StreetTree => 5,
         TileKind::Boulder => 2,
         k if k.is_sprite_decor() => 1,
         _ => 0,
@@ -58,6 +59,15 @@ pub fn decor_sprite(kind: TileKind, variant: usize) -> Option<DecorSprite> {
         TileKind::Woodpile => woodpile(),
         TileKind::Flagpole => flagpole(),
         TileKind::Scarecrow => scarecrow(),
+        TileKind::Hydrant => hydrant(),
+        TileKind::TrashCan => trash_can(),
+        TileKind::StreetSign => street_sign(),
+        TileKind::MarketStall => market_stall(variant % 3),
+        TileKind::Swings => swings(),
+        TileKind::BikeRack => bike_rack(),
+        TileKind::Fountain => fountain(),
+        TileKind::StreetClock => street_clock(),
+        TileKind::StreetTree => street_tree(variant % 5),
         _ => return None,
     };
     Some(to_sprite(&c))
@@ -493,6 +503,289 @@ fn scarecrow() -> Canvas {
     c.hline(6, 10, 1, 4);
     c.auto_silhouette_outline(1, 10);
     shadow(&mut c, 8.5, 25.0, 4.0, 0.9, 10);
+    c
+}
+
+/// Red fire hydrant (9x14).
+fn hydrant() -> Canvas {
+    // 1 outline 2 red dark 3 red 4 red hi 5 brass 6 shadow
+    let mut c = Canvas::new(9, 14, &[OUTLINE, "#8e1f22", "#c9343a", "#ef6d62", "#d8b04a", SHADOW]);
+    c.set(4, 1, 5);
+    c.hline(3, 5, 2, 4);
+    c.hline(2, 6, 3, 3);
+    c.hline(2, 6, 4, 2);
+    c.rect(3, 5, 3, 6, 3);
+    c.vline(3, 5, 10, 4);
+    c.vline(5, 5, 10, 2);
+    c.hline(1, 7, 6, 3);
+    c.hline(1, 7, 7, 2);
+    c.set(1, 6, 5);
+    c.set(7, 6, 5);
+    c.set(4, 7, 5);
+    c.hline(2, 6, 11, 2);
+    c.auto_silhouette_outline(1, 6);
+    shadow(&mut c, 4.5, 12.9, 3.8, 1.0, 6);
+    c
+}
+
+/// Slatted green litter bin with a domed lid (11x16).
+fn trash_can() -> Canvas {
+    // 1 outline 2 green dark 3 green 4 green hi 5 steel 6 steel hi 7 hole 8 shadow
+    let mut c = Canvas::new(11, 16, &[OUTLINE, "#1f4434", "#31654c", "#4f8d6b", "#4a5058", "#8d97a3", "#15181a", SHADOW]);
+    c.hline(4, 6, 1, 6);
+    c.hline(3, 7, 2, 5);
+    c.hline(2, 8, 3, 5);
+    c.hline(3, 5, 2, 6);
+    c.hline(3, 7, 4, 7);
+    c.rect(2, 5, 7, 8, 3);
+    for x in [2isize, 4, 6, 8] {
+        c.vline(x, 5, 12, if x == 2 { 4 } else { 2 });
+    }
+    c.hline(2, 8, 5, 5);
+    c.hline(2, 8, 13, 5);
+    c.auto_silhouette_outline(1, 8);
+    shadow(&mut c, 5.5, 14.9, 4.6, 1.1, 8);
+    c
+}
+
+/// Street-name sign on a corner: two green blades on a post (20x32).
+fn street_sign() -> Canvas {
+    // 1 outline 2 green dark 3 green 4 white 5 post 6 post hi 7 shadow
+    let mut c = Canvas::new(20, 32, &[OUTLINE, "#175038", "#24764f", "#f1f4ec", "#6d757e", "#a9b2bb", SHADOW]);
+    c.vline(9, 1, 29, 6);
+    c.vline(10, 1, 29, 5);
+    for (y, x0, x1) in [(3isize, 1isize, 18isize), (10, 4, 15)] {
+        c.rect(x0, y, x1 - x0 + 1, 5, 3);
+        c.hline(x0, x1, y + 4, 2);
+        // (The name, as you'd see it from over the road.)
+        let mut x = x0 + 2;
+        while x < x1 - 1 {
+            c.hline(x, x + 1 + (x % 2), y + 2, 4);
+            c.set(x, y + 1, 4);
+            x += 4;
+        }
+    }
+    c.auto_silhouette_outline(1, 7);
+    shadow(&mut c, 10.0, 30.6, 3.4, 1.0, 7);
+    c
+}
+
+/// Farmers' market stall under a striped awning (42x34): 0 vegetables, 1 fruit, 2 bread and flowers.
+fn market_stall(variant: usize) -> Canvas {
+    let (stripe, stripe_dark) = match variant {
+        0 => ("#3f8a4d", "#2b6438"),
+        1 => ("#cf4038", "#98292a"),
+        _ => ("#3b74b8", "#285288"),
+    };
+    // 1 outline 2 wood dark 3 wood 4 wood hi 5 stripe 6 stripe dark 7 cream 8 cream dark 9 shade
+    // 10 red 11 orange 12 green 13 yellow 14 loaf 15 shadow
+    let mut c = Canvas::new(
+        42,
+        34,
+        &[
+            OUTLINE, "#5e3720", "#8a5432", "#b98050", stripe, stripe_dark, "#f6efdd", "#d5cab0", "#3a2b22",
+            "#d63b35", "#ec8f2e", "#5fa246", "#f1cd4e", "#cf9350", SHADOW,
+        ],
+    );
+    // Posts, and the dim inside of the stall
+    c.rect(4, 11, 34, 10, 9);
+    for x in [3isize, 37] {
+        c.rect(x, 8, 2, 23, 3);
+        c.vline(x + 1, 8, 30, 2);
+    }
+    // Awning: stripes, scalloped at the front
+    for x in 1isize..=40 {
+        let band = ((x - 1) / 5) % 2 == 0;
+        let (light, dark) = if band { (5, 6) } else { (7, 8) };
+        let slope = if !(3..=38).contains(&x) { 1 } else { 0 };
+        c.vline(x, 1 + slope, 8, light);
+        c.vline(x, 9, 9 + if (x - 1) % 5 == 0 || (x - 1) % 5 == 4 { 0 } else { 2 }, dark);
+    }
+    c.hline(3, 38, 1, 8);
+    // Counter, with crates of goods sloping towards us
+    c.rect(2, 20, 38, 3, 4);
+    c.hline(2, 39, 22, 3);
+    c.rect(2, 23, 38, 8, 3);
+    for x in (2isize..=39).step_by(6) {
+        c.vline(x, 23, 30, 2);
+    }
+    c.hline(2, 39, 30, 2);
+    let goods: [u8; 4] = match variant {
+        0 => [12, 11, 10, 12],
+        1 => [10, 13, 11, 12],
+        _ => [14, 13, 14, 10],
+    };
+    for (i, &g) in goods.iter().enumerate() {
+        let x0 = 4 + i as isize * 9;
+        c.rect(x0, 17, 8, 4, 2);
+        for k in 0isize..4 {
+            c.rect(x0 + k * 2, 16 + (k % 2), 2, 2, g);
+            c.set(x0 + k * 2, 16 + (k % 2), if g == 14 { 13 } else { 7 });
+        }
+        c.hline(x0, x0 + 7, 19, g);
+    }
+    c.auto_silhouette_outline(1, 15);
+    shadow(&mut c, 21.0, 31.8, 19.5, 1.5, 15);
+    c
+}
+
+/// Set of two swings on an A-frame (40x32).
+fn swings() -> Canvas {
+    // 1 outline 2 frame dark 3 frame 4 frame hi 5 chain 6 seat 7 seat hi 8 shadow
+    let mut c = Canvas::new(40, 32, &[OUTLINE, "#a83228", "#d64a3a", "#f28b6c", "#868e97", "#2f4e86", "#5e86c6", SHADOW]);
+    for x in [6isize, 32] {
+        c.line(x, 3, x - 4, 29, 2);
+        c.line(x + 1, 3, x - 3, 29, 3);
+        c.line(x, 3, x + 4, 29, 2);
+        c.line(x + 1, 3, x + 5, 29, 3);
+    }
+    c.hline(4, 35, 2, 4);
+    c.hline(4, 35, 3, 3);
+    c.hline(4, 35, 4, 2);
+    for (x, low) in [(13isize, 21isize), (23, 23)] {
+        c.vline(x, 5, low, 5);
+        c.vline(x + 5, 5, low, 5);
+        c.hline(x - 1, x + 6, low + 1, 7);
+        c.hline(x - 1, x + 6, low + 2, 6);
+    }
+    shadow(&mut c, 19.5, 29.8, 18.5, 1.6, 8);
+    c
+}
+
+/// Bicycle rack with two bicycles in it (30x17).
+fn bike_rack() -> Canvas {
+    // 1 outline 2 tyre 3 spoke 4 red 5 blue 6 steel 7 saddle 8 shadow
+    let mut c = Canvas::new(30, 17, &[OUTLINE, "#26282c", "#7d858e", "#cf3f3a", "#3672b8", "#aab2ba", "#4b3324", SHADOW]);
+    let wheel = |c: &mut Canvas, cx: isize| {
+        for (dx, dy) in [(-1, -3), (0, -3), (1, -3), (-3, -1), (-3, 0), (-3, 1), (3, -1), (3, 0), (3, 1), (-1, 3), (0, 3), (1, 3), (-2, -2), (2, -2), (-2, 2), (2, 2)] {
+            c.set(cx + dx, 11 + dy, 2);
+        }
+        c.set(cx, 11, 3);
+    };
+    for (x0, paint) in [(1isize, 4u8), (15, 5)] {
+        wheel(&mut c, x0 + 3);
+        wheel(&mut c, x0 + 10);
+        c.line(x0 + 3, 11, x0 + 5, 6, paint);
+        c.line(x0 + 5, 7, x0 + 9, 7, paint);
+        c.line(x0 + 5, 7, x0 + 7, 11, paint);
+        c.line(x0 + 7, 11, x0 + 9, 7, paint);
+        c.line(x0 + 10, 11, x0 + 9, 4, paint);
+        c.hline(x0 + 4, x0 + 6, 5, 7);
+        c.hline(x0 + 8, x0 + 10, 3, 3);
+    }
+    c.hline(0, 29, 13, 6);
+    for x in [0isize, 14, 29] {
+        c.vline(x, 9, 14, 6);
+    }
+    shadow(&mut c, 15.0, 15.0, 14.0, 1.3, 8);
+    c
+}
+
+/// Two-tiered stone fountain (48x40).
+fn fountain() -> Canvas {
+    // 1 outline 2 stone dark 3 stone 4 stone hi 5 water dark 6 water 7 water hi 8 foam 9 shadow
+    let mut c = Canvas::new(48, 40, &[OUTLINE, "#7f7a70", "#b2ac9e", "#dcd6c6", "#2f6f96", "#4a97bd", "#86c5de", "#eef9ff", SHADOW]);
+    // The basin
+    blob(&mut c, 24.0, 28.5, 23.0, 9.0, 2);
+    blob(&mut c, 24.0, 26.0, 23.0, 8.6, 3);
+    blob(&mut c, 24.0, 25.4, 22.4, 8.0, 4);
+    blob(&mut c, 24.0, 26.0, 20.0, 6.6, 5);
+    blob(&mut c, 24.0, 26.8, 19.0, 5.6, 6);
+    for (x0, x1, y) in [(9isize, 14isize, 25isize), (33, 39, 24), (12, 18, 29), (30, 36, 29), (20, 28, 31), (7, 10, 28)] {
+        c.hline(x0, x1, y, 7);
+    }
+    for x in (4isize..46).step_by(7) {
+        c.vline(x, 31, 36, 2);
+    }
+    // The stem and the upper bowl, spilling over
+    c.rect(21, 14, 6, 14, 3);
+    c.vline(21, 14, 27, 4);
+    c.vline(26, 14, 27, 2);
+    c.hline(19, 28, 27, 2);
+    blob(&mut c, 24.0, 14.0, 11.0, 3.6, 2);
+    blob(&mut c, 24.0, 12.6, 11.0, 3.2, 4);
+    blob(&mut c, 24.0, 12.6, 9.2, 2.2, 6);
+    for x in [14isize, 16, 31, 33] {
+        c.vline(x, 14, 25, 7);
+        c.set(x, 26, 8);
+        c.set(x - 1, 26, 8);
+        c.set(x + 1, 27, 8);
+    }
+    // The jet
+    c.rect(23, 3, 2, 9, 7);
+    c.vline(23, 2, 11, 8);
+    for (x, y) in [(21isize, 4isize), (20, 6), (19, 9), (26, 4), (27, 6), (28, 9), (22, 2), (25, 2)] {
+        c.set(x, y, 8);
+    }
+    c.auto_silhouette_outline(1, 9);
+    shadow(&mut c, 24.0, 37.6, 22.5, 1.6, 9);
+    c
+}
+
+/// Cast-iron street clock with a lit face (15x42).
+fn street_clock() -> Canvas {
+    // 1 outline 2 iron dark 3 iron 4 iron hi 5 face 6 face shade 7 gold 8 shadow
+    let mut c = Canvas::new(15, 42, &[OUTLINE, "#1e3a31", "#2f5a4a", "#578a74", "#fbf3d8", "#e2d3a4", "#e6b84e", SHADOW]);
+    c.set(7, 1, 7);
+    c.hline(6, 8, 2, 3);
+    blob(&mut c, 7.5, 9.0, 6.4, 6.4, 2);
+    blob(&mut c, 7.5, 9.0, 5.4, 5.4, 7);
+    blob(&mut c, 7.5, 9.0, 4.6, 4.6, 5);
+    c.hline(5, 9, 12, 6);
+    for (x, y) in [(7isize, 5isize), (7, 13), (3, 9), (11, 9)] {
+        c.set(x, y, 2);
+    }
+    c.vline(7, 6, 9, 1);
+    c.hline(7, 9, 9, 1);
+    c.rect(6, 15, 3, 21, 3);
+    c.vline(6, 15, 35, 4);
+    c.vline(8, 15, 35, 2);
+    c.hline(5, 9, 17, 7);
+    c.hline(5, 9, 27, 2);
+    c.hline(5, 9, 35, 4);
+    c.rect(4, 36, 7, 3, 3);
+    c.hline(4, 10, 36, 4);
+    c.hline(3, 11, 38, 2);
+    c.auto_silhouette_outline(1, 8);
+    shadow(&mut c, 7.5, 39.8, 5.4, 1.2, 8);
+    c
+}
+
+/// Small round-headed street tree (22x32): green maples (0, 3), deeper green limes (1, 4), and one turning
+/// gold (2).
+fn street_tree(variant: usize) -> Canvas {
+    let leaves: [&'static str; 4] = match variant {
+        0 | 3 => ["#2f6a33", "#458a3e", "#66a84c", "#93c868"],
+        1 | 4 => ["#265c3a", "#367a48", "#54985a", "#7fb878"],
+        _ => ["#8a5a1e", "#bb8128", "#dca63c", "#f3cd66"],
+    };
+    // 1 outline 2 bark dark 3 bark 4 bark hi 5 deep leaf 6 leaf 7 leaf lit 8 leaf hi 9 shadow
+    let mut c = Canvas::new(22, 32, &[OUTLINE, "#4a3222", "#6d4a30", "#8f6743", leaves[0], leaves[1], leaves[2], leaves[3], SHADOW]);
+    // Trunk
+    c.rect(10, 18, 3, 12, 3);
+    c.vline(10, 18, 29, 4);
+    c.vline(12, 18, 29, 2);
+    c.hline(9, 13, 29, 2);
+    c.line(10, 22, 7, 18, 2);
+    c.line(12, 22, 15, 18, 2);
+    // Crown: bunches of leaves, darkest underneath
+    for (x, y, rx, ry) in [(11.0, 14.5, 9.2, 5.6), (5.6, 11.4, 4.8, 4.7), (16.4, 11.4, 4.8, 4.7), (11.0, 7.4, 7.0, 6.2)] {
+        blob(&mut c, x, y, rx, ry, 5);
+    }
+    for (x, y, rx, ry) in [(10.6, 13.2, 7.8, 4.4), (5.4, 10.4, 3.8, 3.7), (15.9, 10.4, 3.9, 3.7), (10.6, 6.6, 5.9, 5.2)] {
+        blob(&mut c, x, y, rx, ry, 6);
+    }
+    for (x, y, rx, ry) in [(9.2, 5.2, 4.0, 3.1), (4.8, 9.4, 2.5, 2.2), (15.0, 9.0, 2.7, 2.1), (8.6, 11.8, 3.7, 2.1), (14.4, 13.4, 2.2, 1.4)] {
+        blob(&mut c, x, y, rx, ry, 7);
+    }
+    for (x, y) in [(7isize, 4isize), (9, 2), (10, 4), (4, 8), (14, 8), (7, 11), (13, 13), (11, 6)] {
+        c.hline(x, x + 1, y, 8);
+    }
+    for (x, y) in [(13isize, 5isize), (14, 6), (6, 8), (11, 9), (18, 12), (5, 14), (11, 15), (15, 15)] {
+        c.hline(x, x + 1, y, 5);
+    }
+    c.auto_silhouette_outline(1, 9);
+    shadow(&mut c, 11.0, 30.2, 7.4, 1.4, 9);
     c
 }
 

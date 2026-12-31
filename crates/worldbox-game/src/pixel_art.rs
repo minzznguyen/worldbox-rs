@@ -111,14 +111,31 @@ pub fn draw_tile_16x16(
     // 1. Base 16x16 terrain fill + micro-texture
     let base_tile = match tile {
         TileKind::Scarecrow => TileKind::Farmland,
+        t if t.is_sprite_decor() => match road_mask & 0xF0 {
+            crate::render::ON_SIDEWALK => TileKind::Sidewalk,
+            crate::render::ON_DIRT => TileKind::Path,
+            _ => TileKind::Plains,
+        },
         t if t.is_decor() => TileKind::Plains,
+        TileKind::Crosswalk => TileKind::Road,
         t => t,
     };
     draw_terrain_16x16(&mut px, base_tile, x, y, h, anim_tick, th);
     match tile {
         TileKind::Road => draw_road_markings(&mut px, road_mask, x, y, th),
+        TileKind::Crosswalk => draw_crossing(&mut px, road_mask, x, y),
         TileKind::Path => draw_path_edges(&mut px, road_mask, x, y, th),
-        TileKind::FlowerBed | TileKind::PicketFence | TileKind::Wildflowers => {
+        TileKind::Sidewalk => draw_kerb(&mut px, road_mask),
+        t if t.is_sprite_decor() && base_tile == TileKind::Sidewalk => {
+            draw_kerb(&mut px, road_mask & 15);
+            if t == TileKind::StreetTree {
+                // The square of earth it grows in
+                rect(&mut px, 3, 4, 10, 10, [120, 114, 104]);
+                rect(&mut px, 4, 5, 8, 8, [104, 78, 54]);
+                rect(&mut px, 5, 6, 3, 2, [88, 64, 44]);
+            }
+        }
+        TileKind::FlowerBed | TileKind::PicketFence | TileKind::Wildflowers | TileKind::Hedge => {
             draw_flat_decor(&mut px, tile, road_mask, x, y, th);
         }
         _ => {}
@@ -347,6 +364,29 @@ fn draw_terrain_16x16(
                 let sx = (h >> 4) % 10 + 2;
                 let sy = (h >> 8) % 12 + 2;
                 rect(px, sx, sy, 3, 1, [62, 62, 66]);
+            }
+        }
+        TileKind::Sidewalk => {
+            // Concrete, poured in slabs a tile across, with the odd crack and stain
+            fill_textured(px, CONCRETE, 1);
+            if h % 3 == 0 {
+                for p in px.iter_mut() {
+                    *p = shade(*p, -5);
+                }
+            }
+            for s in 0..16 {
+                set(px, s, 0, shade(CONCRETE, 12));
+                set(px, 0, s, shade(CONCRETE, 10));
+                set(px, s, 15, shade(CONCRETE, -34));
+                set(px, 15, s, shade(CONCRETE, -30));
+            }
+            if h % 9 == 0 {
+                let (mut cx, mut cy) = ((h >> 4) % 8 + 3, 1);
+                while cy < 14 {
+                    set(px, cx, cy, shade(CONCRETE, -26));
+                    cy += 1;
+                    cx = (cx + (hash2(x + cy, y) & 1)).min(14);
+                }
             }
         }
         TileKind::Path => {
@@ -678,6 +718,48 @@ fn draw_road_markings(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize, th:
 }
 
 const PATH_DIRT: [u8; 3] = [184, 160, 118];
+const CONCRETE: [u8; 3] = [193, 188, 177];
+
+/// The stripes of a zebra crossing, along the way the traffic goes (see `render::crossing_mask_at`).
+fn draw_crossing(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize) {
+    let across = mask == 1;
+    for s in 0..16usize {
+        for d in 1..15usize {
+            if s % 5 > 2 || s == 15 {
+                continue;
+            }
+            let (sx, sy) = if across { (d, s) } else { (s, d) };
+            if hash2(x * 16 + sx, y * 16 + sy) % 13 != 0 {
+                set(px, sx, sy, shade([222, 221, 212], (hash2(sx + x, sy + y) & 3) as i16 * 3 - 6));
+            }
+        }
+    }
+}
+
+/// The edges of a sidewalk (see `render::kerb_mask_at` for the bits): a kerbstone and the gutter
+/// below it along the street, and grass creeping up to it everywhere else.
+fn draw_kerb(px: &mut [[u8; 3]; 256], mask: u8) {
+    let at = |side: usize, s: usize, d: usize| match side {
+        0 => (s, d),
+        1 => (s, 15 - d),
+        2 => (d, s),
+        _ => (15 - d, s),
+    };
+    for side in 0..4 {
+        for s in 0..16 {
+            if mask & (1 << side) != 0 {
+                let joint = s % 8 == 7;
+                for (d, c) in [(0, [98, 96, 92]), (1, [226, 222, 211]), (2, [214, 209, 197]), (3, [160, 154, 143])] {
+                    let (sx, sy) = at(side, s, d);
+                    set(px, sx, sy, if joint && d > 0 { shade(c, -24) } else { c });
+                }
+            } else if mask & (16 << side) != 0 {
+                let (sx, sy) = at(side, s, 0);
+                set(px, sx, sy, [112, 118, 84]);
+            }
+        }
+    }
+}
 
 /// Paints the flat town decor into its grass (the standing decor is drawn as sprites):
 /// flower beds and picket fences use `mask` (see `render::same_kind_mask_at`: bit 0 = joins the
@@ -745,6 +827,46 @@ fn draw_flat_decor(
                     let joint = (s + x + y) % 4 == 0;
                     set(px, ox, oy, if joint { stone_dark } else { stone });
                     set(px, ix, iy, stone_dark);
+                }
+            }
+        }
+        TileKind::Hedge => {
+            // Clipped box: a lit top, a face in shade towards us, and its shadow on the grass
+            let (n, s, w, e) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0);
+            let (x0, x1) = (if w { 0 } else { 2 }, if e { 15 } else { 13 });
+            let (y0, y1) = (if n { 0 } else { 1 }, if s { 15 } else { 13 });
+            let (outline, face, top, lit) = ([26, 54, 30], [42, 88, 42], [64, 122, 54], [92, 154, 70]);
+            for sy in y0..=y1 {
+                for sx in x0..=x1 {
+                    let k = hash2(x * 16 + sx, y * 16 + sy);
+                    let front = !s && sy + 5 > y1;
+                    let base = if front { face } else { top };
+                    let c = match k % 7 {
+                        0 | 1 => shade(base, -12),
+                        2 if !front => lit,
+                        3 => shade(base, 8),
+                        _ => base,
+                    };
+                    set(px, sx, sy, c);
+                }
+            }
+            for sx in x0..=x1 {
+                if !n {
+                    set(px, sx, y0, outline);
+                    set(px, sx, y0 + 1, lit);
+                }
+                if !s {
+                    set(px, sx, y1, outline);
+                    set(px, sx, y1 + 1, shade(grass, -38));
+                }
+            }
+            for sy in y0..=y1 {
+                if !w {
+                    set(px, x0, sy, outline);
+                }
+                if !e {
+                    set(px, x1, sy, outline);
+                    set(px, x1 + 1, sy, shade(grass, -30));
                 }
             }
         }

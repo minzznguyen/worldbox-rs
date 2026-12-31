@@ -1,15 +1,17 @@
 //! Cold Crown, the abandoned ski resort (core village/ski_resort.rs) on the mountain that lies
 //! across four worlds (core village/ski_mountain.rs): the mountain itself painted over the ground,
-//! its lifts still going round, the things left lying about, snow falling, and firs under snow.
+//! what's left of its lifts, the things left lying about, snow falling, and firs under snow.
 //! The giants that live here are nephilim.rs's.
 //! Scenery only, drawn by each viewer's page, like the logging town (camp.rs).
 
 use bevy::prelude::*;
 use bevy::utils::Instant;
+use worldbox_core::village::scale::Scaled;
 use worldbox_core::village::ski_mountain::{colour, snow, Grade, Quarter, Which};
 use worldbox_core::village::ski_resort::{local, on_rink, quarter_of, resort_props, ResortThing, LIFTS, RINK};
 use worldbox_core::{TileKind, World, WORLD_H, WORLD_W};
 
+use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::nephilim::{fbm, hash, image_of, tile_to_world, Sheet, OUTLINE};
 use crate::SandboxRes;
 
@@ -29,13 +31,13 @@ const STRIP: usize = 60;
 /// How long to spend painting it each frame.
 const BUDGET_MS: u128 = 14;
 /// World units per pixel for the things standing about.
-const THING_SCALE: f32 = 0.9;
+const THING_SCALE: f32 = worldbox_core::village::scale::THING_PER_PX;
 /// How high the cable runs over the foot of its towers, and how far apart its two sides are.
 const CABLE_UP: f32 = 46.0;
 const CABLE_OUT: f32 = 11.0;
-/// Tiles between one chair and the next, and tiles a second.
+/// Tiles between one chair and the next, and how far the slack cable hangs down between towers.
 const CHAIR_GAP: f32 = 13.0;
-const LIFT_SPEED: f32 = 2.2;
+const SAG: f32 = 9.0;
 const FLAKES: usize = 170;
 
 type Rgb = [u8; 3];
@@ -45,6 +47,8 @@ const BLUE: Rgb = [140, 166, 210];
 const ICE: Rgb = [168, 218, 242];
 const STEEL: Rgb = [132, 140, 158];
 const STEEL_DK: Rgb = [84, 90, 110];
+const RUST: Rgb = [150, 88, 58];
+const RUST_DK: Rgb = [104, 60, 48];
 const RED: Rgb = [198, 52, 56];
 const RED_DK: Rgb = [140, 34, 44];
 const YELLOW: Rgb = [240, 186, 62];
@@ -147,7 +151,7 @@ pub(crate) fn draw_fir(v: u32) -> Sheet {
 }
 
 /// One of the things, as a picture.
-fn draw_thing(thing: ResortThing) -> Sheet {
+pub(crate) fn draw_thing(thing: ResortThing) -> Sheet {
     let v = Vec2::new;
     match thing {
         ResortThing::WelcomeSign => {
@@ -540,6 +544,26 @@ fn draw_thing(thing: ResortThing) -> Sheet {
             heap(&mut s, 20.0, 26.0, 14.0);
             s
         }
+        ResortThing::FallenCabin => {
+            // On its side, windows up, half dug into the snow.
+            let mut s = Sheet::new(58, 42);
+            heap(&mut s, 29.0, 36.0, 26.0);
+            s.part(|l| l.limb(&[v(47.0, 19.0), v(55.0, 14.0), v(56.0, 6.0)], 1.1, 1.1, STEEL_DK));
+            s.part(|l| {
+                l.limb(&[v(14.0, 27.0), v(42.0, 20.0)], 11.0, 11.0, RED);
+                l.limb(&[v(16.0, 36.0), v(44.0, 29.0)], 2.6, 2.6, RED_DK);
+            });
+            s.part(|l| l.limb(&[v(18.0, 25.5), v(37.0, 20.8)], 5.0, 5.0, VOID));
+            for (a, b) in [(v(14.0, 22.0), v(19.0, 25.0)), (v(28.0, 27.0), v(27.0, 23.0)), (v(41.0, 19.0), v(36.0, 21.0))] {
+                s.limb(&[a, b], 1.2, 0.4, SHADE);
+            }
+            // The door, off its runner.
+            s.part(|l| l.limb(&[v(8.0, 33.0), v(4.0, 21.0)], 2.2, 2.2, RED_DK));
+            snowed(&mut s, 4, 19);
+            heap(&mut s, 12.0, 38.0, 11.0);
+            heap(&mut s, 42.0, 36.5, 13.0);
+            s
+        }
         ResortThing::Sled => {
             let mut s = Sheet::new(34, 18);
             s.part(|l| l.limb(&[v(5.0, 14.0), v(26.0, 14.0), v(31.0, 8.0)], 0.9, 0.9, STEEL_DK));
@@ -568,8 +592,8 @@ fn draw_thing(thing: ResortThing) -> Sheet {
     }
 }
 
-/// A lift tower: a steel post, its crossarm and the wheels the cable runs over.
-fn draw_tower(dead: bool) -> Sheet {
+/// A lift tower: a steel post, its crossarm and the wheels the cable ran over.
+pub(crate) fn draw_tower() -> Sheet {
     let mut s = Sheet::new(44, 62);
     heap(&mut s, 22.0, 57.0, 9.0);
     s.part(|l| {
@@ -579,7 +603,8 @@ fn draw_tower(dead: bool) -> Sheet {
             rect(l, 17, y, 2, 1, STEEL_DK);
         }
     });
-    s.part(|l| rect(l, 5, 6, 34, 4, if dead { STEEL_DK } else { YELLOW }));
+    s.part(|l| rect(l, 5, 6, 34, 4, STEEL_DK));
+    rust(&mut s, 22);
     for x in [10.0f32, 34.0] {
         for dx in [-3.0f32, 0.0, 3.0] {
             s.part(|l| l.blob(x + dx, 11.5, 1.5, 1.5, VOID));
@@ -593,54 +618,83 @@ fn draw_tower(dead: bool) -> Sheet {
     s
 }
 
-/// Which chair: an empty one, or one with a passenger too big for it.
-fn draw_chair(rider: bool) -> Sheet {
-    let v = Vec2::new;
-    let mut s = Sheet::new(40, 56);
-    s.part(|l| l.limb(&[v(20.0, 1.0), v(20.0, 14.0), v(27.0, 20.0), v(27.0, 34.0)], 0.9, 0.9, STEEL_DK));
-    s.part(|l| {
-        rect(l, 9, 22, 22, 8, RED);
-        rect(l, 9, 28, 22, 2, RED_DK);
-    });
-    if rider {
-        // Hunched on it with his knees up and his feet hanging, hair white with frost.
-        let (skin, dark, hair) = ([130, 146, 178], [98, 112, 146], [206, 220, 240]);
-        s.part(|l| {
-            l.blob(20.0, 22.0, 11.0, 9.0, skin);
-            l.blob(20.0, 14.0, 8.0, 6.0, skin);
-        });
-        s.part(|l| {
-            l.blob(20.0, 9.0, 5.4, 5.6, skin);
-            l.limb(&[v(16.0, 8.0), v(24.0, 8.0)], 0.6, 0.6, dark);
-        });
-        rect(&mut s, 17, 9, 2, 1, EYE);
-        rect(&mut s, 22, 9, 2, 1, EYE);
-        s.part(|l| {
-            l.blob(20.0, 4.5, 5.6, 2.8, hair);
-            l.limb(&[v(14.5, 5.0), v(12.0, 16.0)], 1.8, 0.9, hair);
-            l.limb(&[v(25.5, 5.0), v(28.0, 16.0)], 1.8, 0.9, hair);
-            l.limb(&[v(20.0, 14.0), v(20.0, 23.0)], 3.0, 1.0, hair);
-        });
-        for (x, k) in [(13.0f32, -1.0f32), (27.0, 1.0)] {
-            s.part(|l| {
-                l.limb(&[v(x, 29.0), v(x + k * 2.0, 38.0), v(x + k, 48.0)], 3.8, 2.6, skin);
-                l.blob(x + k * 2.0, 50.5, 3.8, 1.9, dark);
-            });
+/// Rust run down whatever steel has been drawn so far.
+fn rust(s: &mut Sheet, salt: u32) {
+    for x in 0..s.w as i32 {
+        for y in 0..s.h as i32 {
+            if matches!(s.get(x, y), Some(c) if c == STEEL || c == STEEL_DK) && hash(x, y / 6, salt) < 0.24 {
+                s.dot(x, y, if hash(x, y, salt + 1) < 0.5 { RUST } else { RUST_DK });
+            }
         }
-        s.part(|l| l.blob(20.0, 30.0, 10.0, 3.8, [118, 82, 54]));
     }
-    s.part(|l| rect(l, 8, 32, 24, 3, STEEL_DK));
-    snowed(&mut s, 2, 17);
-    if !rider {
-        for (x, y1) in [(11, 40), (18, 38), (25, 42), (30, 39)] {
-            rect(&mut s, x, 36, 1, y1 - 36, ICE);
+}
+
+/// One that's snapped halfway up: a stump, and the top of it hanging over with its crossarm in
+/// the snow.
+pub(crate) fn draw_snapped_tower() -> Sheet {
+    let v = Vec2::new;
+    let mut s = Sheet::new(80, 62);
+    heap(&mut s, 40.0, 57.0, 9.0);
+    heap(&mut s, 63.0, 57.0, 14.0);
+    // The crossarm, stood on one end.
+    s.part(|l| l.limb(&[v(56.0, 29.0), v(71.0, 56.0)], 2.2, 2.2, STEEL_DK));
+    // The upper half, folded over at the break.
+    s.part(|l| {
+        l.limb(&[v(40.0, 30.0), v(46.0, 28.0), v(63.0, 43.0)], 3.2, 2.8, STEEL);
+        l.limb(&[v(42.0, 33.0), v(46.0, 31.0), v(62.0, 45.5)], 1.0, 1.0, STEEL_DK);
+    });
+    s.part(|l| {
+        rect(l, 37, 31, 6, 26, STEEL);
+        rect(l, 41, 31, 2, 26, STEEL_DK);
+        for y in (34..54).step_by(5) {
+            rect(l, 35, y, 2, 1, STEEL_DK);
         }
+    });
+    // Torn steel at the break.
+    s.part(|l| {
+        l.limb(&[v(37.5, 32.0), v(36.0, 24.0)], 1.2, 0.5, STEEL_DK);
+        l.limb(&[v(40.0, 31.0), v(41.0, 22.0)], 1.2, 0.5, STEEL);
+    });
+    rust(&mut s, 23);
+    for (x, y) in [(55.0f32, 32.0f32), (57.0, 35.5), (69.0, 49.0), (71.0, 52.5)] {
+        s.part(|l| l.blob(x - 2.5, y + 1.0, 1.5, 1.5, VOID));
+    }
+    snowed(&mut s, 4, 16);
+    heap(&mut s, 40.0, 59.0, 8.0);
+    heap(&mut s, 69.0, 58.5, 9.0);
+    for (x, y0, y1) in [(47, 33, 40), (51, 37, 47), (55, 41, 48)] {
+        rect(&mut s, x, y0, 1, y1 - y0, ICE);
     }
     s
 }
 
-/// Which cabin: empty, or with something folded up inside, its eyes at the glass.
-fn draw_cabin(rider: bool) -> Sheet {
+/// An empty chair, still on the cable. Now and then one hangs by a single bolt (`askew`).
+fn draw_chair(askew: bool) -> Sheet {
+    let v = Vec2::new;
+    let mut s = Sheet::new(40, 56);
+    s.part(|l| l.limb(&[v(20.0, 1.0), v(20.0, 14.0), v(27.0, 20.0), v(27.0, 34.0)], 0.9, 0.9, STEEL_DK));
+    if askew {
+        s.part(|l| {
+            l.limb(&[v(26.0, 21.0), v(13.0, 41.0)], 4.0, 4.0, RED);
+            l.limb(&[v(29.0, 23.0), v(16.0, 43.0)], 1.0, 1.0, RED_DK);
+        });
+        s.part(|l| l.limb(&[v(31.0, 26.0), v(18.0, 47.0)], 1.5, 1.5, STEEL_DK));
+    } else {
+        s.part(|l| {
+            rect(l, 9, 22, 22, 8, RED);
+            rect(l, 9, 28, 22, 2, RED_DK);
+        });
+        s.part(|l| rect(l, 8, 32, 24, 3, STEEL_DK));
+        for (x, y1) in [(11, 40), (18, 38), (25, 42), (30, 39)] {
+            rect(&mut s, x, 36, 1, y1 - 36, ICE);
+        }
+    }
+    snowed(&mut s, 2, 17);
+    s
+}
+
+/// An empty cabin, still on the cable. Now and then one's lost its glass and its door (`askew`).
+fn draw_cabin(askew: bool) -> Sheet {
     let v = Vec2::new;
     let mut s = Sheet::new(34, 50);
     s.part(|l| l.limb(&[v(17.0, 1.0), v(17.0, 15.0)], 1.0, 1.0, STEEL_DK));
@@ -649,22 +703,16 @@ fn draw_cabin(rider: bool) -> Sheet {
         rect(l, 7, 14, 20, 3, RED_DK);
         rect(l, 5, 38, 24, 6, RED_DK);
     });
-    s.part(|l| {
-        rect(l, 8, 20, 18, 12, if rider { VOID } else { [86, 124, 164] });
-    });
-    if rider {
-        rect(&mut s, 11, 25, 3, 2, EYE);
-        rect(&mut s, 19, 25, 3, 2, EYE);
-        // A hand hanging out of the door.
-        s.part(|l| {
-            l.limb(&[v(25.0, 34.0), v(30.0, 42.0)], 2.2, 1.6, [130, 146, 178]);
-            l.blob(30.5, 44.0, 2.4, 2.4, [98, 112, 146]);
-        });
+    s.part(|l| rect(l, 8, 20, 18, 12, if askew { VOID } else { [86, 124, 164] }));
+    if askew {
+        // What's left of the glass, and the doorway open on nothing.
+        for (a, b) in [(v(9.0, 21.0), v(12.0, 25.0)), (v(24.0, 21.0), v(21.0, 24.0)), (v(10.0, 31.0), v(13.0, 28.0))] {
+            s.limb(&[a, b], 1.0, 0.4, SHADE);
+        }
+        s.part(|l| rect(l, 17, 20, 9, 23, VOID));
     } else {
         s.limb(&[v(10.0, 30.0), v(17.0, 21.0)], 0.8, 0.8, SHADE);
         rect(&mut s, 16, 20, 2, 12, RED_DK);
-    }
-    if !rider {
         words(&mut s, 17, 34, "CC", CREAM, 1);
     }
     s.part(|l| rect(l, 4, 13, 26, 3, STEEL_DK));
@@ -864,7 +912,9 @@ impl SkiScene {
 #[derive(Clone)]
 struct Pictures {
     things: Vec<(ResortThing, Handle<Image>, Vec2)>,
+    /// Standing, and snapped.
     towers: [(Handle<Image>, Vec2); 2],
+    /// Hanging as they should, and not.
     chairs: [(Handle<Image>, Vec2); 2],
     cabins: [(Handle<Image>, Vec2); 2],
     dot: Handle<Image>,
@@ -872,11 +922,13 @@ struct Pictures {
     drift: Handle<Image>,
 }
 
-/// A chair or cabin on its way round: which lift, and where on the loop it started (0 to 1).
+/// A chair or cabin that's going nowhere: where on the cable it hangs, how crooked, and its own
+/// time in the wind.
 #[derive(Component)]
-pub struct Riding {
-    lift: usize,
-    from: f32,
+pub struct Hanging {
+    at: Vec2,
+    tilt: f32,
+    phase: f32,
     tall: f32,
 }
 
@@ -905,7 +957,7 @@ fn pictures(images: &mut Assets<Image>, scene: &mut SkiScene) -> Pictures {
     };
     let p = Pictures {
         things: Vec::new(),
-        towers: [lay(draw_tower(false)), lay(draw_tower(true))],
+        towers: [lay(draw_tower()), lay(draw_snapped_tower())],
         chairs: [lay(draw_chair(false)), lay(draw_chair(true))],
         cabins: [lay(draw_cabin(false)), lay(draw_cabin(true))],
         dot: image_of(images, 1, 1, vec![255; 4]),
@@ -927,6 +979,37 @@ fn cable(p: (f32, f32), side: f32, ox: f32, oy: f32) -> Vec2 {
     tile_to_world(p.0 - ox, p.1 - oy) + Vec2::new(side * CABLE_OUT, CABLE_UP)
 }
 
+/// The same a part of the way (0 to 1) from one tower to the next, where it hangs slack.
+fn slack(a: (f32, f32), b: (f32, f32), t: f32, side: f32, ox: f32, oy: f32) -> Vec2 {
+    cable(a, side, ox, oy).lerp(cable(b, side, ox, oy), t) - Vec2::new(0.0, SAG * 4.0 * t * (1.0 - t))
+}
+
+/// How many points of a fallen cable are up in the air.
+const DROP: usize = 7;
+
+/// A cable that's come down, from the head of the tower at `a` to the ground, and away along it
+/// towards the snapped one at `b`.
+fn fallen_cable(a: (f32, f32), b: (f32, f32), side: f32, salt: i32, ox: f32, oy: f32) -> Vec<Vec2> {
+    let head = cable(a, side, ox, oy);
+    let (from, to) = (tile_to_world(a.0 - ox, a.1 - oy), tile_to_world(b.0 - ox, b.1 - oy));
+    let on_ground = |t: f32| {
+        let bend = ((t * 9.0 + salt as f32 + side).sin() * 9.0 + side * CABLE_OUT) * (1.0 - t * 0.5);
+        from.lerp(to, t) + (to - from).perp().normalize_or_zero() * bend
+    };
+    let touches = on_ground(0.3);
+    let mut out: Vec<Vec2> = (0..DROP)
+        .map(|k| {
+            let t = k as f32 / (DROP - 1) as f32;
+            // Straight down at first, and out along the snow at the foot of it.
+            Vec2::new(head.x + (touches.x - head.x) * t.powf(1.6), head.y + (touches.y - head.y) * t.powf(0.8))
+        })
+        .collect();
+    // (One side reaches the wreck, the other falls short.)
+    let reach = if side > 0.0 { 0.96 } else { 0.7 };
+    out.extend((1..=10).map(|k| on_ground(0.3 + (reach - 0.3) * k as f32 / 10.0)));
+    out
+}
+
 /// Lays the resort out when one of its worlds shows, and clears it away when it goes.
 pub fn sync_ski(mut commands: Commands, sandbox: Res<SandboxRes>, mut images: ResMut<Assets<Image>>, mut scene: ResMut<SkiScene>) {
     let world = &sandbox.world;
@@ -944,12 +1027,12 @@ pub fn sync_ski(mut commands: Commands, sandbox: Res<SandboxRes>, mut images: Re
     scene.painting = Some(Painting::new(world, which));
     let mut pics = pictures(&mut images, &mut scene);
     let (ox, oy) = ((which.0 * WORLD_W) as f32, (which.1 * WORLD_H) as f32);
-    let depth = |y: f32| 2.0 + y / WORLD_H as f32 * 0.5;
+    use crate::render::depth;
     let props = resort_props(which);
     for p in &props {
         if !pics.things.iter().any(|x| x.0 == p.thing) {
             let s = draw_thing(p.thing);
-            let size = Vec2::new(s.w as f32, s.h as f32) * THING_SCALE;
+            let size = Vec2::new(s.w as f32, s.h as f32) * p.thing.per_px();
             pics.things.push((p.thing, image_of(&mut images, s.w, s.h, s.finish()), size));
         }
     }
@@ -967,9 +1050,9 @@ pub fn sync_ski(mut commands: Commands, sandbox: Res<SandboxRes>, mut images: Re
             }
             for (n, lift) in LIFTS.iter().enumerate() {
                 let feet = lift.towers();
-                for &(x, y) in &feet {
+                for (i, &(x, y)) in feet.iter().enumerate() {
                     let Some((lx, ly)) = local(which, x, y) else { continue };
-                    let (image, size) = pics.towers[!lift.running as usize].clone();
+                    let (image, size) = pics.towers[lift.snapped.contains(&i) as usize].clone();
                     let at = tile_to_world(lx, ly);
                     kids.spawn((
                         Sprite { image, custom_size: Some(size), ..default() },
@@ -977,30 +1060,55 @@ pub fn sync_ski(mut commands: Commands, sandbox: Res<SandboxRes>, mut images: Re
                     ));
                 }
                 let near = |p: (f32, f32)| p.0 > ox - 30.0 && p.0 < ox + WORLD_W as f32 + 30.0 && p.1 > oy - 30.0 && p.1 < oy + WORLD_H as f32 + 30.0;
-                for w in feet.windows(2).filter(|w| near(w[0]) && near(w[1])) {
-                    for side in [-1.0f32, 1.0] {
-                        // The dead lift's cable has parted on one side, high up.
-                        if !lift.running && side > 0.0 && w[0].1 < 200.0 && w[0].1 > 150.0 {
-                            continue;
-                        }
-                        let (a, b) = (cable(w[0], side, ox, oy), cable(w[1], side, ox, oy));
-                        let (mid, d) = ((a + b) * 0.5, b - a);
+                let mut wire = |pts: &[Vec2], z: &dyn Fn(Vec2) -> f32| {
+                    for w in pts.windows(2) {
+                        let (mid, d) = ((w[0] + w[1]) * 0.5, w[1] - w[0]);
                         kids.spawn((
-                            Sprite { image: pics.dot.clone(), color: Color::srgb_u8(44, 48, 66), custom_size: Some(Vec2::new(d.length(), 1.1)), ..default() },
-                            Transform::from_xyz(mid.x, mid.y, 2.506).with_rotation(Quat::from_rotation_z(d.y.atan2(d.x))),
+                            Sprite { image: pics.dot.clone(), color: Color::srgb_u8(44, 48, 66), custom_size: Some(Vec2::new(d.length() + 0.4, 1.1)), ..default() },
+                            Transform::from_xyz(mid.x, mid.y, z(mid)).with_rotation(Quat::from_rotation_z(d.y.atan2(d.x))),
                         ));
                     }
+                };
+                for (i, w) in feet.windows(2).enumerate().filter(|(_, w)| near(w[0]) && near(w[1])) {
+                    for side in [-1.0f32, 1.0] {
+                        if !lift.is_down(i) {
+                            let pts: Vec<Vec2> = (0..=8).map(|k| slack(w[0], w[1], k as f32 / 8.0, side, ox, oy)).collect();
+                            wire(&pts, &|_| 2.506);
+                            continue;
+                        }
+                        // Down: from the head of whichever tower still stands, along the ground to the other.
+                        let up = [(i, w[0], w[1]), (i + 1, w[1], w[0])].into_iter().find(|t| !lift.snapped.contains(&t.0));
+                        let Some((_, a, b)) = up else { continue };
+                        let pts = fallen_cable(a, b, side, (n * 10 + i) as i32, ox, oy);
+                        let (hangs, lies) = pts.split_at(DROP);
+                        wire(hangs, &|_| 2.506);
+                        wire(&[&hangs[DROP - 1..], lies].concat(), &|p| depth((0.5 - p.y / WORLD_SPRITE_H) * WORLD_H as f32) - 0.002);
+                    }
                 }
-                let chairs = (lift.length() * 2.0 / CHAIR_GAP).round() as usize;
+                let chairs = (lift.length() / CHAIR_GAP).round() as usize;
                 for k in 0..chairs {
-                    let rider = lift.running && k % 5 == 2;
-                    let (image, size) = if lift.cabins { &pics.cabins } else { &pics.chairs }[rider as usize].clone();
-                    kids.spawn((
-                        Sprite { image, custom_size: Some(size), ..default() },
-                        Transform::from_xyz(0.0, 0.0, 2.508),
-                        Visibility::Hidden,
-                        Riding { lift: n, from: k as f32 / chairs as f32, tall: size.y },
-                    ));
+                    let along = (k as f32 + 0.5) / chairs as f32 * (feet.len() - 1) as f32;
+                    let i = along as usize;
+                    for side in [-1.0f32, 1.0] {
+                        // Gone with the cable, or on their own.
+                        let r = |s: i32| hash((n * 100 + k * 2) as i32 + (side > 0.0) as i32, s, 101);
+                        if lift.is_down(i) || r(1) < 0.18 || !near(feet[i]) {
+                            continue;
+                        }
+                        let at = slack(feet[i], feet[i + 1], along.fract(), side, ox, oy);
+                        let foot = at.y - CABLE_UP;
+                        if at.x.abs() > WORLD_SPRITE_W * 0.5 - 10.0 || foot.abs() > WORLD_SPRITE_H * 0.5 - 10.0 {
+                            continue;
+                        }
+                        let askew = r(2) < 0.3;
+                        let (image, size) = if lift.cabins { &pics.cabins } else { &pics.chairs }[askew as usize].clone();
+                        let tilt = if askew { (r(3) - 0.5).signum() * (0.2 + r(4) * 0.2) } else { (r(3) - 0.5) * 0.1 };
+                        kids.spawn((
+                            Sprite { image, custom_size: Some(size), ..default() },
+                            Transform::from_xyz(at.x, at.y, 2.508),
+                            Hanging { at, tilt, phase: r(5) * 40.0, tall: size.y },
+                        ));
+                    }
                 }
             }
             for k in 0..FLAKES {
@@ -1044,17 +1152,17 @@ pub fn paint_mountain(mut commands: Commands, mut images: ResMut<Assets<Image>>,
     }
 }
 
-/// Runs the lifts and the weather. All of it hides while a building's inside fills the view.
+/// Runs the weather, and rocks what's left on the lifts in it. All of it hides while a building's inside fills the view.
 #[allow(clippy::type_complexity)]
 pub fn animate_ski(
     time: Res<Time>,
     sandbox: Res<SandboxRes>,
     scene: Res<SkiScene>,
     camera: Query<(&Transform, &OrthographicProjection), With<Camera2d>>,
-    mut riding: Query<(&Riding, &mut Transform, &mut Visibility), (Without<Camera2d>, Without<Flake>, Without<Blown>)>,
-    mut flakes: Query<(&Flake, &mut Transform, &mut Sprite), (Without<Camera2d>, Without<Riding>, Without<Blown>)>,
-    mut blown: Query<(&Blown, &mut Transform, &mut Sprite), (Without<Camera2d>, Without<Riding>, Without<Flake>)>,
-    mut vis: Query<&mut Visibility, Without<Riding>>,
+    mut hanging: Query<(&Hanging, &mut Transform), (Without<Camera2d>, Without<Flake>, Without<Blown>)>,
+    mut flakes: Query<(&Flake, &mut Transform, &mut Sprite), (Without<Camera2d>, Without<Hanging>, Without<Blown>)>,
+    mut blown: Query<(&Blown, &mut Transform, &mut Sprite), (Without<Camera2d>, Without<Hanging>, Without<Flake>)>,
+    mut vis: Query<&mut Visibility>,
     mut report_in: Local<f32>,
 ) {
     let (Some(root), Some(which)) = (scene.root, scene.showing) else { return };
@@ -1075,28 +1183,11 @@ pub fn animate_ski(
     if inside {
         return;
     }
-    let (ox, oy) = ((which.0 * WORLD_W) as f32, (which.1 * WORLD_H) as f32);
-    for (r, mut tf, mut v) in &mut riding {
-        let lift = &LIFTS[r.lift];
-        let moved = if lift.running { t * LIFT_SPEED / (lift.length() * 2.0) } else { 0.0 };
-        let round = (r.from + moved).fract();
-        // Up one side, down the other, and across at the stations.
-        let (along, side) = if round < 0.5 { (round * 2.0, 1.0f32) } else { (2.0 - round * 2.0, -1.0) };
-        let turn = (along.min(1.0 - along) * lift.length() / 1.6).min(1.0);
-        let p = lift.at(along);
-        let here = local(which, p.0, p.1);
-        let want = if here.is_some() { Visibility::Inherited } else { Visibility::Hidden };
-        if *v != want {
-            *v = want;
-        }
-        if here.is_some() {
-            let at = cable(p, side * turn, ox, oy);
-            let gust = (t * if lift.running { 1.6 } else { 0.9 } + r.from * 40.0).sin() * if lift.running { 0.05 } else { 0.11 };
-            tf.rotation = Quat::from_rotation_z(gust);
-            let hang = r.tall * 0.5;
-            tf.translation.x = at.x + gust.sin() * hang;
-            tf.translation.y = at.y - gust.cos() * hang;
-        }
+    for (h, mut tf) in &mut hanging {
+        let lean = h.tilt + (t * 0.9 + h.phase).sin() * 0.05;
+        tf.rotation = Quat::from_rotation_z(lean);
+        tf.translation.x = h.at.x + lean.sin() * h.tall * 0.5;
+        tf.translation.y = h.at.y - lean.cos() * h.tall * 0.5;
     }
     if let Ok((cam, view)) = camera.get_single() {
         let area = view.area.size().max(Vec2::splat(1.0));
@@ -1149,7 +1240,7 @@ mod tests {
             save(&format!("Fir{v}"), &draw_fir(v));
         }
         for k in [false, true] {
-            save(&format!("Tower{k}"), &draw_tower(k));
+            save(&format!("Tower{k}"), &if k { draw_snapped_tower() } else { draw_tower() });
             save(&format!("Chair{k}"), &draw_chair(k));
             save(&format!("Cabin{k}"), &draw_cabin(k));
         }

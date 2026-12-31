@@ -61,7 +61,7 @@ fn road_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
             && ny >= 0
             && (nx as usize) < WORLD_W
             && (ny as usize) < WORLD_H
-            && world.tiles[ny as usize * WORLD_W + nx as usize] == TileKind::Road
+            && world.tiles[ny as usize * WORLD_W + nx as usize].is_road()
     };
     let mut m = 0u8;
     let run_h = |oy: isize| (road(-1, 0) && road(-1, oy)) || (road(1, 0) && road(1, oy));
@@ -78,19 +78,35 @@ fn road_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
     if road(-1, 0) && !road(1, 0) && !road(-2, 0) && run_v(-1) {
         m |= 8;
     }
-    if !road(0, -1) {
+    // (Where there's a sidewalk it has a kerb of its own, and the asphalt runs up to that.)
+    let verge = |dx: isize, dy: isize| {
+        let (nx, ny) = (x as isize + dx, y as isize + dy);
+        let kerb = nx >= 0 && ny >= 0 && (nx as usize) < WORLD_W && (ny as usize) < WORLD_H && {
+            let t = world.tiles[ny as usize * WORLD_W + nx as usize];
+            // (Nor does it stop short where it turns to dirt.)
+            t == TileKind::Sidewalk || t == TileKind::Path && dy == 0 || t.is_sprite_decor() && stands_on(world, nx as usize, ny as usize) == ON_SIDEWALK
+        };
+        !road(dx, dy) && !kerb
+    };
+    if verge(0, -1) {
         m |= 16;
     }
-    if !road(0, 1) {
+    if verge(0, 1) {
         m |= 32;
     }
-    if !road(-1, 0) {
+    if verge(-1, 0) {
         m |= 64;
     }
-    if !road(1, 0) {
+    if verge(1, 0) {
         m |= 128;
     }
     m
+}
+
+/// Which way the traffic goes over a zebra crossing: 1 for left and right, 0 for up and down.
+fn crossing_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
+    let road = |nx: usize| nx < WORLD_W && world.tiles[y * WORLD_W + nx].is_road();
+    (road(x.wrapping_sub(1)) && road(x + 1)) as u8
 }
 
 /// Which sides of a dirt path meet other ground (not dirt path or road):
@@ -98,14 +114,10 @@ fn road_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
 fn path_edge_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
     let joined = |dx: isize, dy: isize| -> bool {
         let (nx, ny) = (x as isize + dx, y as isize + dy);
-        nx >= 0
-            && ny >= 0
-            && (nx as usize) < WORLD_W
-            && (ny as usize) < WORLD_H
-            && matches!(
-                world.tiles[ny as usize * WORLD_W + nx as usize],
-                TileKind::Path | TileKind::Road
-            )
+        nx >= 0 && ny >= 0 && (nx as usize) < WORLD_W && (ny as usize) < WORLD_H && {
+            let t = world.tiles[ny as usize * WORLD_W + nx as usize];
+            t.is_paved() || t.is_sprite_decor() && stands_on(world, nx as usize, ny as usize) != 0
+        }
     };
     let mut m = 0u8;
     if !joined(0, -1) {
@@ -133,6 +145,54 @@ fn path_edge_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
         m |= 128;
     }
     m
+}
+
+/// How a sidewalk meets what's round it. Bits 0-3: asphalt above / below / to the left / to the right
+/// (where the kerb goes). Bits 4-7: open ground there.
+fn kerb_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
+    let mut m = 0u8;
+    for (i, (dx, dy)) in [(0isize, -1isize), (0, 1), (-1, 0), (1, 0)].into_iter().enumerate() {
+        let (nx, ny) = (x as isize + dx, y as isize + dy);
+        if nx < 0 || ny < 0 || nx as usize >= WORLD_W || ny as usize >= WORLD_H {
+            continue;
+        }
+        let (nx, ny) = (nx as usize, ny as usize);
+        let t = world.tiles[ny * WORLD_W + nx];
+        if t.is_road() {
+            m |= 1 << i;
+        } else if !t.is_paved() && !(t.is_sprite_decor() && stands_on(world, nx, ny) == ON_SIDEWALK) {
+            m |= 16 << i;
+        }
+    }
+    m
+}
+
+/// What a standing piece of decor has under it, going by what's round it (see `stands_on`).
+/// (The lowest four bits are for the kerb, as in `kerb_mask_at`.)
+pub const ON_SIDEWALK: u8 = 16;
+pub const ON_DIRT: u8 = 32;
+
+/// The ground a lamp, a bench or the like was put down on: the sidewalk or the path if it's in the
+/// line of one, or else grass (0).
+fn stands_on(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
+    // (What's next to it that way, past anything else that's standing there.)
+    let past = |dx: isize, dy: isize| {
+        (1..=4)
+            .map_while(|n| {
+                let (nx, ny) = (x as isize + dx * n, y as isize + dy * n);
+                (nx >= 0 && ny >= 0 && (nx as usize) < WORLD_W && (ny as usize) < WORLD_H).then(|| world.tiles[ny as usize * WORLD_W + nx as usize])
+            })
+            .find(|t| !t.is_sprite_decor())
+    };
+    let (up, down, left, right) = (past(0, -1), past(0, 1), past(-1, 0), past(1, 0));
+    for (kind, on) in [(TileKind::Sidewalk, ON_SIDEWALK), (TileKind::Path, ON_DIRT)] {
+        let kind = Some(kind);
+        let round = [up, down, left, right].iter().filter(|t| **t == kind).count();
+        if left == kind && right == kind || up == kind && down == kind || round >= 2 && ![up, down, left, right].contains(&Some(TileKind::Plains)) {
+            return on;
+        }
+    }
+    0
 }
 
 /// Which sides of a tile meet another tile of the same kind (for edging flower beds and
@@ -311,8 +371,14 @@ fn compute_tile_sig(
     };
     let road_mask = match tile {
         TileKind::Road => road_mask_at(world, x, y),
+        TileKind::Crosswalk => crossing_mask_at(world, x, y),
         TileKind::Path => path_edge_mask_at(world, x, y),
-        TileKind::FlowerBed | TileKind::PicketFence => same_kind_mask_at(world, x, y, tile),
+        TileKind::Sidewalk => kerb_mask_at(world, x, y),
+        t if t.is_sprite_decor() => match stands_on(world, x, y) {
+            ON_SIDEWALK => ON_SIDEWALK | (kerb_mask_at(world, x, y) & 15),
+            other => other,
+        },
+        TileKind::FlowerBed | TileKind::PicketFence | TileKind::Hedge => same_kind_mask_at(world, x, y, tile),
         _ => 0,
     };
     TileSig {
@@ -605,6 +671,16 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
         );
     }
 
+    // 2b. Where somebody's been sent by a click: a ring that closes on the spot and is gone.
+    if let Some((at, since)) = sandbox.sent_to {
+        let t = (time.elapsed_secs() - since) / 0.5;
+        if (0.0..1.0).contains(&t) {
+            let ring = Color::srgba(1.0, 0.96, 0.86, 1.0 - t * t);
+            draw_gizmo_ring(&mut gizmos, at, 6.0 - 4.5 * t, 20, ring);
+            draw_gizmo_ring(&mut gizmos, at, 5.5 - 4.5 * t, 20, ring);
+        }
+    }
+
     // 3. Selected unit highlight ring (uses indoor expanded/cutaway position when inside an open home)
     let expanded_home = crate::buildings::active_expanded_home(&sandbox);
     if let Some(uid) = sandbox.selected_unit {
@@ -621,7 +697,7 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
                     let ring_r = if expanded_home == Some((hx, hy)) { 9.0 } else { 7.5 };
                     draw_gizmo_ring(&mut gizmos, pos, ring_r, 24, Color::srgb(1.0, 0.88, 0.18));
                 }
-            } else if expanded_home.is_none() {
+            } else if expanded_home.is_none() && worldbox_core::village::car_lot::at_the_wheel(u).is_none() {
                 draw_gizmo_ring(
                     &mut gizmos,
                     tile_to_world(u.x, u.y) + Vec2::new(0.0, 2.0),
@@ -691,4 +767,200 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
     }
 
     // No ring round the pointer: the god powers that used the brush are hidden in this town.
+}
+
+/// How far forward something out of doors is drawn, by how far down the map it meets the ground (in
+/// tiles): what's nearer is in front, whatever it is, a person, a tree, a lamp post or a building.
+pub fn depth(y: f32) -> f32 {
+    2.0 + y / WORLD_H as f32 * 0.5
+}
+
+/// Somebody's made up of a good many pictures laid one on another. This presses them together, so
+/// that they're all behind whatever that person's behind.
+pub const THIN: f32 = 0.01;
+
+/// How far up a name goes: over anything that might be standing in front of it.
+pub const NAME_LIFT: f32 = 0.46;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use worldbox_core::village::{decor, land, solid};
+
+    /// The town as the game draws it from above (but for the light, and whatever moves).
+    fn picture(world: &worldbox_core::World) -> (usize, usize, Vec<u8>) {
+        let (w, h) = (WORLD_W * 16, WORLD_H * 16);
+        let mut buf = vec![255u8; w * h * 4];
+        let th = crate::WorldTheme::classic();
+        for y in 0..WORLD_H {
+            for x in 0..WORLD_W {
+                let s = compute_tile_sig(world, false, &[], x, y, y * WORLD_W + x);
+                crate::pixel_art::draw_tile_16x16(&mut buf, w, x * 16, y * 16, s.tile, s.building, false, 0, [0; 3], 0, 0, s.road_mask, 0, x, y, 0, &th);
+            }
+        }
+        // What stands on it, from the back forward: (its foot's row, left, top, size on the map, picture).
+        type Piece = (f32, f32, f32, f32, f32, usize, usize, Vec<[u8; 4]>);
+        let mut all: Vec<Piece> = Vec::new();
+        for y in 0..WORLD_H {
+            for x in 0..WORLD_W {
+                let t = world.tile(x, y);
+                if let Some(s) = decor::decor_sprite(t, decor::decor_variant_for_tile(t, x, y)) {
+                    // (A tile's ten units across.)
+                    let k = decor::DECOR_UNITS_PER_PX * worldbox_core::village::scale::decor(t) * 1.6;
+                    let (dw, dh) = (s.w as f32 * k, s.h as f32 * k);
+                    let (cx, foot) = (x as f32 * 16.0 + 8.0, y as f32 * 16.0 + 11.2 + s.foot as f32 * k);
+                    all.push((y as f32 + 0.5, cx - dw / 2.0, foot - dh, dw, dh, s.w, s.h, s.px));
+                }
+            }
+        }
+        let homes: Vec<(usize, usize, u8, String)> = world.custom_structures.iter().map(|c| (c.x, c.y, c.footprint, c.art.clone())).collect();
+        for (x, y, fp, art) in homes {
+            let art = worldbox_core::pixel_art::parse_pixel_art(&art, worldbox_core::pixel_art::MAX_STRUCT_ART_DIM).unwrap();
+            let (dim, below) = solid::picture_size(fp);
+            let (l, t) = ((x as f32 + 0.5 - dim / 2.0) * 16.0, (y as f32 + 0.5 + below - dim) * 16.0);
+            all.push((y as f32 + 1.0, l, t, dim * 16.0, dim * 16.0, art.width, art.height, art.pixels.clone()));
+        }
+        for t in solid::trees(world) {
+            let (tw, th, px) = worldbox_core::redwood::redwood_rgba(worldbox_core::redwood::redwood_variant_for_tile(t.tile.0, t.tile.1));
+            let px: Vec<[u8; 4]> = px.into_iter().collect();
+            all.push((t.y, t.x * 16.0 - 16.8, t.y * 16.0 - 83.3, 33.6, 89.6, tw, th, px));
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, l, t, dw, dh, sw, sh, px) in all {
+            for y in t.max(0.0) as usize..((t + dh).min(h as f32) as usize) {
+                for x in l.max(0.0) as usize..((l + dw).min(w as f32) as usize) {
+                    let (sx, sy) = (((x as f32 + 0.5 - l) / dw * sw as f32) as usize, ((y as f32 + 0.5 - t) / dh * sh as f32) as usize);
+                    if sx < sw && sy < sh {
+                        let p = px[sy * sw + sx];
+                        for c in 0..3 {
+                            let at = &mut buf[(y * w + x) * 4 + c];
+                            *at = ((*at as u32 * (255 - p[3] as u32) + p[c] as u32 * p[3] as u32) / 255) as u8;
+                        }
+                    }
+                }
+            }
+        }
+        // Lots for sale and people's own, outlined.
+        for p in land::plots_in(worldbox_core::village::ways::Spot::TOWN) {
+            let (x0, y0, x1, y1) = p.rect();
+            for x in x0 * 16..(x1 + 1) * 16 {
+                for y in y0 * 16..(y1 + 1) * 16 {
+                    if x == x0 * 16 || y == y0 * 16 || x + 1 == (x1 + 1) * 16 || y + 1 == (y1 + 1) * 16 {
+                        buf[(y * w + x) * 4] = 255;
+                    }
+                }
+            }
+        }
+        (w, h, buf)
+    }
+
+    /// Everything that's put down is a sensible size beside a person: how many of them tall it is.
+    #[test]
+    fn things_are_in_scale_with_the_people() {
+        use worldbox_core::village::{casino_town::CasinoThing, coast::CoastThing, ghost_town::Lying, logging_town::CampThing, scale::{self, Scaled, PERSON}, ski_resort::ResortThing, summer_camp::Left};
+        // How much of a picture's height has anything drawn on it.
+        fn tall(w: usize, h: usize, px: impl Fn(usize) -> u8) -> f32 {
+            let rows: Vec<usize> = (0..h).filter(|y| (0..w).any(|x| px(y * w + x) > 200)).collect();
+            (rows[rows.len() - 1] + 1 - rows[0]) as f32
+        }
+        let sheet = |s: crate::nephilim::Sheet, per_px: f32| {
+            let (w, h, px) = (s.w, s.h, s.finish());
+            tall(w as usize, h as usize, |i| px[i * 4 + 3]) * per_px / PERSON
+        };
+        let coast = |t: CoastThing| (format!("{t:?}"), sheet(crate::coast_life::draw_thing(t), t.per_px()));
+        let left = |t: Left| (format!("{t:?}"), sheet(crate::camp_left::draw_left(t), t.per_px()));
+        let ghost = |t: Lying| (format!("{t:?}"), sheet(crate::ghost::draw_thing(t), t.per_px()));
+        let casino = |t: CasinoThing| (format!("{t:?}"), sheet(crate::casino::draw_thing(t, 0), t.per_px()));
+        let camp = |t: CampThing| (format!("{t:?}"), sheet(crate::camp::draw_thing(t, 0), t.per_px()));
+        let ski = |t: ResortThing| (format!("{t:?}"), sheet(crate::ski::draw_thing(t), t.per_px()));
+        let town = |t: TileKind| {
+            let s = decor::decor_sprite(t, 0).unwrap();
+            (format!("{t:?}"), tall(s.w, s.h, |i| s.px[i][3]) * decor::DECOR_UNITS_PER_PX * scale::decor(t) / PERSON)
+        };
+        for ((what, persons), at_least, at_most) in [
+            // Up to the knee
+            (coast(CoastThing::SandCastle), 0.2, 0.7),
+            (left(Left::Teddy), 0.2, 0.6),
+            (left(Left::Float), 0.15, 0.5),
+            // Sat on, and leant on
+            (town(TileKind::Bench), 0.4, 0.7),
+            (town(TileKind::PicnicTable), 0.4, 0.7),
+            (coast(CoastThing::Bench), 0.4, 0.8),
+            (left(Left::LogSeat(0)), 0.4, 0.8),
+            (left(Left::Picnic(0)), 0.5, 1.2),
+            (ghost(Lying::Bench), 0.4, 0.8),
+            (town(TileKind::Hydrant), 0.3, 0.6),
+            (town(TileKind::Barrel), 0.4, 0.7),
+            (town(TileKind::TrashCan), 0.45, 0.7),
+            (town(TileKind::Mailbox), 0.5, 0.8),
+            (ghost(Lying::Railing), 0.5, 1.1),
+            (ghost(Lying::Hydrant), 0.3, 0.6),
+            // Cars: about up to the eyes, and a van or a bus over the head
+            (ghost(Lying::Sedan(0)), 1.0, 1.7),
+            (casino(CasinoThing::Car(0)), 1.0, 1.8),
+            (casino(CasinoThing::Limo), 1.0, 1.8),
+            (coast(CoastThing::Camper), 1.6, 2.6),
+            (left(Left::Bus), 2.2, 3.6),
+            (ghost(Lying::SchoolBus), 2.0, 3.2),
+            (ski(ResortThing::Snowcat), 1.8, 3.2),
+            (ski(ResortThing::FallenCabin), 1.2, 2.4),
+            (camp(CampThing::Locomotive), 2.4, 4.0),
+            // Gone into, or under
+            (ghost(Lying::PhoneBooth), 1.4, 2.0),
+            (left(Left::Tent(0)), 1.4, 2.6),
+            (left(Left::Privy(0)), 1.8, 3.0),
+            (town(TileKind::MarketStall), 1.2, 2.2),
+            (coast(CoastThing::BaitShack), 2.4, 4.0),
+            // Looked up at
+            (town(TileKind::LampPost), 1.6, 2.6),
+            (town(TileKind::Swings), 1.1, 2.2),
+            (left(Left::Swings), 1.8, 3.0),
+            (town(TileKind::StreetClock), 1.9, 3.2),
+            (town(TileKind::WelcomeSign), 1.3, 2.4),
+            (left(Left::Arch), 3.4, 5.2),
+            (casino(CasinoThing::Palm), 4.0, 6.5),
+            (coast(CoastThing::Lighthouse), 9.0, 14.0),
+        ] {
+            assert!((at_least..=at_most).contains(&persons), "{what} is {persons:.2} people tall, and should be from {at_least} to {at_most}");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn preview_scale() {
+        // ART_OUT=<dir> cargo test -p worldbox-game preview_scale -- --ignored
+        let dir = std::env::var("ART_OUT").unwrap_or_else(|_| ".".into());
+        let save = |name: String, w: usize, h: usize, px: &[[u8; 4]]| std::fs::write(format!("{dir}/{}-{w}x{h}.rgba", name.replace('/', "_")), px.concat()).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for spot in worldbox_core::village::ways::Spot::all() {
+            let id = spot.slug().map_or("norcal-town".to_string(), |s| format!("norcal-town__{s}"));
+            let world = worldbox_core::World::generate_for_world_id(&id, 7);
+            for c in world.custom_structures.iter().filter(|c| seen.insert(c.name.clone())) {
+                let art = worldbox_core::pixel_art::parse_pixel_art(&c.art, worldbox_core::pixel_art::MAX_STRUCT_ART_DIM).unwrap();
+                save(format!("bld-{}-{}-{}", spot.slug().unwrap_or("town"), c.name, c.footprint), art.width, art.height, &art.pixels);
+            }
+        }
+        for kind in worldbox_core::TileKind::DECOR {
+            for v in 0..decor::decor_variants(kind) {
+                let s = decor::decor_sprite(kind, v).unwrap();
+                save(format!("decor-{kind:?}-{v}"), s.w, s.h, &s.px);
+            }
+        }
+        let (w, h, px) = worldbox_core::redwood::redwood_rgba(0);
+        save("tree".into(), w, h, &px);
+    }
+
+    #[test]
+    #[ignore]
+    fn preview_town() {
+        // WB_ART_DIR=<dir> [WB_SNAPSHOT=<file>] cargo test -p worldbox-game preview_town -- --ignored
+        let world = match std::env::var("WB_SNAPSHOT") {
+            Ok(file) => worldbox_core::World::from_snapshot_b64(std::fs::read_to_string(file).unwrap().trim()).unwrap(),
+            Err(_) => worldbox_core::World::generate_for_world_id("norcal-town", 224223),
+        };
+        let (w, h, buf) = picture(&world);
+        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+        out.extend(buf.chunks(4).flat_map(|p| [p[0], p[1], p[2]]));
+        std::fs::write(format!("{}/town.ppm", std::env::var("WB_ART_DIR").unwrap_or_else(|_| ".".into())), out).unwrap();
+    }
 }
